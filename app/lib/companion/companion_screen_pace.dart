@@ -378,6 +378,8 @@ class CompanionScreenPace {
       r'(?:(?:页面|屏幕|标题|列表|窗口|这个|那个|左|右|上|下|该)[\p{Script=Han}0-9、]{0,24}'
       '|$_controlCaption)?';
   static final _namedControl = RegExp('^$_controlCaption(?:按钮|状态标签)\$', unicode: true);
+  static final _positionedControl = RegExp(r'^(?:页面|屏幕|标题|列表|窗口|左|右|上|下)');
+  static bool _identifiedControl(String name) => _namedControl.hasMatch(name) || _positionedControl.hasMatch(name);
   static final _controlIntro = RegExp(r'^(?:目前|现在|可以看到|能看到)+');
   static final _labelState = RegExp(
     '^($_controlReference(?:按钮|状态标签))(?:上)?(?:写着|显示(?:为)?)'
@@ -432,6 +434,7 @@ class CompanionScreenPace {
         positive = button[2]!.isEmpty;
       }
       wording.add(key.$2 == null ? '${key.$1}可以点击' : '${key.$1}写着${key.$2}');
+      if (!_identifiedControl(key.$1)) surrounding.add(clause);
       // Conflicting statements about this control do not establish its state.
       states.update(key, (old) => old == positive ? positive : null, ifAbsent: () => positive);
     }
@@ -461,12 +464,13 @@ class CompanionScreenPace {
     final current = _withoutClockTimes(line);
     final words = _words(current);
     final controls = _controlStates(current);
-    // For direct named observations, resolve each property from its latest
-    // display, even when the other controls on that display have changed.
-    final named = controls.states.isNotEmpty && controls.states.entries.every(
-      (entry) => entry.value != null && _namedControl.hasMatch(entry.key.$1),
-    );
-    final pending = named ? controls.states.keys.toSet() : null;
+    // Track each clearly identified property by the actual title or position
+    // the speaker used. A bare button supplies no evidence about either.
+    final pending = {
+      for (final entry in controls.states.entries)
+        if (entry.value != null && _identifiedControl(entry.key.$1)) entry.key,
+    };
+    final trackIdentified = pending.isNotEmpty;
     bool? sameDescription;
     for (final old in earlier.toList().reversed) {
       if (!_hasQuipWords(old)) continue;
@@ -476,15 +480,20 @@ class CompanionScreenPace {
       var alike = _alike(_words(oldScore), newScore == current ? words : _words(newScore));
       if (controls.states.isNotEmpty) {
         final past = _controlStates(oldScore);
-        if (pending != null) {
-          var shared = false;
+        if (trackIdentified) {
+          var shared = false, otherChanged = false;
           for (final entry in past.states.entries) {
-            if (entry.value == null || !controls.states.containsKey(entry.key)) continue;
-            shared = true;
-            if (pending.remove(entry.key) && entry.value != controls.states[entry.key]) return false;
+            final now = controls.states[entry.key];
+            if (entry.value == null || now == null) continue;
+            if (_identifiedControl(entry.key.$1)) {
+              shared = true;
+              if (pending.remove(entry.key) && entry.value != now) return false;
+            } else if (entry.value != now) {
+              otherChanged = true;
+            }
           }
           if (shared && (alike || _words(past.surrounding) == _words(controls.surrounding))) {
-            sameDescription ??= _numbers(oldScore) == _numbers(newScore);
+            sameDescription ??= !otherChanged && _numbers(oldScore) == _numbers(newScore);
           }
           if (pending.isEmpty && sameDescription != null) return sameDescription;
           continue;
