@@ -31,7 +31,10 @@ function page(weak) {
     setAttribute(k, v) { this.attrs[k] = v; }
     getAttribute(k) { return this.attrs[k] ?? null; }
     hasAttribute(k) { return k in this.attrs; }
-    addEventListener() {}
+    capture = {};
+    addEventListener(type, fn, capture) {
+      if (capture === true) (this.capture[type] ??= []).push(fn);
+    }
     insertBefore(e, at) {
       e.remove();
       this.children.splice(at ? this.children.indexOf(at) : this.children.length, 0, e);
@@ -73,6 +76,13 @@ function page(weak) {
     const event = { type: 'click', target, currentTarget };
     w.event = event;
     try {
+      const path = [];
+      for (let parent = target; parent; parent = parent.parentNode) path.unshift(parent);
+      for (const parent of path) {
+        event.currentTarget = parent;
+        for (const fn of parent.capture.click ?? []) fn.call(parent, event);
+      }
+      event.currentTarget = currentTarget;
       const handler = vm.runInContext('(function onclick(event) {' + body + '\n})', context);
       return handler.call(currentTarget, event);
     } finally {
@@ -260,3 +270,48 @@ test('a click sent by the page cannot lend its row to a named helper', async () 
   await w.eventEmit('drive');
   assert.deepEqual(await emit('clear'), [1, 'page']);
 });
+
+test('a named helper called by a new click keeps its own source even when that row initiated the click', async () => {
+  const body = `(() => { const id = next();
+    saved.push(() => eventOn('helper', () => effects.push(id)));
+    if (id === 2) {
+      function clickThroughTwoHelpers() { return clickFirst(); }
+      function sendClick() { return clickThroughTwoHelpers(); }
+      eventOn('drive', sendClick);
+    }
+  })()`.replaceAll('\n', ' ');
+  const { w, chat, entries, click, emit } = await start(true, [body, body]);
+  const first = w.document.createElement('button'), second = w.document.createElement('button');
+  chat.children[0].querySelector('.mes_text').appendChild(first);
+  first.appendChild(second);
+  w.clickAgain = () => click(second, second, 'saved[1]()');
+  w.clickFirst = () => click(first, first, "eventOn('bare', () => effects.push('first')); clickAgain(); saved[1]()");
+  await w.eventEmit('drive');
+  assert.deepEqual(await emit('helper'), [2, 2]);
+  assert.deepEqual(await emit('bare'), ['first']);
+  w.dsh.render([{ ...entries[1], mesid: 0 }]);
+  await turn();
+  assert.deepEqual(await emit('helper'), [2, 2]);
+  assert.deepEqual(await emit('bare'), []);
+});
+
+for (const weak of [true, false]) {
+  test('buttons in a replacement body can subscribe until that body is replaced again, WeakRef ' + weak, async () => {
+    const { w, chat, effects, click, emit } = await start(weak, [content, content]);
+    const body = chat.children[1].querySelector('.mes_text');
+    const subscribe = () => {
+      const button = w.document.createElement('button');
+      body.appendChild(button);
+      click(button, button, "eventOn('fresh', () => effects.push('replacement'))");
+    };
+    await w.renderOneMessage(0, body);
+    w.saved[1]();
+    subscribe();
+    assert.deepEqual(await emit('fresh'), ['replacement']);
+    assert.deepEqual(await emit('late'), []);
+    await w.renderOneMessage(0, body);
+    assert.deepEqual(await emit('fresh'), []);
+    subscribe();
+    assert.deepEqual(await emit('fresh'), ['replacement']);
+  });
+}
