@@ -293,6 +293,31 @@ void main() {
     expect(store.messages().where((r) => r['text'] == '蓝灯later。'), hasLength(1));
   });
 
+  test('a damaged Light reply table leaves other confirmed originals in receipt order', () {
+    final question = say('user::lamp', '岸边有什么？', role: 'user', offset: 0);
+    final control = store.archive['control_revision']! as int;
+    final at = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
+    final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+        inputTokens: 3, outputTokens: 3)!;
+    store.markRequestSent(request);
+    expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: control,
+        text: '有一只船。', saidAt: at), isTrue);
+    expect(store.deferCompletedChatReply(source: question, requestId: request, controlRevision: control,
+        text: '船靠岸了。', saidAt: at, provider: 'local', model: 'model',
+        usage: {'terminal': 'complete', 'output_tokens': 2}), isTrue);
+    deferScreen('screen::lamp');
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    damageUsagePage(path, 'completed_chat_replies');
+
+    open();
+    const expected = ['岸边有什么？', '有一只船。', '灯是蓝色的。'];
+    expect(store.messages().map((row) => row['text']), expected);
+    store.close();
+    open();
+    expect(store.messages().map((row) => row['text']), expected);
+  });
+
   test('a damaged Host page keeps a readable Light reply available for later dispatch evidence', () {
     final question = say('user::lamp', '灯塔在哪？', role: 'user', offset: 0);
     final revision = store.archive['control_revision']! as int;
