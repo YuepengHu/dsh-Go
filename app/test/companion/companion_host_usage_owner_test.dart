@@ -209,6 +209,7 @@ void main() {
     lock.execute('BEGIN EXCLUSIVE');
     final scheduled = <Duration, void Function()>{};
     var notices = 0;
+    final callbackErrors = <Object>[];
     try {
       await runZoned(() async {
         final owner = _InspectingUsageOwner(store, () {
@@ -219,7 +220,8 @@ void main() {
           side.close();
           final firstRetry = scheduled.remove(const Duration(seconds: 1));
           expect(firstRetry, isNotNull);
-          expect(firstRetry!, throwsA(isA<SqliteException>().having((e) => e.resultCode, 'room read', SqlError.SQLITE_BUSY)));
+          firstRetry!();
+          expect(callbackErrors.single, isA<SqliteException>().having((e) => e.resultCode, 'room read', SqlError.SQLITE_BUSY));
           expect(store.requests().map((r) => r['receipt_id']), ['physical-first']);
           expect(store.hasPendingHostChatUsage, isTrue);
           lock.execute('COMMIT');
@@ -233,7 +235,13 @@ void main() {
           owner.dispose();
           await store.closed.future;
         }
-      }, zoneSpecification: ZoneSpecification(createTimer: (self, parent, zone, delay, callback) {
+      }, zoneSpecification: ZoneSpecification(handleUncaughtError: (self, parent, zone, error, stack) {
+        if (error is SqliteException && error.resultCode == SqlError.SQLITE_BUSY) {
+          callbackErrors.add(error);
+        } else {
+          parent.handleUncaughtError(zone, error, stack);
+        }
+      }, createTimer: (self, parent, zone, delay, callback) {
         final timer = parent.createTimer(zone, delay, callback);
         if (delay == const Duration(seconds: 1) || delay == const Duration(seconds: 15)) {
           scheduled[delay] = () {
@@ -368,6 +376,36 @@ void main() {
       expect(dir.listSync().where((f) => f.path.contains('.unreadable-')), isEmpty);
     });
   }
+
+  test('the room retries an observed receipt after its first journal write isolates the file', () async {
+    final directory = Directory.systemTemp.createTempSync('host-isolated-observation-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final f = _Fixture(path: path);
+    final row = f.delivery();
+    final legacy = sqlite3.open('$path.screen-usage.sqlite');
+    addTearDown(legacy.close);
+    f.answer = (_) async {
+      legacy.execute('BEGIN EXCLUSIVE');
+      File('$path.host-usage.sqlite').writeAsStringSync('incomplete journal');
+      return _snapshot(row);
+    };
+    await f.open();
+    final notified = Completer<void>();
+    f.owner.addListener(() {
+      if (!notified.isCompleted && f.store.requests().isNotEmpty) notified.complete();
+    });
+    try {
+      await f.pull();
+      expect(f.store.hasUnwrittenHostChatUsage, isTrue);
+      expect(f.store.requests(), isEmpty);
+    } finally {
+      if (!legacy.autocommit) legacy.execute('ROLLBACK');
+    }
+    await notified.future.timeout(const Duration(seconds: 5));
+    expect(f.store.requests().single['delivery_ids'], [row['id']]);
+    expect(f.queries, hasLength(1));
+  });
 
   test('a journaled Host observation settles when only the main write lock ends', () async {
     final dir = await Directory.systemTemp.createTemp('host-durable-retry-');
