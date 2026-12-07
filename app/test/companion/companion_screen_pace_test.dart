@@ -540,6 +540,9 @@ void main() {
     ('', '轻松获胜是真的吗', true),
     ('', '轻松获胜？', true),
     ('', '轻松获胜，对吗？', true),
+    ('', '轻松获胜，下一场比赛几点开始？', false),
+    ('', '轻松获胜，球迷为什么提前离场？', false),
+    ('', '轻松获胜。下一场比赛几点开始？', false),
   ]) {
     test('an opponent tally can settle an asserted score: $intro $result', () {
       final prefix = '客队上半场共进二十球，$intro主队上半场以';
