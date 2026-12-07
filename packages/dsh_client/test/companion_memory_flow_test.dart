@@ -2482,6 +2482,46 @@ void main() {
       expect(directory.listSync().where((f) => f.path.contains('.unreadable-')), isNotEmpty);
     });
 
+    test('a broken Host table leaf does not hide observations on other leaves', () {
+      final first = delivery(), last = delivery(request: 'rpc-last');
+      final path = '${store.databasePath}.host-usage.sqlite';
+      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: first['id']! as String,
+          snapshot: hostSnapshot(first, [hostReceipt(id: 'older')]), delivery: first), isTrue);
+      final filler = sqlite3.open(path);
+      for (var i = 0; i < 32; i++) {
+        filler.execute('INSERT INTO observed_host_usage VALUES(?,?,?,?,?)',
+            ['obsolete-$i', store.archiveId, first['id'], 'x' * 900, now]);
+      }
+      filler.close();
+      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: last['id']! as String,
+          snapshot: hostSnapshot(last, [hostReceipt(id: 'later', requestIds: ['rpc-last'])]), delivery: last), isTrue);
+      final db = sqlite3.open(path);
+      final size = db.select('PRAGMA page_size').single.values.single as int;
+      final leaves = db.select("SELECT pageno FROM dbstat WHERE name='observed_host_usage' AND pagetype='leaf' ORDER BY path");
+      expect(leaves.length, greaterThan(2));
+      final firstPage = leaves.first['pageno'] as int;
+      final lastSlot = db.select('SELECT rowid FROM observed_host_usage WHERE delivery_id=?', [last['id']]).single['rowid'];
+      db.close();
+
+      final file = File(path).openSync(mode: FileMode.writeOnlyAppend);
+      try {
+        file.setPositionSync((firstPage - 1) * size);
+        file.writeByteSync(0xa5);
+      } finally {
+        file.closeSync();
+      }
+      final reader = sqlite3.open(path, mode: OpenMode.readOnly);
+      try {
+        expect(() => reader.select('SELECT rowid FROM observed_host_usage NOT INDEXED ORDER BY rowid'),
+            throwsA(isA<SqliteException>().having((e) => e.resultCode, 'table scan', SqlError.SQLITE_CORRUPT)));
+        expect(reader.select('SELECT delivery_id FROM observed_host_usage WHERE rowid=?', [lastSlot]).single['delivery_id'], last['id']);
+      } finally {
+        reader.close();
+      }
+      store.retryDeferredHostChatUsage();
+      expect(store.requests().map((r) => r['receipt_id']), ['later']);
+    });
+
     test('a readable Host observation survives a broken overflow page in another observation', () {
       final broken = delivery(), healthy = delivery(request: 'rpc-2');
       final large = hostSnapshot(broken, [
