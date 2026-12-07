@@ -6,6 +6,24 @@ final _screenTextContent = RegExp(r'[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]'
 /// line made only of spacing and invisible controls has no screen speech.
 bool companionScreenHasText(String text) => _screenTextContent.hasMatch(text);
 
+/// The visible span within the observation budget, preserving every grapheme
+/// between its endpoints as originally written.
+String? companionScreenObservation(String? text) {
+  if (text == null) return null;
+  var offset = 0, start = -1, end = 0, remaining = 20;
+  for (final cluster in text.characters) {
+    final visible = companionScreenHasText(cluster);
+    if (start < 0 && visible) start = offset;
+    if (start >= 0) {
+      remaining -= cluster.runes.length;
+      if (remaining < 0) break;
+      if (visible) end = offset + cluster.length;
+    }
+    offset += cluster.length;
+  }
+  return end == 0 ? null : text.substring(start, end);
+}
+
 /// A complete action or expression in the stored or displayed reply.
 final companionReplyMark = RegExp(r'[\[【]\s*(表情|动作|emotion|action)\s*[:：]\s*([^\]】\n]{1,40}?)\s*[\]】]', caseSensitive: false);
 final _markAndSpace = RegExp('${companionReplyMark.pattern}[ \\t]*', caseSensitive: false);

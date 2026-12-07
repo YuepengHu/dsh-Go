@@ -489,6 +489,26 @@ test('screen detail survives JSONL and cold replay without changing the spoken w
   assert.deepEqual(screenEvents(resumed.agent.session)[0].data.message.content, [{ type: 'text', text: item.text }]);
 });
 
+test('legacy screen detail preserves raw receipts and sends only a visible observation', options, async t => {
+  const f = await rpcFixture(t);
+  const rows = [
+    { ...line(f.agent.id, '灯塔亮了'), saw: '\u2060'.repeat(20) },
+    { ...line(f.agent.id, '船靠岸了'), saw: '\u200b👩‍🚒 ✈️' },
+    { ...line(f.agent.id, '甲板很宽'), saw: '白\u2060色救生圈。' },
+  ];
+  for (const row of rows) await f.screen.append(row);
+  await f.disposeAgent();
+  const resumed = await f.ctx.agents.resume({ resumeSessionId: f.agent.id, agentOptions: f.route,
+    setup: async agentCtx => { await f.ctx.agentPresets.mount(agentCtx, 'dsh-go-companion-full'); } });
+  assert.deepEqual(screenEvents(resumed.agent.session).map(e => e.data.saw), rows.map(e => e.saw));
+  await f.send(resumed.agent, '船上有什么？');
+  const messages = JSON.stringify(f.requests.at(-1).body.messages);
+  assert(!messages.includes(rows[0].saw));
+  assert(!messages.includes(rows[1].saw));
+  assert(messages.includes('👩‍🚒 ✈️'));
+  assert(messages.includes(rows[2].saw));
+});
+
 test('an invisible legacy screen line leaves its stable id free for visible words', options, async t => {
   const f = await rpcFixture(t);
   const rows = [line(f.agent.id, '\u200b'), line(f.agent.id, '\u2060\u200d'),
