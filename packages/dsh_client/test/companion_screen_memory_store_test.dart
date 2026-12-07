@@ -557,6 +557,39 @@ void main() {
     });
   }
 
+  test('maintenance settles later usage while a reader holds the journal cleanup', () {
+    const held = 'screen::held';
+    final ids = <String>[];
+    for (final count in [3, 5]) {
+      final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'whale',
+          inputTokens: 10, outputTokens: 5)!;
+      store.markRequestSent(id);
+      expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: id, provider: 'local', model: 'whale',
+          usage: {'terminal': 'complete', 'output_tokens': count}), isTrue);
+      ids.add(id);
+    }
+    deferScreen(held);
+    final pending = {held};
+    store.keepPendingEarlierPhoneScreens(pending, () => pending);
+    final side = sqlite3.open('${store.databasePath}.screen-usage.sqlite');
+    try {
+      side.execute('BEGIN');
+      expect(side.select('SELECT request_id FROM receipts').map((row) => row['request_id']), unorderedEquals(ids));
+      store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0, forceTail: true,
+          estimateTokens: (text) => text.length);
+      final usage = {for (final row in store.requests()) row['id']: row['raw_usage']};
+      expect(usage, {ids[0]: {'terminal': 'complete', 'output_tokens': 3},
+                     ids[1]: {'terminal': 'complete', 'output_tokens': 5}});
+      expect(store.messages(), isEmpty);
+      side.execute('COMMIT');
+      store.retryDeferredScreenUsage();
+      expect(side.select('SELECT request_id FROM receipts'), isEmpty);
+      expect(side.select('SELECT source_id FROM shown_screen_lines').single['source_id'], held);
+    } finally {
+      side.close();
+    }
+  });
+
   test('pending-screen usage does not add a second busy wait to maintenance', () {
     const held = 'screen::held', timeout = 1200;
     final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'whale',
