@@ -1226,10 +1226,11 @@ ${lowPower ? tavernCalmJs : ''}
   function evName(n){var u=String(n).toUpperCase();return u==='CHAT_ID_CHANGED'?'CHAT_CHANGED':u;}
   // A listener already there for the event is not added again (酒馆助手's
   // 监听和发送事件 page); first and last move it to that end.
-  function listen(n,fn,once,where){
+  function listen(n,fn,once,where,receiver){
     if(typeof fn!=='function')throw new TypeError('a listener is a function');
-    var scope=listenerOwner();
+    var scope=listenerOwner(receiver);
     if(!scope||(scope instanceof MessageEventOwner&&!scope.row))return {stop:function(){}};
+    if(scope instanceof MessageEventOwner)bindInlineEvents(window.event,scope);
     var k=evName(n),list=on[k]||(on[k]=[]);
     if(scope instanceof MessageEventOwner)watchMessageOwner(scope,k);
     var at=list.findIndex(function(h){return h.owner===scope&&h.fn===fn;});
@@ -1248,6 +1249,7 @@ ${lowPower ? tavernCalmJs : ''}
   var clickSources=new WeakMap();
   function messageSources(stack){return stack.match(/dsh-mes-\\d+\\.js/g)||[];}
   chat.addEventListener('click',function(e){
+    if(runScripts)prepareInlineClick(e.target);
     if(runningListener&&runningListener.owner instanceof MessageEventOwner)
       clickSources.set(e,messageSources(messageStack()));
   },true);
@@ -1255,8 +1257,65 @@ ${lowPower ? tavernCalmJs : ''}
     var now=messageSources(stack),extra=now.length-before.length;
     return extra>0&&before.every(function(source,i){return source===now[extra+i];});
   }
-  function listenerOwner(){
+  // A native event attribute closes over its element. Keep a body binding
+  // there for work resumed with no current event. The same button can move
+  // to another row; its next direct click uses the new physical row.
+  var inlineBindings=new WeakMap();
+  function InlineBinding(element,scope){this.element=element;this.only=scope;}
+  function inlineEventUse(body){
+    if(!body)return false;
+    // A handler assigning an API name keeps the browser's normal binding.
+    var names=/\\bevent(?:On|Once|MakeFirst|MakeLast|RemoveListener|ClearEvent|ClearListener|ClearAll)\\b\\s*(=(?!=|>))?/g,used=false,match;
+    while((match=names.exec(body))){if(match[1])return false;used=true;}
+    return used;
+  }
+  function bindInlineEvents(e,scope){
+    var el=e&&e.currentTarget;
+    if(el&&el.getAttribute&&owner(el)===scope.row&&inlineEventUse(el.getAttribute('on'+e.type)))bindElementEvents(el,scope);
+  }
+  function prepareInlineClick(target){
+    var row=owner(target);
+    if(!row||row.parentNode!==chat||row._dshEventOwner===null)return;
+    for(var el=target;el&&el!==chat;el=el.parentNode){
+      if(el.getAttribute&&inlineEventUse(el.getAttribute('onclick'))){
+        bindElementEvents(el,row._dshEventOwner||(row._dshEventOwner=new MessageEventOwner(row)));
+      }
+      if(el===row)break;
+    }
+  }
+  function bindElementEvents(el,scope){
+    var binding=inlineBindings.get(el);
+    if(binding){
+      if(binding.only!==scope)binding.only=null;
+      return;
+    }
+    if(!Object.isExtensible(el))return;
+    binding=new InlineBinding(el,scope);inlineBindings.set(el,binding);
+    [eventOn,eventOnce,eventMakeFirst,eventMakeLast,eventRemoveListener,eventClearEvent,eventClearListener,eventClearAll].forEach(function(fn){
+      var name=fn.name;
+      if(name in el||(el.form&&name in el.form)||name in document||window[name]!==fn)return;
+      var later=fn.bind(binding);
+      Object.defineProperty(el,name,{configurable:true,get:function(){
+        if(window[name]!==fn)return window[name];
+        // Saving a method during this click preserves that exact body even
+        // if the same button and another suspended callback later move.
+        var e=window.event,row=e&&e.currentTarget===el&&owner(el);
+        var active=row&&row.parentNode===chat&&row._dshEventOwner;
+        if(!active)return later;
+        var methods=active.methods||(active.methods=new Map());
+        if(!methods.has(fn))methods.set(fn,fn.bind(active));
+        return methods.get(fn);
+      },set:function(value){
+        Object.defineProperty(this,name,{value:value,writable:true,configurable:true,enumerable:true});
+      }});
+    });
+  }
+  function listenerOwner(receiver){
+    if(receiver instanceof MessageEventOwner)return liveMessageListener(receiver)?receiver:null;
+    var binding=receiver instanceof InlineBinding?receiver:null;
     var e=window.event,fresh=runningListener&&e&&e!==listenerEvent,before=fresh&&clickSources.get(e);
+    var direct=binding&&e&&e.currentTarget===binding.element;
+    if(binding&&!direct&&binding.only&&!liveMessageListener(binding.only))return null;
     var stack=before?messageStack():undefined,row=callerMessage(true,stack);
     if(row===null||(row&&row._dshEventOwner===null))return null;
     if(runningListener&&!fresh)return runningListener.owner;
@@ -1264,6 +1323,9 @@ ${lowPower ? tavernCalmJs : ''}
     if(s&&(!fresh||runningListener.owner!=='script:'+s.key))return 'script:'+s.key;
     // The sender's frame is still on the stack when it clicks another row.
     if(fresh&&row&&row._dshEventOwner===runningListener.owner&&!(before&&enteredMessage(stack,before)))row=null;
+    // Once the same element has served two bodies, its lexical environment
+    // alone cannot identify an unqualified late read. Do not lend it a row.
+    if(!row&&binding&&!direct)return binding.only;
     if(!row&&e){
       row=owner(e.currentTarget);
       if(row&&(row.parentNode!==chat||row._dshEventOwner===null))return null;
@@ -1271,15 +1333,15 @@ ${lowPower ? tavernCalmJs : ''}
     if(!row)return 'page';
     return row._dshEventOwner||(row._dshEventOwner=new MessageEventOwner(row));
   }
-  function eventOn(n,fn){return listen(n,fn,false);}
-  function eventOnce(n,fn){return listen(n,fn,true);}
-  function eventMakeFirst(n,fn){return listen(n,fn,false,'first');}
-  function eventMakeLast(n,fn){return listen(n,fn,false,'last');}
+  function eventOn(n,fn){return listen(n,fn,false,null,this);}
+  function eventOnce(n,fn){return listen(n,fn,true,null,this);}
+  function eventMakeFirst(n,fn){return listen(n,fn,false,'first',this);}
+  function eventMakeLast(n,fn){return listen(n,fn,false,'last',this);}
   function removeListener(k,fn,scope){on[k]=(on[k]||[]).filter(function(h){return h.fn!==fn||h.owner!==scope;});}
-  function eventRemoveListener(n,fn){removeListener(evName(n),fn,listenerOwner());}
-  function eventClearEvent(n){var k=evName(n),scope=listenerOwner();on[k]=(on[k]||[]).filter(function(h){return h.owner!==scope;});}
-  function eventClearListener(fn){var scope=listenerOwner();for(var k in on)removeListener(k,fn,scope);}
-  function eventClearAll(){var scope=listenerOwner();for(var k in on)on[k]=on[k].filter(function(h){return h.owner!==scope;});}
+  function eventRemoveListener(n,fn){removeListener(evName(n),fn,listenerOwner(this));}
+  function eventClearEvent(n){var k=evName(n),scope=listenerOwner(this);on[k]=(on[k]||[]).filter(function(h){return h.owner!==scope;});}
+  function eventClearListener(fn){var scope=listenerOwner(this);for(var k in on)removeListener(k,fn,scope);}
+  function eventClearAll(){var scope=listenerOwner(this);for(var k in on)on[k]=on[k].filter(function(h){return h.owner!==scope;});}
   function fire(k,args){
     var hs=(on[k]||[]).slice();
     on[k]=(on[k]||[]).filter(function(h){return !h.once;});
