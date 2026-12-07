@@ -679,7 +679,7 @@ ${lowPower ? tavernCalmJs : ''}
       if(m){a=floor(m[1]);b=floor(m[2]);}else{a=b=floor(r);}
     }
     var role=o.role||'all',hide=o.hide_state||'all',swipes=!!o.include_swipes;
-    var out=[];
+    var out=[],textKey=swipes?'swipes':'message';
     for(var i=0;i<msgs.length;i++){
       var x=msgs[i],id=x.messageId===undefined?i:x.messageId;
       if(id<a||id>b)continue;
@@ -687,16 +687,28 @@ ${lowPower ? tavernCalmJs : ''}
       if(hide==='hidden'&&!x.hidden)continue;
       if(hide==='unhidden'&&x.hidden)continue;
       var base={message_id:id,name:x.name,role:x.role,is_hidden:!!x.hidden};
+      var onlyText;
       if(swipes){
         var ss=x.swipes&&x.swipes.length?x.swipes:[{text:x.message,data:x.data,info:{}}];
         base.swipe_id=x.swipeId||0;
-        base.swipes=ss.map(function(s){return s.text;});
+        var strings=0;
+        base.swipes=Array.prototype.map.call(ss,function(s){
+          var text=s.text;if(typeof text==='string')strings++;return text;
+        });
+        onlyText=strings===ss.length;
         base.swipes_data=ss.map(function(s){return s.data===undefined?{}:s.data;});
         base.swipes_info=ss.map(function(s){return s.info||{};});
       }else{
-        base.message=x.message;base.data=x.data===undefined?{}:x.data;base.extra=x.extra||{};
+        base.message=x.message;onlyText=typeof base.message==='string';
+        base.data=x.data===undefined?{}:x.data;base.extra=x.extra||{};
       }
-      out.push(clone(base));
+      // Keep immutable message strings out of the JSON copy of mutable fields.
+      // A placeholder preserves key order. Unusual values keep normal JSON semantics.
+      var words=base[textKey];
+      if(onlyText)base[textKey]=null;
+      var result=clone(base);
+      if(onlyText)result[textKey]=words;
+      out.push(result);
     }
     return out;
   }
