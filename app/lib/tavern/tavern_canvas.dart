@@ -760,7 +760,7 @@ ${lowPower ? tavernCalmJs : ''}
         var t=target.classList&&target.classList.contains('mes_text')?target:target.querySelector&&target.querySelector('.mes_text');
         if(t){
           var shown=owner(t);
-          if(shown&&shown.parentNode===chat&&shown.querySelector('.mes_text')===t){releaseMessageEvents(shown);pruneMessageEvents();}
+          if(shown&&shown.parentNode===chat&&shown.querySelector('.mes_text')===t){releaseMessageEvents(shown,true);pruneMessageEvents();}
           t.innerHTML=fresh.querySelector('.mes_text').innerHTML;
           [].forEach.call(t.querySelectorAll('script'),function(x){if(!inert(x))x.remove();});
           dshScope(t);
@@ -1067,11 +1067,14 @@ ${lowPower ? tavernCalmJs : ''}
   if(!window.SillyTavern)window.SillyTavern=SillyTavern;
   // The message the caller is in: the nearest named script on the stack;
   // else a src script while it first runs; else an inline handler's event.
-  function callerMessage(named){
+  function messageStack(){
     var limit=Error.stackTraceLimit;Error.stackTraceLimit=200;
-    var stack=String(new Error().stack||'');Error.stackTraceLimit=limit;
+    var stack=String(new Error().stack||'');Error.stackTraceLimit=limit;return stack;
+  }
+  function callerMessage(named,stack){
+    if(stack===undefined)stack=messageStack();
     var k=/dsh-mes-(\\d+)\\.js/.exec(stack),m=k&&marks[+k[1]]?marks[+k[1]].deref():null;
-    if(k&&named)return m&&m.isConnected&&m.dataset.node?m:null;
+    if(k&&named)return m&&m.isConnected&&m.dataset.node&&!m._dshReplacedBody?m:null;
     if(!m&&document.currentScript)m=owner(document.currentScript);
     if(!named&&!m&&window.event&&window.event.target)m=owner(window.event.target);
     return m&&m.isConnected&&m.dataset.node?m:(named?undefined:null);
@@ -1169,8 +1172,11 @@ ${lowPower ? tavernCalmJs : ''}
   // its text can retire it while the surrounding row remains connected.
   function MessageEventOwner(row){this.row=row;this.events=new Set();}
   var messageEventOwners=new Set(),retiredEventNames=new Set();
-  function releaseMessageEvents(row){
-    var scope=row._dshEventOwner;row._dshEventOwner=null;
+  function releaseMessageEvents(row,keepRow){
+    var scope=row._dshEventOwner;row._dshEventOwner=keepRow?undefined:null;
+    // The replacement strips executable script tags. Only the old body had
+    // named sources on this row; its new inline buttons can subscribe anew.
+    if(keepRow)row._dshReplacedBody=true;
     if(!scope)return;
     messageEventOwners.delete(scope);scope.row=null;
     scope.events.forEach(function(k){retiredEventNames.add(k);});
@@ -1210,14 +1216,28 @@ ${lowPower ? tavernCalmJs : ''}
   }
   // Whose a listener is: a card script's (each its own frame there), or this
   // page's; clearing reaches only the caller's own, as one frame's would.
+  // A named row's callback may click a button that calls back into the
+  // same named row. Keep the sender's source frames at capture, before
+  // that button or its named helpers have entered the new click.
+  var clickSources=new WeakMap();
+  function messageSources(stack){return stack.match(/dsh-mes-\\d+\\.js/g)||[];}
+  chat.addEventListener('click',function(e){
+    if(runningListener&&runningListener.owner instanceof MessageEventOwner)
+      clickSources.set(e,messageSources(messageStack()));
+  },true);
+  function enteredMessage(stack,before){
+    var now=messageSources(stack),extra=now.length-before.length;
+    return extra>0&&before.every(function(source,i){return source===now[extra+i];});
+  }
   function listenerOwner(){
-    var row=callerMessage(true),e=window.event,fresh=runningListener&&e&&e!==listenerEvent;
+    var e=window.event,fresh=runningListener&&e&&e!==listenerEvent,before=fresh&&clickSources.get(e);
+    var stack=before?messageStack():undefined,row=callerMessage(true,stack);
     if(row===null||(row&&row._dshEventOwner===null))return null;
     if(runningListener&&!fresh)return runningListener.owner;
     var s=callerScript();
     if(s&&(!fresh||runningListener.owner!=='script:'+s.key))return 'script:'+s.key;
     // The sender's frame is still on the stack when it clicks another row.
-    if(fresh&&row&&row._dshEventOwner===runningListener.owner)row=null;
+    if(fresh&&row&&row._dshEventOwner===runningListener.owner&&!(before&&enteredMessage(stack,before)))row=null;
     if(!row&&e){
       row=owner(e.currentTarget);
       if(row&&(row.parentNode!==chat||row._dshEventOwner===null))return null;
