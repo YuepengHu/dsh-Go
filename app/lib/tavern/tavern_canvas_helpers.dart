@@ -206,9 +206,7 @@ const _js = r'''
   var invalidDisplayTrim={};
   function trimmed(value,trims,display){
     // A numbered reference can select the replace callback's numeric offset.
-    // Only a valid trim list makes that a display rule error.
-    var offset=display&&typeof value==='number'&&Array.isArray(trims)&&
-      trims.every(function(t){return typeof t==='string';});
+    var offset=display&&typeof value==='number';
     var text=String(value);
     [].concat(trims||[]).forEach(function(t){
       var trim=t||offset?substitudeMacros(t):'';
@@ -225,6 +223,9 @@ const _js = r'''
       var x=rule.raw||{},pl=[].concat(x.placement||[]),legacy=pl.indexOf(0)>=0;
       if(!rule.effective||(!legacy&&pl.indexOf(place)<0))return;
       if(!legacy&&(destination==='display'?!x.markdownOnly:!x.promptOnly))return;
+      // Sparse island rules carry the raw fields without the engine's diagnostics.
+      if(destination==='display'&&x.trimStrings!=null&&(!Array.isArray(x.trimStrings)||
+        x.trimStrings.some(function(t){return typeof t!=='string';})))return;
       if(depth!==null&&((typeof x.minDepth==='number'&&x.minDepth>=-1&&depth<x.minDepth)||
         (typeof x.maxDepth==='number'&&x.maxDepth>=0&&depth>x.maxDepth)))return;
       var find=regexFrom(x.substituteRegex?substitudeMacros(x.findRegex||''):x.findRegex||'');

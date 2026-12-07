@@ -10,7 +10,7 @@ const oracle = JSON.parse(fs.readFileSync(new URL(
   '../../../../packages/dsh_tavern/test/fixtures/regex-oracle.json', import.meta.url,
 )));
 
-async function canvas(rules, onReady) {
+async function canvas(rules, onReady, diagnostics = []) {
   let request;
   const window = {
     setTimeout, clearTimeout,
@@ -23,7 +23,7 @@ async function canvas(rules, onReady) {
   vm.createContext(window);
   vm.runInContext(script, window);
   const ready = window.dsh.scripts.ready();
-  const regex = { rules: rules.map(raw => ({ effective: true, raw })) };
+  const regex = { rules: rules.map((raw, i) => diagnostics[i] ? { effective: true, raw, diagnostics: diagnostics[i] } : { effective: true, raw }) };
   window.dsh.answer({
     id: request.id, ok: true,
     result: { messages: [], variables: [], lastSeq: 0, pathRevision: 'r', resourceRefs: { regex } },
@@ -65,10 +65,26 @@ test('a positive UTF-16 offset needs an empty trim list to serve as replacement 
   }
 });
 
-test('a malformed trim field does not acquire the offset fallback', async () => {
+test('sparse display rules also skip malformed trim fields', async () => {
   for (const trims of [[null], [false], [0], ['q', null], 'q']) {
     const format = await canvas([rule('/x/g', '$1', trims)]);
-    assert.equal(format('ax'), 'a1');
+    assert.equal(format('ax'), 'ax');
+    assert.equal(format('ax', 'prompt'), 'a1');
+  }
+});
+
+test('display skips the entire rule rejected by the engine before running its replacement', async () => {
+  const invalid = { status: 'incompatible', code: 'invalid-script' };
+  const other = { code: 'literal-fallback' };
+  for (const trims of [[null], ['q', null], [null, 'q'], 'q']) {
+    for (const [pattern, replacement, prompt] of [['x', '$1', 'a1'], ['(x)', 'ok-$1', 'aok-x']]) {
+      const format = await canvas(
+        [rule(pattern, replacement, trims), rule('x', 'done')],
+        undefined, [[other, invalid], [other]],
+      );
+      assert.equal(format('ax'), 'adone');
+      assert.equal(format('ax', 'prompt'), prompt.replace('x', 'done'));
+    }
   }
 });
 
