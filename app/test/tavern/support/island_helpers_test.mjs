@@ -101,3 +101,42 @@ test("toastr is the app's notice, its text only", () => {
     { type: 'toastClear', id: null },
   ]);
 });
+
+for (const [store, scope] of [['local', 'chat'], ['global', 'global']]) {
+  test(`context variable reads leave the ${scope} snapshot unchanged`, async () => {
+    const { window, run } = island();
+    const story = plain(window.dshStory);
+    const roster = { names: ['Zoe', 'Ada'], scores: { Zoe: 3 } };
+    story[scope] = { roster, empty: null, number: 2, text: '["Zoe","Ada"]' };
+    const update = () => run(`dshStoryUpdate(${JSON.stringify(story)})`);
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    update();
+    await settle();
+
+    let ended = 0;
+    window.eventOn(window.Mvu.events.VARIABLE_UPDATE_ENDED, () => { ended++; });
+    const variables = window.SillyTavern.getContext().variables[store];
+    const view = variables.get('roster');
+    view.names.sort();
+    view.scores.Zoe++;
+    assert.deepEqual(plain(view.names), ['Ada', 'Zoe']);
+    const nextRead = plain(variables.get('roster'));
+    const scopedRead = plain(window.getVariables({ type: scope }).roster);
+    const mergedRead = plain(window.getAllVariables().roster);
+    assert.equal(variables.get('empty'), null);
+    assert.equal(variables.get('missing'), undefined);
+    assert.equal(variables.get('number'), 2);
+    assert.equal(variables.get('text'), '["Zoe","Ada"]');
+
+    story.floors[0].message = 'Edited opening';
+    update();
+    await settle();
+    assert.equal(ended, 0);
+    for (const value of [nextRead, scopedRead, mergedRead]) assert.deepEqual(value, roster);
+    story[scope].roster.scores.Zoe = 4;
+    update();
+    await settle();
+    assert.equal(ended, 1);
+    assert.equal(variables.get('roster').scores.Zoe, 4);
+  });
+}
