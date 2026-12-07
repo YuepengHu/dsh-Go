@@ -155,10 +155,17 @@ class CompanionScreenPace {
   static final _team = RegExp('主队|客队');
   static const _periodWords = r'(?:[上下前后本这首末]|第[一二三四五六七八九十0-9]+)(?:半场|轮|场|节|局|盘)';
   static final _period = RegExp(_periodWords);
-  static final _scoringTeam = RegExp('(主队|客队)(?:$_periodWords)?(?:最终|最后)?以\$');
+  static final _scoringTeam = RegExp('($_periodWords)?(主队|客队)($_periodWords)?(?:最终|最后)?以\$');
+  // Infer a tally from an asserted team clause. Other introductions can be
+  // reports or conditions, so let the two score spellings resolve the reading.
+  static final _teamIntro = RegExp(
+    '^(?:(?:但(?:是)?|却|实际(?:上)?|后来|随后))*'
+    '(?:$_periodWords)?(?:(?:暂时|目前|一度)?(?:落后|领先|受伤)的)?(?:最终|最后)?\$',
+  );
+  static final _finalTotal = RegExp(r'^(?:全场|最终|最后|一共|总共|合计|总计|共)');
   static final _sentenceEnd = RegExp(r'[。！？；!?;\n]|[.](?![0-9])');
-  static final _actual = RegExp(r'但(?:是)?|却|实际(?:上)?');
-  static final _totalWords = RegExp(r'^(?:全场|最终|已(?:经)?|一共|总共|共|只|仅|才|合计|总计)*$');
+  static final _actual = RegExp(r'但(?:是)?|却|实际(?:上)?|后来|随后');
+  static final _totalWords = RegExp(r'^(?:全场|最终|最后|已(?:经)?|一共|总共|共|只|仅|才|合计|总计)*$');
   static final _missed = RegExp(r'^(?:并|还)?(?:没(?:有)?|未(?:能)?|差(?:一)?点|险些)$');
 
   // Only an opponent's stated tally for this period can decide between the
@@ -166,23 +173,28 @@ class CompanionScreenPace {
   static bool? _tallyUsesDegree(String text, Match score) {
     final before = text.substring(0, score.start);
     final clause = before.split(_clauseBreak).last;
-    final scoringTeam = _scoringTeam.firstMatch(clause)?[1];
-    if (scoringTeam == null) return null;
-    String? period(String words) {
-      final name = _period.firstMatch(words)?[0];
-      return name == '本场' || name == '这场' ? null : name;
-    }
-    final scoringPeriod = period(clause);
+    final scoring = _scoringTeam.firstMatch(clause);
+    if (scoring == null) return null;
+    final scoringTeam = scoring[2];
+    String? period(String? name) => name == '本场' || name == '这场' ? null : name;
+    final scoringPeriod = period(scoring[3] ?? scoring[1]);
     final sentence = before.split(_sentenceEnd).last + text.substring(score.start).split(_sentenceEnd).first;
     final shorter = _scoreValue(score[2]!);
-    final possible = {shorter, _scoreValue(_number.matchAsPrefix(text, score.start)![2]!)};
+    final longer = _scoreValue(_number.matchAsPrefix(text, score.start)![2]!);
+    final possible = {shorter, longer};
     final totals = <String>{};
-    String? side, tallyPeriod;
+    String? side, tallyPeriod, finalTally;
     for (final words in sentence.split(_clauseBreak)) {
       final teams = _team.allMatches(words).toList();
-      if (teams.isNotEmpty || _actual.matchAsPrefix(words) == null) {
-        side = teams.length == 1 ? teams.single[0] : null;
-        tallyPeriod = period(words);
+      final explicitPeriod = _period.firstMatch(words)?[0];
+      final continuedTotal = _finalTotal.hasMatch(words);
+      if (teams.isNotEmpty || (_actual.matchAsPrefix(words) == null && !continuedTotal)) {
+        // A reported or hypothetical team total cannot settle the score.
+        side = teams.length == 1 && _teamIntro.hasMatch(words.substring(0, teams.single.start).trim())
+            ? teams.single[0] : null;
+        tallyPeriod = period(explicitPeriod);
+      } else if (explicitPeriod != null) {
+        tallyPeriod = period(explicitPeriod);
       }
       if (side == null || side == scoringTeam || tallyPeriod != scoringPeriod) continue;
       final start = teams.isEmpty ? 0 : teams.single.end;
@@ -192,9 +204,17 @@ class CompanionScreenPace {
         if (tail.isNotEmpty && tail != '了') continue;
         final intro = words.substring(start, found.start).split(_actual).last.replaceFirst(_period, '');
         final value = _scoreValue(found[2]!);
-        if (_totalWords.hasMatch(intro)) totals.add(value);
+        if (_totalWords.hasMatch(intro)) {
+          if (_finalTotal.hasMatch(intro)) finalTally = value;
+          totals.add(value);
+        }
         if (_missed.hasMatch(intro)) possible.remove(value);
       }
+    }
+    if (finalTally != null) {
+      if (finalTally == shorter) return true;
+      if (finalTally == longer) return false;
+      return null;
     }
     if (totals.length == 1) possible.retainAll(totals);
     return possible.length == 1 ? possible.single == shorter : null;
