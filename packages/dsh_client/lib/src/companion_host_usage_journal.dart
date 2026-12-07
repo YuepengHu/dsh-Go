@@ -258,7 +258,11 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         }
       }
       ready = false;
-      _withHostUsageJournal(replay, create: false, path: path, onIsolated: () => ready = true);
+      _withHostUsageJournal(replay, create: false, path: path,
+        onIsolated: () => ready = true,
+        // A cold owner has no in-memory observation to start its retry timer.
+        onBusy: () => _hostUsageAwaitingImport = true,
+      );
     }
     if (ready) _hostUsageAwaitingImport = false;
     return (changed: changed, ready: ready);
@@ -274,14 +278,16 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     required bool create,
     String? path,
     void Function()? onIsolated,
+    void Function()? onBusy,
   }) {
     if (_mainFile.isEmpty) return false;
-    return _accessUsageJournal(path ?? '$_mainFile.host-usage.sqlite', action, create: create, onIsolated: onIsolated);
+    return _accessUsageJournal(path ?? '$_mainFile.host-usage.sqlite', action, create: create, onIsolated: onIsolated, onBusy: onBusy);
   }
 
   static bool _accessUsageJournal(String file, void Function(Database) action, {
     required bool create,
     void Function()? onIsolated,
+    void Function()? onBusy,
   }) {
     Database? journal, guard;
     try {
@@ -292,10 +298,11 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       action(journal);
       return true;
     } on SqliteException catch (error) {
-      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED ||
-          (create && error.resultCode == SqlError.SQLITE_FULL)) {
+      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) {
+        onBusy?.call();
         return false;
       }
+      if (create && error.resultCode == SqlError.SQLITE_FULL) return false;
       if (error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB) {
         journal?.close();
         journal = null;
