@@ -1164,7 +1164,7 @@ ${lowPower ? tavernCalmJs : ''}
   // lower case is the same event (ST writes chat_id_changed for
   // CHAT_CHANGED). An event from the engine is answered once its handlers
   // are done and every engine call made meanwhile has come back.
-  var on={},inflight=[],runningListener=null;
+  var on={},inflight=[],runningListener=null,listenerEvent=null;
   // The body copy in a displayed row has its own subscriptions. Replacing
   // its text can retire it while the surrounding row remains connected.
   function MessageEventOwner(row){this.row=row;this.events=new Set();}
@@ -1211,11 +1211,17 @@ ${lowPower ? tavernCalmJs : ''}
   // Whose a listener is: a card script's (each its own frame there), or this
   // page's; clearing reaches only the caller's own, as one frame's would.
   function listenerOwner(){
-    var row=callerMessage(true);
-    // A stale named script cannot borrow the owner of a callback invoking it.
+    var row=callerMessage(true),e=window.event,fresh=runningListener&&e&&e!==listenerEvent;
     if(row===null||(row&&row._dshEventOwner===null))return null;
-    if(runningListener)return runningListener.owner;
-    var s=callerScript();if(s)return 'script:'+s.key;
+    if(runningListener&&!fresh)return runningListener.owner;
+    var s=callerScript();
+    if(s&&(!fresh||runningListener.owner!=='script:'+s.key))return 'script:'+s.key;
+    // The sender's frame is still on the stack when it clicks another row.
+    if(fresh&&row&&row._dshEventOwner===runningListener.owner)row=null;
+    if(!row&&e){
+      row=owner(e.currentTarget);
+      if(row&&(row.parentNode!==chat||row._dshEventOwner===null))return null;
+    }
     if(!row)return 'page';
     return row._dshEventOwner||(row._dshEventOwner=new MessageEventOwner(row));
   }
@@ -1234,8 +1240,8 @@ ${lowPower ? tavernCalmJs : ''}
     return Promise.all(hs.map(function(h){
       if(h.owner instanceof MessageEventOwner&&!h.owner.row)return null;
       return new Promise(function(ok){
-        var previous=runningListener;runningListener=h;
-        try{ok(h.fn.apply(null,args));}finally{runningListener=previous;}
+        var previous=runningListener,previousEvent=listenerEvent;runningListener=h;listenerEvent=window.event;
+        try{ok(h.fn.apply(null,args));}finally{runningListener=previous;listenerEvent=previousEvent;}
       }).then(function(){return null;},function(e){return e||new Error('failed');});
     }));
   }
