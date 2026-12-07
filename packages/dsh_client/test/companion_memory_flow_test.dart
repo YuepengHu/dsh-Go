@@ -2641,6 +2641,50 @@ void main() {
       }
     }
 
+    for (final wording in [true, false]) {
+      test('a settled background receipt can retire a damaged index (wording: $wording)', () {
+        const provider = 'local', model = 'tiny';
+        final usage = {'terminal': 'complete', 'output_tokens': 8};
+        final String request, table;
+        if (wording) {
+          table = 'wording_receipts';
+          const batch = 'followup:lamp:1';
+          request = store.reserveRequest(category: 'followup', batchId: batch, provider: provider, model: model,
+              inputTokens: 1, outputTokens: 1)!;
+          store.markRequestSent(request);
+          store.deferWordingUsage(archiveId: store.archiveId, requestId: request, batchId: batch,
+              provider: provider, model: model, usage: usage);
+        } else {
+          table = 'maintenance_receipts';
+          submit('user::shore', '岸边亮灯了。');
+          final claim = store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0,
+              forceTail: true, estimateTokens: estimate)!;
+          final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String)['id']! as String;
+          request = store.reserveAgentMaintenanceRequest(turnId: turn, provider: provider, model: model,
+              inputTokens: 1, outputTokens: 1)!;
+          store.markRequestSent(request);
+          store.deferAgentMaintenanceUsage(archiveId: store.archiveId, requestId: request,
+              turnId: turn, provider: provider, model: model, usage: usage);
+        }
+        final path = '${store.databasePath}.screen-usage.sqlite';
+        final db = sqlite3.open(path);
+        final page = db.select("SELECT rootpage FROM sqlite_schema WHERE type='index' AND tbl_name=?", [table]).single['rootpage'] as int;
+        final size = db.select('PRAGMA page_size').single.values.single as int;
+        db.close();
+        final file = File(path).openSync(mode: FileMode.writeOnlyAppend);
+        try {
+          file.setPositionSync((page - 1) * size);
+          file.writeByteSync(0xa5);
+        } finally {
+          file.closeSync();
+        }
+        reopen();
+        expect(store.requests().singleWhere((r) => r['id'] == request)['output_tokens'], 8);
+        expect(File(path).existsSync(), isFalse);
+        expect(directory.listSync().where((f) => f.path.contains('.screen-usage.sqlite.unreadable-')), isNotEmpty);
+      });
+    }
+
     for (final original in [false, true]) {
       test('a mixed journal retires settled Host and screen receipts (original: $original)', () {
         final source = original ? submit('user::question', '岸边有什么？') : null;
