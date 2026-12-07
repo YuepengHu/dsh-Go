@@ -80,7 +80,17 @@ _JournalUsage? _journalUsage(String table, Row row) {
 /// a sibling row whose complete receipt is still retrievable.
 Iterable<Row> _readableUsageRows(Database journal, String table) sync* {
   try {
-    final slots = journal.select('SELECT rowid FROM $table NOT INDEXED ORDER BY rowid');
+    ResultSet slots;
+    try {
+      slots = journal.select('SELECT rowid FROM $table NOT INDEXED ORDER BY rowid');
+    } on SqliteException catch (error) {
+      if (!_damagedUsagePage(error)) rethrow;
+      // The primary-key index carries the same rowids in an independent tree.
+      final key = journal.select("SELECT name FROM pragma_index_list(?) WHERE origin='pk'", [table]).firstOrNull;
+      if (key == null) return;
+      final name = (key['name'] as String).replaceAll('"', '""');
+      slots = journal.select('SELECT rowid FROM $table INDEXED BY "$name" ORDER BY rowid');
+    }
     for (final slot in slots) {
       try {
         final rows = journal.select('SELECT * FROM $table NOT INDEXED WHERE rowid=?', [slot.values.single]);
