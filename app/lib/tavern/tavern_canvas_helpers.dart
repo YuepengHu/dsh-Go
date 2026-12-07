@@ -203,9 +203,19 @@ const _js = r'''
     var m=/^\/([\s\S]+)\/([dgimsuvy]*)$/.exec(String(s));
     try{return m?new RegExp(m[1],m[2]):new RegExp(String(s));}catch(e){return null;}
   }
-  function trimmed(s,trims){
-    [].concat(trims||[]).forEach(function(t){if(t)s=s.split(substitudeMacros(t)).join('');});
-    return s;
+  var invalidDisplayTrim={};
+  function trimmed(value,trims,display){
+    // A numbered reference can select the replace callback's numeric offset.
+    // Only a valid trim list makes that a display rule error.
+    var offset=display&&typeof value==='number'&&Array.isArray(trims)&&
+      trims.every(function(t){return typeof t==='string';});
+    var text=String(value);
+    [].concat(trims||[]).forEach(function(t){
+      var trim=t||offset?substitudeMacros(t):'';
+      if(offset)throw invalidDisplayTrim;
+      if(t)text=text.split(trim).join('');
+    });
+    return text;
   }
   function formatAsTavernRegexedString(text,source,destination,o){
     var place=placements[source],depth=o&&typeof o.depth==='number'?o.depth:null,out=String(text);
@@ -220,13 +230,15 @@ const _js = r'''
       var find=regexFrom(x.substituteRegex?substitudeMacros(x.findRegex||''):x.findRegex||'');
       if(!find)return;
       var replace=String(x.replaceString||'').replace(/\{\{match\}\}/gi,'$0');
-      out=out.replace(find,function(){
+      function replaceMatch(){
         var args=[].slice.call(arguments),groups=typeof args[args.length-1]==='object'?args[args.length-1]:{};
         return substitudeMacros(replace.replace(/\$(\d+)|\$<([^>]+)>/g,function(all,n,name){
           var m=n!==undefined?args[+n]:(groups||{})[name];
-          return m?trimmed(String(m),x.trimStrings):'';
+          return m?trimmed(m,x.trimStrings,destination==='display'):'';
         }));
-      });
+      }
+      try{out=out.replace(find,replaceMatch);}
+      catch(error){if(error!==invalidDisplayTrim)throw error;}
     });
     return out;
   }
