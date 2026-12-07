@@ -18,7 +18,7 @@
 String tavernCanvasHelpersJs({required bool mvu}) => 'var mvuWanted=$mvu;$_js';
 
 const _js = r'''
-  var res={},ctx=null,storedPresets={},presetsLoading=null;
+  var res={},ctx=null,storedPresets={},presetsLoading=null,preloadedPresets=new WeakSet();
   function adoptResources(r,context){
     if(context)ctx=context;
     if(!r||!Object.keys(r).length)return;
@@ -738,13 +738,21 @@ const _js = r'''
   function inUse(name){return name==null||name==='in_use';}
   function preloadPresets(){
     if(presetsLoading)return presetsLoading;
-    var token=(res.presetLibrary||{}).version;
-    presetsLoading=Promise.all(((res.presetLibrary||{}).presets||[]).map(function(p){
+    var library=res.presetLibrary||{},token=library.version;
+    // Only a read confirmed against this library can skip the next fetch.
+    // A write reply can arrive after a newer library was already loaded.
+    var missing=(library.presets||[]).filter(function(p){
+      return token==null||!preloadedPresets.has(storedPresets[p.id]);
+    });
+    if(!missing.length)return;
+    presetsLoading=Promise.all(missing.map(function(p){
       return call('readPreset',{ref:{kind:'stored',presetId:p.id}}).then(function(s){return s;},function(){return null;});
     })).then(function(list){
       presetsLoading=null;
       if((res.presetLibrary||{}).version!==token)return;
-      list.forEach(function(s){if(s)storedPresets[s.ref.presetId]=s;});
+      list.forEach(function(s){if(s){
+        storedPresets[s.ref.presetId]=s;preloadedPresets.add(s);
+      }});
     });
     return presetsLoading;
   }
