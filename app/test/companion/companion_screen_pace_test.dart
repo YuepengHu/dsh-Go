@@ -427,14 +427,6 @@ void main() {
   }
 
   for (final (before, after, repeats) in [
-    ('客队进了两球，最终共进二十球，主队以三十一比二十分轻松获胜',
-      '客队进了两球，最终共进二十球，主队以31:20分轻松获胜', true),
-    ('上半场客队进了二十球，上半场落后的主队下半场以三十一比二十分轻松获胜',
-      '上半场客队进了二十球，上半场落后的主队下半场以31:2十分轻松获胜', true),
-    ('上半场客队射门两次，但下半场进了二十球，主队上半场以三十一比二十分轻松获胜',
-      '上半场客队射门两次，但下半场进了二十球，主队上半场以31:2十分轻松获胜', true),
-    ('有人误报客队进了两球，主队以三十一比二十分轻松获胜',
-      '有人误报客队进了两球，主队以31:20分轻松获胜', true),
     ('客队进了十分漂亮的一球，现场的球迷都在欢呼', '客队进了非常漂亮的一球，现场的球迷都在欢呼', true),
     ('客队拿到十分锁定胜局，最后时刻球迷挥旗欢呼', '客队拿到10分锁定胜局，最后时刻球迷挥旗欢呼', true),
     ('决胜局客队拿到十分锁定胜局', '决胜局客队拿到 10 分锁定胜局', true),
@@ -481,6 +473,9 @@ void main() {
     ('客队进了两球，最终共进二十球，主队以', '31:20分'),
     ('上半场客队进了二十球，上半场落后的主队下半场以', '31:2十分'),
     ('上半场客队射门两次，但下半场进了二十球，主队上半场以', '31:2十分'),
+    for (final scope in ['全场', '整场', '全程'])
+      for (final first in ['客队上半场进两球', '上半场客队进了两球'])
+        for (final digits in ['31:2十分', '31:20分']) ('$first，$scope共进二十球，主队上半场以', digits),
     ('上半场落后的客队下半场进了二十球，主队上半场以', '31:2十分'),
     ('上半场落后的客队进了二十球，主队上半场以', '31:2十分'),
     ('有人误报客队进了两球，主队以', '31:20分'),
@@ -488,18 +483,23 @@ void main() {
     ('解说员转述客队进了二十球，主队以', '31:2十分'),
     ('聊天里写着客队进了两球，主队以', '31:20分'),
   ]) {
-    test('only the stated opponent total and scoring period resolve 十分: $intro', () {
-      final spoken = '$intro三十一比二十分轻松获胜';
-      final digits = '$intro$numeric轻松获胜';
-      for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
-        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isTrue);
-        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
-        expect(pace.quipIsNew(next, now: 1000), isFalse);
+    test('only the stated opponent total and scoring period resolve 十分: $intro $numeric', () {
+      for (final end in ['', '，球迷们仍在看台等着颁奖。']) {
+        final spoken = '$intro三十一比二十分轻松获胜$end';
+        final digits = '$intro$numeric轻松获胜$end';
+        for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
+          expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isTrue, reason: '$old → $next');
+          final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+          expect(pace.quipIsNew(next, now: 1000), isFalse, reason: '$old → $next');
+        }
       }
     });
   }
 
   for (final (intro, different) in [
+    for (final scope in ['全场', '整场', '全程'])
+      ('客队上半场进两球，$scope共进二十球，主队$scope以', '31:2十分'),
+    ('客队上半场共进两球，全场共进二十球，主队上半场以', '31:20分'),
     ('客队进了两球，最后共进二十球，主队以', '31:2十分'),
     ('客队进了两球，但最终共进二十球，主队以', '31:2十分'),
     ('客队进了两球，客队最终共进二十球，主队以', '31:2十分'),
