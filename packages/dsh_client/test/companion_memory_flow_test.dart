@@ -2641,6 +2641,43 @@ void main() {
       }
     }
 
+    for (final original in [true, false]) {
+      test('a previous archive cannot hold the replacement archive behind damaged receipts (original: $original)', () {
+        final archive = store.archiveId;
+        final path = store.databasePath;
+        final side = File('$path.screen-usage.sqlite');
+        if (original) {
+          expect(store.deferShownScreenOriginal((
+            history: (id: archive, cutoff: store.archive['history_after_seq']! as int),
+            id: 'screen::previous', sessionId: store.lightSessionId, characterId: null, hostKey: null,
+            words: '港口亮灯了。', saidAtUtc: now, offsetMinutes: 0, saw: null, appLabel: null,
+          )), isTrue);
+        } else {
+          final first = delivery();
+          expect(store.deferHostChatUsage(archiveId: archive, deliveryId: first['id']! as String,
+              snapshot: hostSnapshot(first, [hostReceipt(id: 'previous')]), delivery: first), isTrue);
+          File('$path.host-usage.sqlite').renameSync(side.path);
+        }
+        final db = sqlite3.open(side.path);
+        db.execute('CREATE TABLE host_chat_snapshots(archive_id TEXT)');
+        db.close();
+        damageTable(side, 'host_chat_snapshots');
+        store.close();
+        File(path).renameSync('$path.previous');
+        open();
+
+        expect(store.archiveId, isNot(archive));
+        expect(store.messages(), isEmpty);
+        expect(store.requests(), isEmpty);
+        expect(side.existsSync(), isFalse);
+        final next = delivery(request: 'rpc-new');
+        expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: next['id']! as String,
+            snapshot: hostSnapshot(next, [hostReceipt(id: 'new', requestIds: ['rpc-new'])]), delivery: next), isTrue);
+        reopen();
+        expect(store.requests().map((r) => r['receipt_id']), ['new']);
+      });
+    }
+
     test('a damaged legacy Host table leaves both readable observation queues reachable', () {
       final first = delivery(), second = delivery(request: 'rpc-2');
       void defer(MemoryRow row, String id) {
