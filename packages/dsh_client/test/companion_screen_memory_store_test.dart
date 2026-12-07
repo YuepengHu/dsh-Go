@@ -43,6 +43,39 @@ class _JournalWithoutDeleteSharing implements File {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _AppearingUsageJournal implements File {
+  _AppearingUsageJournal(this.file);
+  final File file;
+  Database? peer;
+  int rawOpens = 0;
+
+  void appear() {
+    peer ??= sqlite3.open(file.path)
+      ..execute('CREATE TABLE peer_receipt(id INTEGER)')
+      ..execute('BEGIN IMMEDIATE');
+  }
+
+  @override
+  bool existsSync() {
+    final existed = file.existsSync();
+    if (!existed) appear();
+    return existed;
+  }
+
+  @override
+  RandomAccessFile openSync({FileMode mode = FileMode.read}) {
+    rawOpens++;
+    return file.openSync(mode: mode);
+  }
+
+  @override
+  DateTime lastModifiedSync() => file.lastModifiedSync();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+
 void main() {
   late Directory directory;
   late Database database;
@@ -189,26 +222,59 @@ void main() {
     }, skip: Platform.isWindows || Platform.isLinux ? false : 'Requires Windows delete sharing or Linux descriptor inspection');
   }
 
-  test('a damaged mixed journal with a stale WAL waits for a live local SQLite handle', () {
-    final path = '${store.databasePath}.screen-usage.sqlite';
-    final broken = File(path)..writeAsBytesSync(List.filled(1024, 0x51));
-    // A crash after a checkpoint can leave the WAL at zero bytes.
-    File('$path-wal').createSync();
-    final peer = sqlite3.open(path, mode: OpenMode.readOnly);
-    try {
-      expect(() => peer.select('SELECT name FROM sqlite_schema'),
-          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'header', SqlError.SQLITE_NOTADB)));
+  for (final host in [false, true]) {
+    test('a journal appearing during a presence check keeps its SQLite handles intact (Host: $host)', () {
+      final suffix = host ? 'host-usage' : 'screen-usage';
+      final path = '${store.databasePath}.$suffix.sqlite';
+      final journal = _AppearingUsageJournal(File(path));
+      final outer = Zone.current;
+      try {
+        IOOverrides.runZoned(() {
+          if (host) {
+            store.retryDeferredHostChatUsage();
+          } else {
+            store.discardShownScreenReceipt(archiveId: store.archiveId, sourceId: 'screen::saved');
+          }
+        }, createFile: (candidate) => candidate == path ? journal : outer.run(() => File(candidate)),
+        fseGetTypeSync: (candidate, follow) {
+          final type = outer.run(() => FileSystemEntity.typeSync(candidate, followLinks: follow));
+          if (candidate == path && type == FileSystemEntityType.notFound) journal.appear();
+          return type;
+        });
+        expect(journal.peer, isNotNull);
+        expect(journal.rawOpens, 0);
+      } finally {
+        journal.peer?.close();
+      }
+    });
+  }
+
+  for (final staleWal in [true, false]) {
+    final name = staleWal ? 'a damaged mixed journal with a stale WAL waits for a live local SQLite handle'
+        : 'a damaged mixed journal without side files waits for a live local SQLite handle';
+    test(name, () {
+      final path = '${store.databasePath}.screen-usage.sqlite';
+      final broken = File(path)..writeAsBytesSync(List.filled(1024, 0x51));
+      // A crash after a checkpoint can leave the WAL at zero bytes.
+      if (staleWal) {
+        File('$path-wal').createSync();
+      }
+      final peer = sqlite3.open(path, mode: OpenMode.readOnly);
+      try {
+        expect(() => peer.select('SELECT name FROM sqlite_schema'),
+            throwsA(isA<SqliteException>().having((e) => e.resultCode, 'header', SqlError.SQLITE_NOTADB)));
+        store.retryDeferredHostChatUsage();
+        expect(broken.existsSync(), isTrue);
+      } finally {
+        peer.close();
+      }
       store.retryDeferredHostChatUsage();
-      expect(broken.existsSync(), isTrue);
-    } finally {
-      peer.close();
-    }
-    store.retryDeferredHostChatUsage();
-    expect(broken.existsSync(), isFalse);
-    deferScreen('screen::newer');
-    say('user::next', '我也看到了。', role: 'user');
-    expect(store.messages().map((r) => r['id']), ['screen::newer', 'user::next']);
-  }, skip: Platform.isLinux || Platform.isAndroid || Platform.isWindows ? false : 'Needs native peer detection');
+      expect(broken.existsSync(), isFalse);
+      deferScreen('screen::newer');
+      say('user::next', '我也看到了。', role: 'user');
+      expect(store.messages().map((r) => r['id']), ['screen::newer', 'user::next']);
+    }, skip: Platform.isLinux || Platform.isAndroid || Platform.isWindows ? false : 'Needs native peer detection');
+  }
 
   test('quarantine keeps the last committed WAL frames with an unreadable main file', () {
     final path = '${store.databasePath}.screen-usage.sqlite';
