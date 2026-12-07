@@ -181,7 +181,9 @@ class CompanionScreenPace {
   );
   static final _reportIntro = RegExp(r'(?:^|[，,])\s*(?:有人|解说员?|主播|广播)?(?:误报|误传|传言|假设)\s*[，,]');
   static final _retractedScore = RegExp(
-    r'(?:比分|赛果|这(?:个|一|条)?(?:说法|消息)|这是)[^，,。！？；!?;\n]*(?:误报|误传|有误|不(?:属)?实)',
+    r'^(?:(?:但(?:是)?|不过|其实|后来(?:证实|发现|查明)?|经(?:核实|证实)))*'
+    r'(?:(?:这(?:个|一|条)?|该|本场(?:的)?)?(?:比分|赛果|说法|消息)|这)'
+    r'(?:(?:并)?不(?:属)?实|有误|(?:是|为|属于)(?:误报|误传))$',
   );
   static final _actual = RegExp(r'但(?:是)?|却|实际(?:上)?|后来|随后');
   static final _totalWords = RegExp(r'^(?:最终|最后|已(?:经)?|一共|总共|共|只|仅|才|合计|总计)*$');
@@ -215,7 +217,10 @@ class CompanionScreenPace {
     String? period(String? name) => name != null && _wholeMatch.hasMatch(name) ? null : name;
     final scoringPeriod = period(scoring[3] ?? scoring[1]);
     final sentence = intro + text.substring(score.start).split(_sentenceEnd).first;
-    if (_reportIntro.hasMatch(sentence) || _retractedScore.hasMatch(untilStop)) return null;
+    if (_reportIntro.hasMatch(sentence) ||
+        following.skip(1).any((clause) => _retractedScore.hasMatch(clause.trim()))) {
+      return null;
+    }
     final shorter = _scoreValue(score[2]!);
     final longer = _scoreValue(_number.matchAsPrefix(text, score.start)![2]!);
     final possible = {shorter, longer};
