@@ -719,10 +719,20 @@ ${lowPower ? tavernCalmJs : ''}
   // ST numbers .mes[mesid] by floor, and cards find a floor so: once this
   // page has the path, its messages carry their true floors (a long chat is
   // drawn from partway along).
+  function predictedFloor(node,index){
+    var m=msgs[index];
+    if(!m||(m.messageId!==undefined&&m.messageId!==index))return false;
+    var selected=m.ref;if(selected&&selected.nodeId===node)return true;
+    return (m.swipes||[]).some(function(s){return s.ref&&s.ref.nodeId===node;});
+  }
   function renumber(){
+    // The loaded chat window normally ends at the latest message. After a
+    // seek, the next displayed row usually follows the last matched node.
+    var next=msgs.length-lastList.length;
     for(var c=chat.firstElementChild;c;c=c.nextElementSibling){
-      if(!c.dataset.node)continue;
-      var f=floorOf(c.dataset.node);if(f>=0)c.setAttribute('mesid',String(f));
+      var node=c.dataset.node;if(!node)continue;
+      var floor=predictedFloor(node,next)?next:floorOf(node);
+      if(floor>=0){c.setAttribute('mesid',String(floor));next=floor+1;}
     }
   }
   // Displayed messages (酒馆助手's 渲染楼层 page).
