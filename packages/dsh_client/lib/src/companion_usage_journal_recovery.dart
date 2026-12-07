@@ -113,8 +113,9 @@ Iterable<Row> _usageReceiptsForArchive(Database journal, String table, Object? a
   }
 }
 
-bool _hasVerifiedUsageRow(Database journal, String table, Set<(String, Object?)> imported) =>
-    _readableUsageRows(journal, table).any((row) => table == 'host_chat_snapshots' || table == 'observed_host_usage'
+bool _hasVerifiedUsageRow(Database journal, String table, String archive, Set<(String, Object?)> imported) =>
+    _readableUsageRows(journal, table).where((row) => row['archive_id'] == archive).any((row) =>
+        table == 'host_chat_snapshots' || table == 'observed_host_usage'
         // The main transaction can commit even when a damaged index prevents removing its copy.
         ? !imported.contains((table, row['checksum'])) && _journalHostUsage(row, timed: table == 'observed_host_usage') != null
         : _journalUsage(table, row) != null);
@@ -154,9 +155,9 @@ bool _recoverableReply(_JournalReply reply) =>
   return null;
 }
 
-bool _hasVerifiedOriginal(Database journal, String table, Set<(String, Object?)> consumed) =>
+bool _hasVerifiedOriginal(Database journal, String table, String archive, Set<(String, Object?)> consumed) =>
     _readableUsageRows(journal, table).any((row) {
-  if (consumed.contains((table, row['checksum']))) return false;
+  if (row['archive_id'] != archive || consumed.contains((table, row['checksum']))) return false;
   if (table != 'shown_screen_lines') {
     final reply = _journalReply(row, host: table == 'confirmed_host_replies');
     return reply != null && _recoverableReply(reply);

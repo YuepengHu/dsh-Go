@@ -229,7 +229,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
               if (probe.select("PRAGMA quick_check('$table')").first.values.single != 'ok') {
                 damagedOriginal = true;
               }
-              if (table != 'original_receipt_order' && _hasVerifiedOriginal(probe, table, imported)) {
+              if (table != 'original_receipt_order' && _hasVerifiedOriginal(probe, table, archiveId, imported)) {
                 // A readable original may still need a dispatch receipt or its live display callback.
                 return false;
               }
@@ -254,7 +254,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       if (usageTables != null) {
         for (final row in usageTables) {
           try {
-            if (_hasVerifiedUsageRow(probe!, row['name'] as String, imported)) {
+            if (_hasVerifiedUsageRow(probe!, row['name'] as String, archiveId, imported)) {
               return false;
             }
           } on SqliteException catch (error) {
