@@ -420,12 +420,16 @@ const _storyJs = r'''
     return {name:x.name,is_user:x.role==='user',is_system:!!x.is_hidden,mes:x.message,extra:{},swipe_id:0,
       swipes:[x.message],variables:[clone(x.data)||{}]};
   }
+  function contextVariable(scope,name){
+    var value=(scope||{})[name];
+    return value!==null&&typeof value==='object'?clone(value):value;
+  }
   var context={
     getContext:function(){return context;},
     getCurrentChatId:function(){return d.chatId||undefined;},
     variables:{
-      local:{get:function(n){return (d.chat||{})[n];},set:readOnlyNow},
-      global:{get:function(n){return (d.global||{})[n];},set:readOnlyNow}
+      local:{get:function(n){return contextVariable(d.chat,n);},set:readOnlyNow},
+      global:{get:function(n){return contextVariable(d.global,n);},set:readOnlyNow}
     }
   };
   Object.defineProperties(context,{
