@@ -210,48 +210,49 @@ void main() {
     final scheduled = <Duration, void Function()>{};
     var notices = 0;
     final callbackErrors = <Object>[];
+    final owner = runZoned(
+      () => _InspectingUsageOwner(store, () {
+        notices++;
+        reader.select('SELECT * FROM room_revision');
+      }),
+      zoneSpecification: ZoneSpecification(
+        handleUncaughtError: (self, parent, zone, error, stack) {
+          if (error is SqliteException && error.resultCode == SqlError.SQLITE_BUSY) {
+            callbackErrors.add(error);
+          } else {
+            parent.handleUncaughtError(zone, error, stack);
+          }
+        },
+        createTimer: (self, parent, zone, delay, callback) {
+          final timer = parent.createTimer(zone, delay, callback);
+          if (delay == const Duration(seconds: 1) || delay == const Duration(seconds: 15)) {
+            scheduled[delay] = () {
+              timer.cancel();
+              zone.run(callback);
+            };
+          }
+          return timer;
+        },
+      ),
+    );
     try {
-      await runZoned(() async {
-        final owner = _InspectingUsageOwner(store, () {
-          notices++;
-          reader.select('SELECT * FROM room_revision');
-        });
-        try {
-          side.close();
-          final firstRetry = scheduled.remove(const Duration(seconds: 1));
-          expect(firstRetry, isNotNull);
-          firstRetry!();
-          expect(callbackErrors.single, isA<SqliteException>().having((e) => e.resultCode, 'room read', SqlError.SQLITE_BUSY));
-          expect(store.requests().map((r) => r['receipt_id']), ['physical-first']);
-          expect(store.hasPendingHostChatUsage, isTrue);
-          lock.execute('COMMIT');
-          cold.database.execute('DROP TRIGGER hold_second');
-          final next = scheduled.remove(const Duration(seconds: 15));
-          expect(next, isNotNull);
-          next!();
-          expect(store.requests().map((r) => r['receipt_id']), containsAll(['physical-first', 'physical-second']));
-          expect(notices, 2);
-        } finally {
-          owner.dispose();
-          await store.closed.future;
-        }
-      }, zoneSpecification: ZoneSpecification(handleUncaughtError: (self, parent, zone, error, stack) {
-        if (error is SqliteException && error.resultCode == SqlError.SQLITE_BUSY) {
-          callbackErrors.add(error);
-        } else {
-          parent.handleUncaughtError(zone, error, stack);
-        }
-      }, createTimer: (self, parent, zone, delay, callback) {
-        final timer = parent.createTimer(zone, delay, callback);
-        if (delay == const Duration(seconds: 1) || delay == const Duration(seconds: 15)) {
-          scheduled[delay] = () {
-            timer.cancel();
-            zone.run(callback);
-          };
-        }
-        return timer;
-      }));
+      side.close();
+      final firstRetry = scheduled.remove(const Duration(seconds: 1));
+      expect(firstRetry, isNotNull);
+      firstRetry!();
+      expect(callbackErrors.single, isA<SqliteException>().having((e) => e.resultCode, 'room read', SqlError.SQLITE_BUSY));
+      expect(store.requests().map((r) => r['receipt_id']), ['physical-first']);
+      expect(store.hasPendingHostChatUsage, isTrue);
+      lock.execute('COMMIT');
+      cold.database.execute('DROP TRIGGER hold_second');
+      final next = scheduled.remove(const Duration(seconds: 15));
+      expect(next, isNotNull);
+      next!();
+      expect(store.requests().map((r) => r['receipt_id']), containsAll(['physical-first', 'physical-second']));
+      expect(notices, 2);
     } finally {
+      owner.dispose();
+      await store.closed.future;
       reader.close();
       lock.close();
     }
