@@ -153,7 +153,8 @@ class CompanionScreenPace {
   static final _tenPoints = RegExp('($_tallyVerb)十分');
   static final _explicitTenPoints = RegExp('($_tallyVerb)${_scoreSpace}10$_scoreSpace分', unicode: true);
   static final _team = RegExp('主队|客队');
-  static const _periodWords = r'(?:[上下前后本这首末]|第[一二三四五六七八九十0-9]+)(?:半场|轮|场|节|局|盘)';
+  static const _matchPeriod = '(?:全场|整场|全程)';
+  static const _periodWords = '(?:$_matchPeriod|(?:[上下前后本这首末]|第[一二三四五六七八九十0-9]+)(?:半场|轮|场|节|局|盘))';
   static final _period = RegExp(_periodWords);
   static final _scoringTeam = RegExp('($_periodWords)?(主队|客队)($_periodWords)?(?:最终|最后)?以\$');
   // Infer a tally from an asserted team clause. Other introductions can be
@@ -162,10 +163,10 @@ class CompanionScreenPace {
     '^(?:(?:但(?:是)?|却|实际(?:上)?|后来|随后))*'
     '(?:$_periodWords)?(?:(?:暂时|目前|一度)?(?:落后|领先|受伤)的)?(?:最终|最后)?\$',
   );
-  static final _finalTotal = RegExp(r'^(?:全场|最终|最后|一共|总共|合计|总计|共)');
+  static final _finalTotal = RegExp('^(?:$_matchPeriod|最终|最后|一共|总共|合计|总计|共)');
   static final _sentenceEnd = RegExp(r'[。！？；!?;\n]|[.](?![0-9])');
   static final _actual = RegExp(r'但(?:是)?|却|实际(?:上)?|后来|随后');
-  static final _totalWords = RegExp(r'^(?:全场|最终|最后|已(?:经)?|一共|总共|共|只|仅|才|合计|总计)*$');
+  static final _totalWords = RegExp(r'^(?:最终|最后|已(?:经)?|一共|总共|共|只|仅|才|合计|总计)*$');
   static final _missed = RegExp(r'^(?:并|还)?(?:没(?:有)?|未(?:能)?|差(?:一)?点|险些)$');
 
   // Only an opponent's stated tally for this period can decide between the
@@ -176,15 +177,20 @@ class CompanionScreenPace {
     final scoring = _scoringTeam.firstMatch(clause);
     if (scoring == null) return null;
     final scoringTeam = scoring[2];
-    String? period(String? name) => name == '本场' || name == '这场' ? null : name;
+    String? period(String? name) => switch (name) {
+      '全场' || '整场' || '全程' || '本场' || '这场' => null,
+      _ => name,
+    };
     final scoringPeriod = period(scoring[3] ?? scoring[1]);
     final sentence = before.split(_sentenceEnd).last + text.substring(score.start).split(_sentenceEnd).first;
     final shorter = _scoreValue(score[2]!);
     final longer = _scoreValue(_number.matchAsPrefix(text, score.start)![2]!);
     final possible = {shorter, longer};
     final totals = <String>{};
+    var hasMatchTotal = false;
     String? side, tallyPeriod, finalTally;
-    for (final words in sentence.split(_clauseBreak)) {
+    for (final clause in sentence.split(_clauseBreak)) {
+      final words = clause.trim();
       final teams = _team.allMatches(words).toList();
       final team = teams.singleOrNull;
       final explicitPeriod = _period.allMatches(words).lastOrNull;
@@ -203,13 +209,21 @@ class CompanionScreenPace {
         tallyPeriod = null;
         continue;
       }
-      if (side == null || side == scoringTeam || tallyPeriod != scoringPeriod) continue;
+      if (side == null || side == scoringTeam) continue;
       final start = team?.end ?? 0;
       for (final found in _tally.allMatches(words, start)) {
         // A count followed by a condition or reported speech is not a stated total.
         final tail = words.substring(found.end).trim();
         if (tail.isNotEmpty && tail != '了') continue;
         final intro = words.substring(start, found.start).split(_actual).last.replaceFirst(_period, '');
+        if (tallyPeriod != scoringPeriod) {
+          // A running count in one half followed by a whole-match tally does
+          // not establish the final score for the half.
+          if (tallyPeriod == null && explicitPeriod != null && _totalWords.hasMatch(intro)) {
+            hasMatchTotal = true;
+          }
+          continue;
+        }
         final value = _scoreValue(found[2]!);
         if (_totalWords.hasMatch(intro)) {
           if (_finalTotal.hasMatch(intro)) finalTally = value;
@@ -223,7 +237,7 @@ class CompanionScreenPace {
       if (finalTally == longer) return false;
       return null;
     }
-    if (totals.length == 1) possible.retainAll(totals);
+    if (totals.length == 1 && !hasMatchTotal) possible.retainAll(totals);
     return possible.length == 1 ? possible.single == shorter : null;
   }
 
