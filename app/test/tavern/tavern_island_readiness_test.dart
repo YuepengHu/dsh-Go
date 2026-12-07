@@ -118,9 +118,21 @@ void main() {
 
   testWidgets('a loaded island keeps its words when only variables change', (tester) async {
     final feed = _StoryFeed();
+    final dir = Directory.systemTemp.createTempSync('dsh-island-words-');
+    final file = File('${dir.path}/page.json');
+    const probe = 'test/tavern/support/island_story_words_test.mjs';
+    Future<String> runNode(List<String> args, Map<String, Object?> fixture) async {
+      final output = await tester.runAsync(() async {
+        await file.writeAsString(jsonEncode(fixture));
+        return Process.run('node', args, environment: {'DSH_ISLAND_WORDS': file.path});
+      });
+      expect(output?.exitCode, 0, reason: '${output?.stdout}\n${output?.stderr}');
+      return (output!.stdout as String).trim();
+    }
+
     final first = 'Opening🪷' * 1024, own = 'Reply字' * 1024, last = 'Ending.' * 1024;
-    TavernIslandStory story(int turn, String tail) => TavernIslandStory(
-      floors: const {'reply': (floor: 1, data: {})},
+    TavernIslandStory story(int turn, String tail, {int floor = 1}) => TavernIslandStory(
+      floors: {'reply': (floor: floor, data: const {})},
       words: {
         0: (name: 'One', role: 'assistant', hidden: false, message: first, data: const {}),
         2: (name: 'Three', role: 'assistant', hidden: false, message: tail, data: const {}),
@@ -132,7 +144,10 @@ void main() {
       feed.controller.add(story(0, last));
       await _mount(tester, () => feed.controller.stream, text: own);
       final controller = platform.controllers.single;
-      controller.channel.onMessageReceived(const JavaScriptMessage(message: '48'));
+      Future<String> height(String html) => runNode([probe, '--height'], {'document': html});
+      void deliver(String report) => controller.channel.onMessageReceived(JavaScriptMessage(message: report));
+      final firstHeight = await height(controller.documents.single);
+      deliver(firstHeight);
       for (final (turn, tail) in [(1, last), (2, 'edited'), (3, last)]) {
         feed.controller.add(story(turn, tail));
         await tester.pumpAndSettle();
@@ -143,23 +158,25 @@ void main() {
       for (final update in updates) {
         expect(utf8.encode(update).length, lessThan(2000));
       }
-      await tester.runAsync(() async {
-        final dir = await Directory.systemTemp.createTemp('dsh-island-words-');
-        try {
-          final file = File('${dir.path}/page.json');
-          await file.writeAsString(jsonEncode({'document': controller.documents.single, 'updates': updates}));
-          final result = await Process.run(
-            'node',
-            ['--test', 'test/tavern/support/island_story_words_test.mjs'],
-            environment: {'DSH_ISLAND_WORDS': file.path},
-          );
-          expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
-        } finally {
-          await dir.delete(recursive: true);
-        }
-      });
+      await runNode(['--test', probe], {'document': controller.documents.single, 'updates': updates});
+
+      // A floor changes number. The old document may report after the new load
+      // starts and before its first height; only the new report can flush turn 5.
+      feed.controller.add(story(4, last, floor: 0));
+      await tester.pumpAndSettle();
+      expect(controller.documents, hasLength(2));
+      feed.controller.add(story(5, last, floor: 0));
+      await tester.pumpAndSettle();
+      deliver(firstHeight);
+      deliver('48');
+      Iterable<String> sent() => controller.scripts.where((s) => s.contains('dshStoryUpdate('));
+      expect(sent(), hasLength(3));
+      deliver(await height(controller.documents.last));
+      expect(sent(), hasLength(4));
+      expect(sent().last, contains('"turn":5'));
     } finally {
       await _unmount(tester, [feed]);
+      dir.deleteSync(recursive: true);
     }
   });
 

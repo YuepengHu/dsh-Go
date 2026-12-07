@@ -6,20 +6,29 @@ import vm from 'node:vm';
 const { document: html, updates } = JSON.parse(readFileSync(process.env.DSH_ISLAND_WORDS, 'utf8'));
 
 function openIsland() {
+  const timers = [], reports = [];
   const page = vm.createContext({
-    document: { addEventListener() {} },
+    document: {
+      addEventListener() {},
+      getElementById() { return { getBoundingClientRect: () => ({ height: 48 }) }; },
+    },
+    TavernIsland: { postMessage(value) { reports.push(value); } },
     addEventListener() {},
-    setTimeout() {},
+    setTimeout(fn) { timers.push(fn); },
   });
   page.window = page;
   for (const match of html.matchAll(/<script nonce="[^"]+">([\s\S]*?)<\/script>/g)) {
     vm.runInContext(match[1], page);
   }
-  return page;
+  for (const timer of timers) timer();
+  assert.equal(reports.length, 1);
+  return { page, height: reports[0] };
 }
 
-test('island story updates can skip a delivery and restore the original tail', () => {
-  const page = openIsland();
+if (process.argv.includes('--height')) {
+  process.stdout.write(openIsland().height);
+} else test('island story updates can skip a delivery and restore the original tail', () => {
+  const { page } = openIsland();
   const initial = page.SillyTavern.getContext().chat.map(row => row.mes);
   function read(turn, tail) {
     assert.equal(page.getVariables({ type: 'chat' }).turn, turn);
