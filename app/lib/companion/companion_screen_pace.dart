@@ -398,10 +398,11 @@ class CompanionScreenPace {
   static final _indirectControl = RegExp(r'(?:说|问)(?:道|过)?$|假设|假如|如果|例如|比如');
   static const _closingQuote = {'“': '”', '「': '」', '『': '』', '"': '"'};
 
-  static ({Map<(String, String?), bool?> states, String wording}) _controlStates(String text) {
-    if (!text.contains('按钮') && !text.contains('状态标签')) return (states: const {}, wording: text);
+  static ({Map<(String, String?), bool?> states, String wording, String surrounding}) _controlStates(String text) {
+    if (!text.contains('按钮') && !text.contains('状态标签')) return (states: const {}, wording: text, surrounding: text);
     final states = <(String, String?), bool?>{};
     final wording = <String>[];
+    final surrounding = <String>[];
     var indirect = false;
     for (final part in _controlClauses.allMatches(text)) {
       final clause = part[1]!.trim();
@@ -410,6 +411,7 @@ class CompanionScreenPace {
       indirect = reported && (end == '，' || end == ',');
       if (reported || end.endsWith('？') || end.endsWith('?')) {
         wording.add(clause);
+        surrounding.add(clause);
         continue;
       }
       final claim = clause.replaceFirst(_controlIntro, '');
@@ -423,6 +425,7 @@ class CompanionScreenPace {
         final button = _buttonState.firstMatch(claim);
         if (button == null) {
           wording.add(clause);
+          surrounding.add(clause);
           continue;
         }
         key = (button[1]!, null);
@@ -432,7 +435,7 @@ class CompanionScreenPace {
       // Conflicting statements about this control do not establish its state.
       states.update(key, (old) => old == positive ? positive : null, ifAbsent: () => positive);
     }
-    return (states: states, wording: wording.join('，'));
+    return (states: states, wording: wording.join('，'), surrounding: surrounding.join('，'));
   }
 
   static bool _alike(String left, String right) {
@@ -458,7 +461,13 @@ class CompanionScreenPace {
     final current = _withoutClockTimes(line);
     final words = _words(current);
     final controls = _controlStates(current);
-    late final subjects = controls.states.keys.map((key) => key.$1).toSet();
+    // For direct named observations, resolve each property from its latest
+    // display, even when the other controls on that display have changed.
+    final named = controls.states.isNotEmpty && controls.states.entries.every(
+      (entry) => entry.value != null && _namedControl.hasMatch(entry.key.$1),
+    );
+    final pending = named ? controls.states.keys.toSet() : null;
+    bool? sameDescription;
     for (final old in earlier.toList().reversed) {
       if (!_hasQuipWords(old)) continue;
       final previous = _withoutClockTimes(old);
@@ -467,12 +476,17 @@ class CompanionScreenPace {
       var alike = _alike(_words(oldScore), newScore == current ? words : _words(newScore));
       if (controls.states.isNotEmpty) {
         final past = _controlStates(oldScore);
-        // A different named button can share the entire description of the page.
-        // Keep looking for the last statement about this control.
-        late final previousSubjects = past.states.keys.map((key) => key.$1).toSet();
-        if (past.states.isNotEmpty && subjects.every(_namedControl.hasMatch) && previousSubjects.every(_namedControl.hasMatch) &&
-            subjects.any((name) => !previousSubjects.contains(name)) &&
-            previousSubjects.any((name) => !subjects.contains(name))) {
+        if (pending != null) {
+          var shared = false;
+          for (final entry in past.states.entries) {
+            if (entry.value == null || !controls.states.containsKey(entry.key)) continue;
+            shared = true;
+            if (pending.remove(entry.key) && entry.value != controls.states[entry.key]) return false;
+          }
+          if (shared && (alike || _words(past.surrounding) == _words(controls.surrounding))) {
+            sameDescription ??= _numbers(oldScore) == _numbers(newScore);
+          }
+          if (pending.isEmpty && sameDescription != null) return sameDescription;
           continue;
         }
         final opposite = past.states.entries.any((state) {
