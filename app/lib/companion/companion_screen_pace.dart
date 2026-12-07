@@ -176,6 +176,9 @@ class CompanionScreenPace {
   static final _scoreResult = RegExp(
     r'^(?:轻松|艰难|惊险|勉强|顺利|成功|一举|一度|暂时|最终)?(?:获胜|取胜|胜出|领先|落后|反超|逆转)(?:了)?$',
   );
+  static final _scoreConfirmation = RegExp(
+    r'^(?:(?:这(?:个|一)?(?:比分|赛果|说法)|这)(?:是)?)?(?:是吗|对吗|没错吧|对吧|真的吗|真的(?:吗)?|属实吗|准确吗)$',
+  );
   static final _reportIntro = RegExp(r'(?:^|[，,])\s*(?:有人|解说员?|主播|广播)?(?:误报|误传|传言|假设)\s*[，,]');
   static final _retractedScore = RegExp(
     r'(?:比分|赛果|这(?:个|一|条)?(?:说法|消息)|这是)[^，,。！？；!?;\n]*(?:误报|误传|有误|不(?:属)?实)',
@@ -200,14 +203,17 @@ class CompanionScreenPace {
       if (!_tally.allMatches(prior).any((match) => match.end == prior.length)) return null;
     }
     final afterDegree = text.substring(score.end + '十分'.length);
-    final result = afterDegree.split(_clauseBreak).first.trim();
+    final untilStop = afterDegree.split(_sentenceEnd).first;
+    final following = untilStop.split(_clauseBreak);
+    if (!_scoreResult.hasMatch(following.first.trim())) return null;
     final punctuation = _sentenceEnd.firstMatch(afterDegree)?[0];
-    if (!_scoreResult.hasMatch(result) || punctuation == '?' || punctuation == '？') return null;
+    if ((punctuation == '?' || punctuation == '？') &&
+        (following.length == 1 || _scoreConfirmation.hasMatch(following.last.trim()))) return null;
     final scoringTeam = scoring[2];
     String? period(String? name) => name != null && _wholeMatch.hasMatch(name) ? null : name;
     final scoringPeriod = period(scoring[3] ?? scoring[1]);
     final sentence = intro + text.substring(score.start).split(_sentenceEnd).first;
-    if (_reportIntro.hasMatch(sentence) || _retractedScore.hasMatch(afterDegree.split(_sentenceEnd).first)) return null;
+    if (_reportIntro.hasMatch(sentence) || _retractedScore.hasMatch(untilStop)) return null;
     final shorter = _scoreValue(score[2]!);
     final longer = _scoreValue(_number.matchAsPrefix(text, score.start)![2]!);
     final possible = {shorter, longer};
