@@ -680,6 +680,23 @@ void main() {
     expect(store.requests().singleWhere((row) => row['id'] == next)['raw_usage'], usage);
   });
 
+  test('a hot shown write can retire a broken index after readable usage is replayed', () {
+    final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+        inputTokens: 4, outputTokens: 3)!;
+    store.markRequestSent(id);
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: id, provider: 'local', model: 'model',
+        usage: {'terminal': 'complete', 'output_tokens': 3}), isTrue);
+    deferScreen('screen::older');
+    damageUsagePage('${store.databasePath}.screen-usage.sqlite', 'sqlite_autoindex_shown_screen_lines_1');
+    final next = shownLine('screen::new');
+    expect(store.deferShownScreenOriginal(next), isFalse);
+    expect(store.deferShownScreenOriginal(next), isTrue);
+    store.close();
+    open();
+    expect(store.messages().map((r) => r['id']), ['screen::older', 'screen::new']);
+    expect(store.requests().singleWhere((r) => r['id'] == id)['output_tokens'], 3);
+  });
+
   test('a stale unsent copy cannot hold new usage behind a broken primary table', () {
     final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
         inputTokens: 4, outputTokens: 3)!;
