@@ -316,7 +316,43 @@ void main() {
     store.close();
     open();
     expect(store.messages().map((row) => row['text']), expected);
+    expect(File(path).existsSync(), isFalse);
+    deferScreen('screen::newer');
+    say('user::next', '我也看到了。', role: 'user');
+    expect(store.messages().map((row) => row['id']), [
+      'user::lamp', 'reply:user::lamp:host', 'screen::lamp', 'screen::newer', 'user::next',
+    ]);
   });
+
+  for (final terminal in [false, true]) {
+    test('a damaged journal stops waiting for missing dispatch evidence (terminal: $terminal)', () {
+      final source = say('user::lamp', '灯呢？', role: 'user', offset: 0);
+      final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+          inputTokens: 3, outputTokens: 3)!;
+      store.markRequestUncertain(request);
+      expect(store.deferCompletedChatReply(source: source, requestId: request,
+          controlRevision: store.archive['control_revision']! as int, text: '白灯亮了。',
+          saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true), provider: 'local', model: 'model',
+          usage: {'terminal': 'complete', 'output_tokens': 2}), isTrue);
+      final path = '${store.databasePath}.screen-usage.sqlite';
+      store.close();
+      damageUsagePage(path, 'confirmed_host_replies');
+      open();
+      expect(File(path).existsSync(), isTrue, reason: 'fresh dispatch evidence may still arrive');
+      if (terminal) {
+        store.finishRequest(request, terminal: 'not_sent');
+      } else {
+        now += Duration.millisecondsPerDay;
+      }
+      store.close();
+      open();
+      expect(File(path).existsSync(), isFalse);
+      expect(store.messages().map((row) => row['id']), ['user::lamp']);
+      deferScreen('screen::newer');
+      say('user::next', '我看到了。', role: 'user');
+      expect(store.messages().map((row) => row['id']), ['user::lamp', 'screen::newer', 'user::next']);
+    });
+  }
 
   test('a damaged Host page keeps a readable Light reply available for later dispatch evidence', () {
     final question = say('user::lamp', '灯塔在哪？', role: 'user', offset: 0);
