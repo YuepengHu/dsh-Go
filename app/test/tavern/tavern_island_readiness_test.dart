@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/tavern/tavern_island_story.dart';
@@ -36,6 +37,7 @@ Future<void> _mount(
   WidgetTester tester,
   Stream<TavernIslandStory> Function() stories, {
   String html = _html,
+  String text = _text,
   bool noScripts = false,
 }) async {
   await tester.pumpWidget(
@@ -58,7 +60,7 @@ Future<void> _mount(
           body: TavernIslandMessage(
             chatId: 'chat',
             nodeId: 'reply',
-            text: _text,
+            text: text,
             name: 'Speaker',
             user: false,
             child: TavernHtmlIsland(html: html),
@@ -111,6 +113,53 @@ void main() {
       expect(find.text(appL10n.tavernIslandStoryWaiting), findsNothing);
     } finally {
       await _unmount(tester, [stories]);
+    }
+  });
+
+  testWidgets('a loaded island keeps its words when only variables change', (tester) async {
+    final feed = _StoryFeed();
+    final first = 'Opening🪷' * 1024, own = 'Reply字' * 1024, last = 'Ending.' * 1024;
+    TavernIslandStory story(int turn, String tail) => TavernIslandStory(
+      floors: const {'reply': (floor: 1, data: {})},
+      words: {
+        0: (name: 'One', role: 'assistant', hidden: false, message: first, data: const {}),
+        2: (name: 'Three', role: 'assistant', hidden: false, message: tail, data: const {}),
+      },
+      chat: {'turn': turn},
+      last: (floor: 2, data: const {}),
+    );
+    try {
+      feed.controller.add(story(0, last));
+      await _mount(tester, () => feed.controller.stream, text: own);
+      final controller = platform.controllers.single;
+      controller.channel.onMessageReceived(const JavaScriptMessage(message: '48'));
+      for (final (turn, tail) in [(1, last), (2, 'edited'), (3, last)]) {
+        feed.controller.add(story(turn, tail));
+        await tester.pumpAndSettle();
+      }
+      expect(controller.documents, hasLength(1));
+      final updates = controller.scripts.where((s) => s.contains('dshStoryUpdate(')).toList();
+      expect(updates, hasLength(3));
+      for (final update in updates) {
+        expect(utf8.encode(update).length, lessThan(2000));
+      }
+      await tester.runAsync(() async {
+        final dir = await Directory.systemTemp.createTemp('dsh-island-words-');
+        try {
+          final file = File('${dir.path}/page.json');
+          await file.writeAsString(jsonEncode({'document': controller.documents.single, 'updates': updates}));
+          final result = await Process.run(
+            'node',
+            ['--test', 'test/tavern/support/island_story_words_test.mjs'],
+            environment: {'DSH_ISLAND_WORDS': file.path},
+          );
+          expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+        } finally {
+          await dir.delete(recursive: true);
+        }
+      });
+    } finally {
+      await _unmount(tester, [feed]);
     }
   });
 
@@ -229,6 +278,8 @@ class _Controller extends PlatformWebViewController {
 
   final documents = <String>[];
   final baseUrls = <String?>[];
+  final scripts = <String>[];
+  late JavaScriptChannelParams channel;
 
   @override
   Future<void> loadHtmlString(String html, {String? baseUrl}) async {
@@ -243,13 +294,17 @@ class _Controller extends PlatformWebViewController {
   Future<void> setBackgroundColor(Color color) async {}
 
   @override
-  Future<void> addJavaScriptChannel(JavaScriptChannelParams javaScriptChannelParams) async {}
+  Future<void> addJavaScriptChannel(JavaScriptChannelParams javaScriptChannelParams) async {
+    if (javaScriptChannelParams.name == 'TavernIsland') channel = javaScriptChannelParams;
+  }
 
   @override
   Future<void> setPlatformNavigationDelegate(PlatformNavigationDelegate handler) async {}
 
   @override
-  Future<void> runJavaScript(String javaScript) async {}
+  Future<void> runJavaScript(String javaScript) async {
+    scripts.add(javaScript);
+  }
 }
 
 class _Navigation extends PlatformNavigationDelegate {
