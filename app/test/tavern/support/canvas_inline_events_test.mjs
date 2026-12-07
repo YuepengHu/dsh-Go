@@ -220,3 +220,26 @@ test('a new inline click dispatched by a page listener belongs to the clicked ro
   await w.eventEmit('drive');
   assert.deepEqual(await emit('clear'), [2, 'page']);
 });
+
+test('a named row listener can click another row and receive a Tavern event back', async () => {
+  const body = `(() => { const id = next();
+    for (const key of ['clear', 'delegate', 'inner']) eventOn(key, () => effects.push(id));
+    if (id === 2) {
+      eventOn('click first', () => clickFirst());
+      eventOn('clear second', () => eventClearEvent('inner'));
+    }
+  })()`.replaceAll('\n', ' ');
+  const { w, chat, effects, emit, click } = await start(true, [body, body]);
+  const button = w.document.createElement('button'), span = w.document.createElement('span');
+  chat.children[0].querySelector('.mes_text').appendChild(button);
+  button.appendChild(span);
+  for (const key of ['clear', 'delegate', 'inner']) w.eventOn(key, () => effects.push('page'));
+  w.clickFirst = () => {
+    click(span, chat, "eventClearEvent('delegate')");
+    return click(span, button, "eventClearEvent('clear'); return eventEmit('clear second')");
+  };
+  await w.eventEmit('click first');
+  assert.deepEqual(await emit('clear'), [2, 'page']);
+  assert.deepEqual(await emit('inner'), [1, 'page']);
+  assert.deepEqual(await emit('delegate'), [1, 2]);
+});
