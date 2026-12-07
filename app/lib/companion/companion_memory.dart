@@ -614,9 +614,15 @@ class CompanionMemoryOwner extends ChangeNotifier {
   void _saveObservedHostChatUsage(MemoryRow delivery, Map<String, Object?> snapshot) {
     final observedAt = _now();
     bool save() {
-      final saved = store.retainObservedHostChatUsage(delivery, snapshot, observedAt);
-      if (saved == true) changed();
+      final bool? saved;
+      try {
+        saved = store.retainObservedHostChatUsage(delivery, snapshot, observedAt);
+      } on SqliteException {
+        _retryUnwrittenHostUsage();
+        rethrow;
+      }
       if (saved != null) _retryUnwrittenHostUsage();
+      if (saved == true) changed();
       return saved != null;
     }
 
@@ -655,8 +661,9 @@ class CompanionMemoryOwner extends ChangeNotifier {
     if (_disposed || _hostUsageRetry != null || !store.hasPendingHostChatUsage) return;
     _hostUsageRetry = Timer(delay, () {
       _hostUsageRetry = null;
-      if (store.retryDeferredHostChatUsage()) changed();
+      final saved = store.retryDeferredHostChatUsage();
       _retryUnwrittenHostUsage(_hostUsageRefresh);
+      if (saved) changed();
     });
   }
 
