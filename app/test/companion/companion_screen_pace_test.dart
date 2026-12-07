@@ -254,6 +254,10 @@ void main() {
 
   test('screen detail cleaning stays idempotent across whitespace, marks and the scalar limit', () {
     final cases = <String, String>{
+      '\u200b': '', '\u2060' * 20: '',
+      '${'\u2060' * 20}白色救生圈': '白色救生圈',
+      '\u200b👩‍🚒 ✈️ e\u0301\u2060': '👩‍🚒 ✈️ e\u0301',
+      '白\u2060色救生圈。': '白\u2060色救生圈。',
       'Practical Gardening demo': 'Practical Gardening',
       '\ud800': '', '\udc00': '', '🐳': '🐳',
       '[表情:开\n心]灯塔': '灯塔',

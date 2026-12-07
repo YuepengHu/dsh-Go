@@ -2660,6 +2660,26 @@ void main() {
     });
   }
 
+  for (final (raw, observed) in <(String, String?)>[
+    ('\u2060' * 20, null), ('\u200b👩‍🚒 ✈️\u2060', '👩‍🚒 ✈️'),
+    ('白\u2060色救生圈。', '白\u2060色救生圈。'),
+  ]) {
+    test('reopened screen observations keep archived graphemes in their original: $raw', () {
+      store.submitMessage(
+        id: 'screen:host:detail', sessionId: 'light:screen', role: 'assistant', text: '这段看清了。',
+        characterId: character, saidAtUtc: ++now, offsetMinutes: 0, screenSaw: raw,
+      );
+      store.close();
+      open();
+      expect(store.messages().single['screen_saw'], raw);
+      expect(store.messages(forModel: true).single['screen_saw'], observed);
+      expect(store.modelMessages(characterId: character).single['screen_saw'], observed);
+      final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
+      expect(sources.single['screen_saw'], observed);
+      expect(store.messages().single['screen_saw'], raw);
+    });
+  }
+
   const timing = '这段用时1.5秒。';
   for (final (fact, detail, retained) in [
     ('I like tea.', '“I like tea!”', false),
