@@ -537,6 +537,7 @@ ${lowPower ? tavernCalmJs : ''}
   // anything else about the path — a message gone or moved, a revision this
   // copy did not come from — is read afresh as a new snapshot.
   var loaded=false,lastSeq=0,pathRev=null,held=[],droppedThrough=0,heldGeneration=0;
+  var incompleteCacheErrors=new WeakSet();
   function sameRef(a,b){return !!a&&!!b&&a.chatId===b.chatId&&a.nodeId===b.nodeId;}
   function setVar(v){
     var t=v.target||{};
@@ -587,6 +588,7 @@ ${lowPower ? tavernCalmJs : ''}
         try{
           for(;;){
             var generation=heldGeneration,id=held.length&&held[0].contextId;
+            s=null; // Release an obsolete full history while the next read is pending.
             s=await call('snapshot');
             if(generation!==heldGeneration){required=0;continue;}
             var context=s.context&&s.context.id,target=held.length&&held[0].contextId;
@@ -600,8 +602,14 @@ ${lowPower ? tavernCalmJs : ''}
             if(covered<required)throw new Error('The snapshot did not cover the missing cache deliveries.');
             required=droppedThrough;
           }
-        }catch(x){loading=null;throw x;}
-        droppedThrough=0;
+        }catch(x){
+          if(droppedThrough||heldGeneration){
+            if(x===null||(typeof x!=='object'&&typeof x!=='function'))x=new Error(String(x));
+            incompleteCacheErrors.add(x);
+          }
+          loading=null;throw x;
+        }
+        droppedThrough=0;heldGeneration=0;
         msgs=s.messages||[];
         for(var k in vars)if(k.indexOf('message:')===0&&vars[k].pending===undefined)delete vars[k];
         (s.variables||[]).forEach(function(v){
@@ -1155,7 +1163,19 @@ ${lowPower ? tavernCalmJs : ''}
   function attempt(f){try{return f();}catch(e){return Promise.reject(e);}}
   function renamed(m){var x={};for(var k in m)if(k!=='message_id')x[renames[k]||k]=m[k];return x;}
   function refreshOf(o){return {refresh:(o&&o.refresh)||'affected'};}
-  function caughtUp(p){return p.then(function(){if(!loaded&&loading)return loading.then(function(){},function(){});});}
+  function pendingCacheRead(){
+    if(loaded)return null;
+    return loading||((droppedThrough||heldGeneration)?dsh.scripts.ready():null);
+  }
+  function caughtUp(p){return p.then(function(){
+    var read=pendingCacheRead();
+    if(read)return read.then(function(){},function(error){
+      if(!incompleteCacheErrors.has(error))return;
+      // The host already accepted the edit. Only the local read failed.
+      var failure=new Error('The message edit was committed, but the canvas could not refresh: '+error.message);
+      failure.code=error.code;failure.committed=true;failure.cause=error;throw failure;
+    });
+  });}
   function setChatMessages(list,o){return attempt(function(){
     var patches=[].concat(list||[]).map(function(m){
       if(!m||typeof m.message_id!=='number')throw new TypeError('each message names its message_id');
@@ -1226,12 +1246,16 @@ ${lowPower ? tavernCalmJs : ''}
   function lifecycle(d){
     // Its handlers read what the engine had: after the snapshot, if one
     // is on its way.
-    var first=loaded||!loading?Promise.resolve():loading.then(null,function(){});
+    var read=pendingCacheRead();
+    var first=read?read.then(function(){},function(error){return incompleteCacheErrors.has(error)?error:null;}):Promise.resolve();
     var w={entries:[]};
     // The engine's iframe-namespace events are 酒馆助手's own (js_…), never
     // ST's global GENERATION_STARTED / ENDED.
     var name=d.namespace==='iframe'?'js_'+String(d.name||'').toLowerCase():(d.name||'');
-    first.then(function(){watching.push(w);return fire(evName(name),d.args||[]);}).then(function(results){
+    first.then(function(error){
+      if(error)return [error];
+      watching.push(w);return fire(evName(name),d.args||[]);
+    }).then(function(results){
       var at=watching.indexOf(w);if(at>=0)watching.splice(at,1);
       return settle().then(function(){return Promise.all(w.entries.map(function(e){return e.done;}));}).then(function(){
         var issues=results.filter(Boolean).map(function(e){return {code:'hookFailure',message:String(e&&e.message||e)};});
