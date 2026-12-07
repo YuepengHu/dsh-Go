@@ -2454,6 +2454,41 @@ void main() {
       });
     }
 
+    test('a caller sees the disk receipt even when its new observation fits neither file', () {
+      final older = delivery(), newer = delivery(request: 'rpc-2');
+      expect(store.deferHostChatUsage(
+        archiveId: store.archiveId, deliveryId: older['id']! as String,
+        snapshot: hostSnapshot(older, [hostReceipt(id: 'disk-first')]), delivery: older,
+      ), isTrue);
+      final side = sqlite3.open('${store.databasePath}.host-usage.sqlite');
+      addTearDown(side.close);
+      for (final (db, table, condition) in [
+        (database, 'memory_host_chat_receipts', "NEW.receipt_id = 'disk-second'"),
+        (side, 'observed_host_usage', '1'),
+      ]) {
+        db.execute('''
+          CREATE TABLE blocked(id INTEGER PRIMARY KEY AUTOINCREMENT);
+          INSERT INTO blocked VALUES(9223372036854775807);
+          CREATE TRIGGER block_current BEFORE INSERT ON $table WHEN $condition BEGIN
+            INSERT INTO blocked VALUES(NULL);
+          END;
+        ''');
+      }
+      var notices = 0;
+      final result = store.retainObservedHostChatUsage(
+        newer, hostSnapshot(newer, [hostReceipt(id: 'disk-second', requestIds: ['rpc-2'])]), now,
+        onPartialCommit: () => notices++,
+      );
+      expect(result, isNull);
+      expect(store.hasUnwrittenHostChatUsage, isTrue);
+      expect(store.requests().map((row) => row['receipt_id']), ['disk-first']);
+      expect(notices, 1);
+      database.execute('DROP TRIGGER block_current');
+      side.execute('DROP TRIGGER block_current');
+      expect(store.retryDeferredHostChatUsage(), isTrue);
+      expect(store.requests().map((row) => row['receipt_id']), containsAll(['disk-first', 'disk-second']));
+    });
+
     test('a caller sees the earlier disk receipt when its own Host write fails', () {
       final earlier = delivery(), current = delivery(request: 'rpc-2');
       expect(store.deferHostChatUsage(
