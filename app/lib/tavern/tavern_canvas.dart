@@ -1262,6 +1262,26 @@ ${lowPower ? tavernCalmJs : ''}
   // to another row; its next direct click uses the new physical row.
   var inlineBindings=new WeakMap();
   function InlineBinding(element,scope){this.element=element;this.only=scope;}
+  function ListenerBinding(scope,number){this.scope=scope;this.number=number;}
+  var pageMethods=new ListenerBinding('page'),expiredMethods=new ListenerBinding(null);
+  function methodReceiver(scope){
+    if(scope instanceof MessageEventOwner)return scope;
+    if(scope==='page')return pageMethods;
+    if(typeof scope==='string'){
+      var frame=frames[scope.slice(7)];
+      if(!frame)return expiredMethods;
+      // A restarted hidden script can have the same key and a new frame.
+      return frame.inlineMethods||(frame.inlineMethods=new ListenerBinding(scope,frame.n));
+    }
+    // A front's document owns its saved methods until pagehide or reload.
+    var lifetime=scope._dshGlobalScope;
+    if(!lifetime||lifetime.closed)return expiredMethods;
+    if(!lifetime.inlineMethods){
+      var binding=lifetime.inlineMethods=new ListenerBinding(scope);
+      (lifetime.stops||(lifetime.stops=new Set())).add(function(){binding.scope=null;});
+    }
+    return lifetime.inlineMethods;
+  }
   function inlineEventUse(body){
     if(!body)return false;
     // A handler assigning an API name keeps the browser's normal binding.
@@ -1301,6 +1321,12 @@ ${lowPower ? tavernCalmJs : ''}
         // if the same button and another suspended callback later move.
         var e=window.event,row=e&&e.currentTarget===el&&owner(el);
         var active=row&&row.parentNode===chat&&row._dshEventOwner;
+        // Emitting synchronously keeps the sender's DOM event current. A
+        // listener using a live helper owns the method it reads unless it
+        // enters a different DOM event (for example, by clicking a button).
+        if(runningListener&&e===listenerEvent){
+          active=binding.only&&!liveMessageListener(binding.only)?binding.only:methodReceiver(runningListener.owner);
+        }
         if(!active)return later;
         var methods=active.methods||(active.methods=new Map());
         if(!methods.has(fn))methods.set(fn,fn.bind(active));
@@ -1312,6 +1338,13 @@ ${lowPower ? tavernCalmJs : ''}
   }
   function listenerOwner(receiver){
     if(receiver instanceof MessageEventOwner)return liveMessageListener(receiver)?receiver:null;
+    if(receiver instanceof ListenerBinding){
+      var scope=receiver.scope;
+      if(!scope||scope==='page')return scope;
+      if(typeof scope==='object')return scope.isConnected?scope:null;
+      var frame=frames[scope.slice(7)];
+      return frame&&frame.n===receiver.number?scope:null;
+    }
     var binding=receiver instanceof InlineBinding?receiver:null;
     var e=window.event,fresh=runningListener&&e&&e!==listenerEvent,before=fresh&&clickSources.get(e);
     var direct=binding&&e&&e.currentTarget===binding.element;
