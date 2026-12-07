@@ -306,13 +306,16 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
           (type == FileSystemEntityType.link && FileSystemEntity.isDirectorySync(path))) {
         continue;
       }
-      if (type == FileSystemEntityType.notFound) {
-        // A directory that cannot be searched also looks empty to typeSync.
+      if (type == FileSystemEntityType.notFound || type == FileSystemEntityType.link) {
+        // typeSync cannot distinguish a missing target from an unsearchable directory.
         try {
           File(path).lastModifiedSync();
         } on PathNotFoundException {
           continue;
-        } on FileSystemException {
+        } on FileSystemException catch (error) {
+          // ELOOP (or Windows ERROR_CANT_RESOLVE_FILENAME) cannot name a journal.
+          final linkLoop = Platform.isWindows ? 1921 : (Platform.isMacOS || Platform.isIOS ? 62 : 40);
+          if (type == FileSystemEntityType.link && error.osError?.errorCode == linkLoop) continue;
           _hostUsageAwaitingImport = true;
           return (changed: changed, ready: false);
         }
