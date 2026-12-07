@@ -614,15 +614,22 @@ class CompanionMemoryOwner extends ChangeNotifier {
   void _saveObservedHostChatUsage(MemoryRow delivery, Map<String, Object?> snapshot) {
     final observedAt = _now();
     bool save() {
+      var partialCommit = false;
       final bool? saved;
       try {
-        saved = store.retainObservedHostChatUsage(delivery, snapshot, observedAt);
-      } on SqliteException {
-        _retryUnwrittenHostUsage();
-        rethrow;
+        saved = store.retainObservedHostChatUsage(
+          delivery, snapshot, observedAt, onPartialCommit: () => partialCommit = true,
+        );
+      } catch (_) {
+        try {
+          _retryUnwrittenHostUsage();
+          if (partialCommit) changed();
+        } finally {
+          rethrow;
+        }
       }
       if (saved != null) _retryUnwrittenHostUsage();
-      if (saved == true) changed();
+      if (saved == true || partialCommit) changed();
       return saved != null;
     }
 

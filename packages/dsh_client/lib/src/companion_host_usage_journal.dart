@@ -47,7 +47,12 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
   }
 
   /// The bridge may be gone by the time either file accepts this observation.
-  bool? retainObservedHostChatUsage(MemoryRow delivery, Map<String, Object?> snapshot, int observedAt) {
+  bool? retainObservedHostChatUsage(
+    MemoryRow delivery,
+    Map<String, Object?> snapshot,
+    int observedAt, {
+    void Function()? onPartialCommit,
+  }) {
     final key = (_mainFile, archiveId);
     final waiting = _waiting[key];
     if (waiting == null) {
@@ -60,7 +65,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     }
     final item = _queueHostObservation(delivery, snapshot, observedAt);
     if (waiting == null) return null;
-    final changed = _flushWaitingHostUsage(waiting, current: item);
+    final changed = _flushWaitingHostUsage(waiting, current: item, onPartialCommit: onPartialCommit);
     return waiting.containsKey(item) ? null : changed;
   }
 
@@ -74,8 +79,12 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     return item;
   }
 
-  bool _flushWaitingHostUsage(Map<_WaitingHostUsage, MemoryRow> queue, {_WaitingHostUsage? current}) {
-    var changed = false;
+  bool _flushWaitingHostUsage(
+    Map<_WaitingHostUsage, MemoryRow> queue, {
+    _WaitingHostUsage? current,
+    void Function()? onPartialCommit,
+  }) {
+    var changed = false, reachedCurrent = false;
     try {
       while (queue.isNotEmpty) {
         final first = queue.entries.first;
@@ -103,10 +112,14 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
           continue;
         }
         queue.remove(item);
-        if (current == item) break;
+        if (current == item) {
+          reachedCurrent = true;
+          break;
+        }
       }
     } finally {
       if (queue.isEmpty) _waiting.remove((_mainFile, archiveId));
+      if (changed && !reachedCurrent) onPartialCommit?.call();
     }
     return changed;
   }
