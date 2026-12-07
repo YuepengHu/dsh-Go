@@ -490,6 +490,26 @@ ${lowPower ? tavernCalmJs : ''}
   // write reads back at once, then settles to what the engine kept, or back
   // to that if it was refused; only the latest write to a scope counts.
   var vars={},msgs=[],loading=null;
+  // A token belongs to the exact value object from a variable snapshot or
+  // accepted response. A separately projected message object proves no version.
+  var messageVersions=new WeakMap();
+  function rememberMessageVersion(v){
+    var t=v.target,ref=t&&t.messageRef;
+    if(!t||t.scope!=='message'||!ref||typeof ref.chatId!=='string'||!ref.chatId||
+       typeof ref.nodeId!=='string'||!ref.nodeId||typeof v.version!=='string'||!v.version||
+       !v.value||typeof v.value!=='object')return;
+    messageVersions.set(v.value,{ref:ref,version:v.version});
+  }
+  function readMessageVersion(s,e){
+    if(e.pending!==undefined)return;
+    var source=messageVersions.get(e.value);
+    if(!source||source.version!==e.version)return;
+    var id=s.key==='message'?msgs.length-1:s.id,row=msgs[id];
+    if(!row||!sameRef(row.ref,source.ref))return;
+    var numbered=vars['message:'+id],latest=id===msgs.length-1&&vars.message;
+    if((numbered&&numbered.pending!==undefined)||(latest&&latest.pending!==undefined))return;
+    return source.version;
+  }
   function clone(v){return v===undefined?undefined:JSON.parse(JSON.stringify(v));}
   function slot(o){
     var type=(o&&o.type)||'chat';
@@ -521,12 +541,20 @@ ${lowPower ? tavernCalmJs : ''}
     var m=s.id===undefined?null:msgs[s.id];
     return vars[s.key]={target:s.target||{scope:'message'},version:null,value:m&&m.data?m.data:{},seq:0};
   }
-  function getVariables(o){var e=kept(slot(o));return clone(e.pending!==undefined?e.pending:e.value);}
-  function replaceVariables(variables,o){
+  function getVariables(o){return readVariables(o);}
+  function readVariables(o,read){
+    var s=slot(o),e=kept(s);
+    if(read&&o&&o.type==='message')read.version=readMessageVersion(s,e);
+    return clone(e.pending!==undefined?e.pending:e.value);
+  }
+  function replaceVariables(variables,o){return writeVariables(variables,o);}
+  function writeVariables(variables,o,version){
     var e=kept(slot(o)),mine=++e.seq;
     e.pending=clone(variables)||{};
-    return call('replaceVariables',{target:e.target,value:variables}).then(function(r){
-      e.value=r.value;e.version=r.version;
+    var params={target:e.target,value:variables};
+    if(version!==undefined)params.expectedVersion=version;
+    return call('replaceVariables',params).then(function(r){
+      e.value=r.value;e.version=r.version;rememberMessageVersion(r);
       if(e.seq===mine)e.pending=undefined;
       return clone(r.value);
     },function(x){if(e.seq===mine)e.pending=undefined;throw x;});
@@ -541,6 +569,7 @@ ${lowPower ? tavernCalmJs : ''}
   function setVar(v){
     var t=v.target||{};
     if(t.scope!=='message'){var k=varKey(t),e=vars[k]||(vars[k]={seq:0});e.target=t;e.version=v.version;e.value=v.value;return;}
+    rememberMessageVersion(v);
     var latest=vars.message;
     if(latest&&latest.target&&sameRef(latest.target.messageRef,t.messageRef)){latest.version=v.version;latest.value=v.value;}
     for(var i=0;i<msgs.length;i++)if(sameRef(msgs[i].ref,t.messageRef)){
@@ -588,6 +617,7 @@ ${lowPower ? tavernCalmJs : ''}
         (s.variables||[]).forEach(function(v){
           var k=varKey(v.target),e=vars[k]||(vars[k]={seq:0});
           e.target=v.target;e.version=v.version;e.value=v.value;
+          if(v.target.scope==='message')rememberMessageVersion(v);
         });
         adoptResources(s.resourceRefs,s.context);
         lastSeq=s.lastSeq||0;pathRev=s.pathRevision||null;loaded=true;
@@ -638,9 +668,9 @@ ${lowPower ? tavernCalmJs : ''}
   }
   function updateVariablesWith(updater,o){
     return attempt(function(){
-      var v=getVariables(o),r=updater(v);
-      var keep=function(n){return replaceVariables(n===undefined?v:n,o);};
-      return r&&typeof r.then==='function'?r.then(keep):keep(r);
+      var read={},v=readVariables(o,read),r=updater(v);
+      if(r&&typeof r.then==='function')return r.then(function(n){return writeVariables(n===undefined?v:n,o,read.version);});
+      return replaceVariables(r===undefined?v:r,o);
     });
   }
   function insertOrAssignVariables(vars,o){return attempt(function(){return replaceVariables(assignDeep(getVariables(o),vars||{}),o);});}
