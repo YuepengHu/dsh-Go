@@ -27,6 +27,14 @@ void main() {
     expect(kept.map((e) => e.id), ['e2', 'e3', 'e4', 'e5', 'e6', 'e7', 'e8', 'e9']);
   });
 
+  test('invisible observations leave the full quote and its location available', () {
+    final app = 'a' * 76;
+    for (final words in ['话' * 39, '${'话' * 130}最后请看绿色舷梯。']) {
+      expect(companionScreenNote(words, app: app, scene: 'video', saw: '\u2060' * 20),
+          companionScreenNote(words, app: app, scene: 'video'));
+    }
+  });
+
   test('the observation and the quoted aside each end at a whole visible character', () {
     final oversized = 'e${'\u0301' * 20}';
     expect(companionScreenNote('一起走', saw: oversized), companionScreenNote('一起走'));

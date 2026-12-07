@@ -8,6 +8,7 @@ import 'dart:io' show Directory, File, FileSystemEntity, FileSystemEntityType, F
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:characters/characters.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:sqlite3/sqlite3.dart';
 
@@ -1485,7 +1486,10 @@ class CompanionMemoryStore {
 
   MemoryRow _modelMessage(Row row) => {
     ...row,
-    if (isCompanionScreenMemorySource(row)) 'text': companionScreenLineWords(row['text']! as String),
+    if (isCompanionScreenMemorySource(row)) ...{
+      'text': companionScreenLineWords(row['text']! as String),
+      'screen_saw': companionScreenObservation(row['screen_saw'] as String?),
+    },
   };
 
   /// The current words for an already selected screen original still in this archive's history.
@@ -2813,8 +2817,11 @@ class CompanionMemoryStore {
     final raw = excluded.isEmpty ? source['text'] as String : _db.select(
       'SELECT text FROM memory_messages WHERE id=? AND source_rev=?', [source['id'], rev],
     ).single['text'] as String;
-    if (excluded.isEmpty && companionScreenLineWords(raw) == raw) return Map.of(source);
     final view = Map<String, Object?>.from(source);
+    if (screen && source['screen_saw'] is String) {
+      view['screen_saw'] = companionScreenObservation(source['screen_saw'] as String);
+    }
+    if (excluded.isEmpty && companionScreenLineWords(raw) == raw) return view;
     if (screen) {
       final parts = _screenSourceParts(source, raw, excluded, rev);
       view['text'] = parts.lines.join('\n');
