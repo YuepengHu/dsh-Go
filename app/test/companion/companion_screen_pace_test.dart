@@ -532,6 +532,11 @@ void main() {
     ('有人误报，', '轻松获胜', true),
     ('有人误报，', '轻松获胜，球迷仍在看台等着', true),
     ('', '轻松获胜的说法不实', true),
+    ('', '轻松获胜，但这个比分是误报', true),
+    ('', '轻松获胜，后来证实这是误报', true),
+    ('', '轻松获胜，这一说法并不属实', true),
+    ('', '轻松获胜，球迷仍在看台等着', false),
+    ('', '轻松获胜，但现场人数是误报', false),
     ('', '轻松获胜是真的吗', true),
     ('', '轻松获胜？', true),
     ('', '轻松获胜，对吗？', true),
@@ -547,6 +552,17 @@ void main() {
       }
     });
   }
+
+  test('a separate attribution does not confirm the following opponent tally', () {
+    const start = '有人误报，客队上半场共进二十球，主队上半场以';
+    const spoken = '$start三十一比二十分轻松获胜';
+    const digits = '${start}31:2十分轻松获胜';
+    for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
+      expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isTrue);
+      final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+      expect(pace.quipIsNew(next, now: 1000), isFalse);
+    }
+  });
 
   test('short tally clauses distinguish a degree from a point total', () {
     for (final (before, after, repeats) in [
