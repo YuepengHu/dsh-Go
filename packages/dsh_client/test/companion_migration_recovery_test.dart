@@ -159,6 +159,31 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  final legacySqlite = Platform.environment['DSH_TEST_LEGACY_SQLITE'];
+  for (final earlyArchive in [false, true]) {
+    test('Android SQLite can read the map and reminder tables after migration (early v25: $earlyArchive)', () async {
+      if (earlyArchive) {
+        // The first v25 writer stored UPSERT syntax in its triggers. Older system
+        // readers parse all triggers even when querying unrelated ledger tables.
+        database.execute('''
+          DROP TRIGGER IF EXISTS memory_legacy_read_insert;
+          CREATE TRIGGER memory_legacy_read_insert BEFORE INSERT ON memory_migrations BEGIN
+            INSERT INTO memory_legacy_reads VALUES(NEW.legacy_store_id,NEW.cleanup_read_revision)
+              ON CONFLICT(legacy_store_id) DO UPDATE SET read_revision=excluded.read_revision;
+          END;
+        ''');
+        reopen();
+      }
+      final read = await Process.run(legacySqlite!, [
+        '${directory.path}/memory.sqlite',
+        'SELECT (SELECT COUNT(*) FROM companion_map_scopes), '
+            '(SELECT COUNT(*) FROM companion_task_revisions r JOIN companion_tasks t ON t.task_id=r.task_id);',
+      ]);
+      expect(read.exitCode, 0, reason: read.stderr.toString());
+      expect(read.stdout.toString().trim(), '0|0');
+    }, skip: legacySqlite == null ? 'Set DSH_TEST_LEGACY_SQLITE to a SQLite 3.18 or 3.22 CLI' : false);
+  }
+
   for (final version in [0, 4, 16, 19, 23, 24, 25]) {
     test('overlapping opens of a v$version archive preserve one identity and its original messages', () async {
       final path = '${directory.path}/concurrent.sqlite';
