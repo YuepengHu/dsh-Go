@@ -527,6 +527,27 @@ void main() {
     });
   }
 
+  for (final (intro, result, repeated) in [
+    ('', '轻松获胜', false),
+    ('有人误报，', '轻松获胜', true),
+    ('有人误报，', '轻松获胜，球迷仍在看台等着', true),
+    ('', '轻松获胜的说法不实', true),
+    ('', '轻松获胜是真的吗', true),
+    ('', '轻松获胜？', true),
+    ('', '轻松获胜，对吗？', true),
+  ]) {
+    test('an opponent tally can settle an asserted score: $intro $result', () {
+      final prefix = '客队上半场共进二十球，$intro主队上半场以';
+      final spoken = '$prefix三十一比二十分$result';
+      final digits = '${prefix}31:2十分$result';
+      for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeated, reason: '$old → $next');
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeated, reason: '$old → $next');
+      }
+    });
+  }
+
   test('short tally clauses distinguish a degree from a point total', () {
     for (final (before, after, repeats) in [
       ('第三局客队进了十分漂亮的一球', '第三局客队进了非常漂亮的一球', true),
