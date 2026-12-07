@@ -2641,6 +2641,49 @@ void main() {
       }
     }
 
+    test('a mixed journal retires when both its screen usage and Host usage have already settled', () {
+      final first = delivery();
+      final req = store.reserveRequest(category: 'chat', provider: 'local', model: 'tiny', inputTokens: 1, outputTokens: 1)!;
+      store.markRequestSent(req);
+      final mainPath = store.databasePath;
+      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: first['id']! as String,
+        snapshot: hostSnapshot(first, [hostReceipt(id: 'from-mixed')]), delivery: first), isTrue);
+      final mixed = File('$mainPath.screen-usage.sqlite');
+      File('$mainPath.host-usage.sqlite').renameSync(mixed.path);
+      expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: req, provider: 'local', model: 'tiny',
+        usage: {'terminal': 'complete', 'output_tokens': 4}), isTrue);
+      final side = sqlite3.open(mixed.path);
+      final pages = side.select("""SELECT rootpage FROM sqlite_schema
+        WHERE type='index' AND tbl_name IN ('receipts', 'observed_host_usage')""");
+      final blockSize = side.select('PRAGMA page_size').single.values.single as int;
+      side.close();
+      expect(pages, hasLength(2));
+      final file = mixed.openSync(mode: FileMode.writeOnlyAppend);
+      try {
+        for (final row in pages) {
+          file.setPositionSync(((row['rootpage'] as int) - 1) * blockSize);
+          file.writeByteSync(0xa5);
+        }
+      } finally {
+        file.closeSync();
+      }
+      for (var i = 0; i < 3; i++) {
+        reopen();
+        expect(store.requests().where((r) => r['receipt_id'] == 'from-mixed'), hasLength(1));
+        final row = store.requests().singleWhere((r) => r['id'] == req);
+        expect(row['terminal'], 'complete');
+        expect(row['output_tokens'], 4);
+      }
+      final next = store.reserveRequest(category: 'chat', provider: 'local', model: 'tiny', inputTokens: 1, outputTokens: 1)!;
+      store.markRequestSent(next);
+      final saved = store.deferScreenUsage(archiveId: store.archiveId, requestId: next, provider: 'local', model: 'tiny',
+        usage: {'terminal': 'complete', 'output_tokens': 8});
+      expect(saved, isTrue);
+      reopen();
+      expect(store.requests().singleWhere((r) => r['id']==next)['output_tokens'], 8);
+    });
+
+
     for (final original in [true, false]) {
       test('a previous archive cannot hold the replacement archive behind damaged receipts (original: $original)', () {
         final archive = store.archiveId;
