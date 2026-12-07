@@ -537,7 +537,7 @@ ${lowPower ? tavernCalmJs : ''}
   // anything else about the path — a message gone or moved, a revision this
   // copy did not come from — is read afresh as a new snapshot.
   var loaded=false,lastSeq=0,pathRev=null,held=[],droppedThrough=0,heldGeneration=0;
-  var incompleteCacheErrors=new WeakSet();
+  var needsPathSnapshot=false,incompleteCacheErrors=new WeakSet();
   function sameRef(a,b){return !!a&&!!b&&a.chatId===b.chatId&&a.nodeId===b.nodeId;}
   function setVar(v){
     var t=v.target||{};
@@ -562,7 +562,12 @@ ${lowPower ? tavernCalmJs : ''}
     })]).then(function(a){delete spresetRuns[r.requestId];post(Object.assign({},a,{type:'spreset'}));},
       function(e){delete spresetRuns[r.requestId];post({type:'spreset',requestId:r.requestId,error:String(e&&e.message||e)});});
   }
-  function reload(){loaded=false;loading=null;dsh.scripts.ready().catch(function(){});}
+  function reload(pathChanged){
+    // The visible path no longer matches this cache, even with no buffered
+    // deliveries. Keep that fact across a failed replacement read.
+    if(pathChanged)needsPathSnapshot=true;
+    loaded=false;loading=null;dsh.scripts.ready().catch(function(){});
+  }
   function apply(d){
     if(typeof d.seq!=='number'||d.seq<=lastSeq)return;
     lastSeq=d.seq;
@@ -578,7 +583,7 @@ ${lowPower ? tavernCalmJs : ''}
       var found=-1;for(var i=0;i<msgs.length;i++)if(sameRef(msgs[i].ref,up[u].ref))found=i;
       if(found<0)moved=true;else msgs[found]=up[u];
     }
-    if(moved){reload();return;}
+    if(moved){reload(true);return;}
     pathRev=x.newRevision;
   }
   dsh.scripts={
@@ -603,13 +608,13 @@ ${lowPower ? tavernCalmJs : ''}
             required=droppedThrough;
           }
         }catch(x){
-          if(droppedThrough||heldGeneration){
+          if(droppedThrough||heldGeneration||needsPathSnapshot){
             if(x===null||(typeof x!=='object'&&typeof x!=='function'))x=new Error(String(x));
             incompleteCacheErrors.add(x);
           }
           loading=null;throw x;
         }
-        droppedThrough=0;heldGeneration=0;
+        droppedThrough=0;heldGeneration=0;needsPathSnapshot=false;
         msgs=s.messages||[];
         for(var k in vars)if(k.indexOf('message:')===0&&vars[k].pending===undefined)delete vars[k];
         (s.variables||[]).forEach(function(v){
@@ -1165,7 +1170,7 @@ ${lowPower ? tavernCalmJs : ''}
   function refreshOf(o){return {refresh:(o&&o.refresh)||'affected'};}
   function pendingCacheRead(){
     if(loaded)return null;
-    return loading||((droppedThrough||heldGeneration)?dsh.scripts.ready():null);
+    return loading||((droppedThrough||heldGeneration||needsPathSnapshot)?dsh.scripts.ready():null);
   }
   function caughtUp(p){return p.then(function(){
     var read=pendingCacheRead();
