@@ -24,10 +24,11 @@ const _js = r'''
     if(!r||!Object.keys(r).length)return;
     var before=(res.presetLibrary||{}).version,was=res.preset;
     res=r;
-    presetDelivered(was,r.preset);
     if(card&&r.characterData&&r.characterData.data)card=r.characterData.data;
     if(r.regex)regexes=regexBuckets(r.regex);
     if((r.presetLibrary||{}).version!==before)storedPresets={};
+    // Listeners can read these resources synchronously inside either event.
+    presetDelivered(was,r.preset);
   }
   function chatIdNow(){return ctx&&ctx.chatId||SillyTavern.getCurrentChatId()||null;}
   function share(name,f){dsh.scripts[name]=f;if(!window[name])window[name]=f;if(shared.indexOf(name)<0)shared.push(name);}
