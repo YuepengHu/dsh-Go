@@ -415,7 +415,7 @@ void main() {
       expect(queued, isTrue);
       expect(f.store.hasUnwrittenHostChatUsage, isTrue);
       expect(f.store.requests().map((row) => row['receipt_id']), ['physical-earlier']);
-      expect(notices, contains(['physical-earlier']));
+      expect(notices, [['physical-earlier']]);
     } finally {
       if (!side.autocommit) side.execute('ROLLBACK');
       if (!writer.autocommit) writer.execute('ROLLBACK');
