@@ -267,6 +267,7 @@ String tavernIslandDocument(
   required Color accent,
   required double fontSize,
   required String nonce,
+  int page = 0,
   bool noScripts = false,
   bool offline = false,
   List<String> libraries = const [],
@@ -279,7 +280,7 @@ String tavernIslandDocument(
       : [
           for (final code in libraries) '<script nonce="$nonce">${code.replaceAll('</script', r'<\/script')}</script>',
           if (story != null)
-            '<script nonce="$nonce">var dshStory=${jsonEncode(story).replaceAll('<', r'\u003c')};$_storyJs</script>',
+            '<script nonce="$nonce">window.dshIslandPage=$page;var dshStory=${jsonEncode(story).replaceAll('<', r'\u003c')};$_storyJs</script>',
         ].join('\n');
   final policy = noScripts || offline
       ? [
@@ -314,10 +315,10 @@ $html
 </div>
 <script nonce="$nonce">
 (function(){
-  var last=0;
+  var page=window.dshIslandPage=$page,last=null;
   function report(){
     var h=Math.ceil(document.getElementById('dsh-island').getBoundingClientRect().height);
-    if(h!==last&&window.TavernIsland){last=h;TavernIsland.postMessage(String(h));}
+    if(h!==last&&window.TavernIsland){last=h;TavernIsland.postMessage(JSON.stringify({type:'height',page:page,height:h}));}
   }
   if(window.ResizeObserver){new ResizeObserver(report).observe(document.getElementById('dsh-island'));}
   window.addEventListener('load',report);
@@ -325,6 +326,40 @@ $html
   setTimeout(report,0);setTimeout(report,300);setTimeout(report,1200);
 })();
 </script>${lowPower ? '\n<script nonce="$nonce">(function(){$tavernCalmJs  dshCalm();window.addEventListener(\'load\',function(){dshCalm();});})();</script>' : ''}${perf ? '\n<script nonce="$nonce">(function(){$tavernPerfJs  dshPerf(function(o){TavernIsland.postMessage(JSON.stringify(o));},function(){return {};});})();</script>' : ''}</body></html>''';
+}
+
+/// Only the initial document supplies omitted text. An update can arrive after
+/// an earlier platform call failed or after an edit restored the original text.
+Map<String, String> tavernIslandInitialWords(Map<String, Object?>? story) {
+  final floors = story?['floors'];
+  return {
+    if (floors is Map<String, Object?>)
+      for (final MapEntry(:key, :value) in floors.entries)
+        if (value case {'message': final String text}) key: text,
+  };
+}
+
+String tavernIslandStoryUpdateJs(int page, Map<String, Object?> story, [Map<String, String> words = const {}]) {
+  // Null names the island's own text. Every string names a row in floors.
+  final reused = <String?>[];
+  Map<String, Object?> compact(String? floor, Map<String, Object?> row) {
+    final text = row['message'];
+    if (text is! String || text != words[floor ?? '${story['messageId']}']) return row;
+    reused.add(floor);
+    return {...row}..remove('message');
+  }
+
+  final floors = story['floors'];
+  final update = words.isEmpty || floors is! Map<String, Object?>
+      ? story
+      : {
+          ...compact(null, story),
+          'floors': {
+            for (final MapEntry(:key, :value) in floors.entries)
+              key: value is Map<String, Object?> ? compact(key, value) : value,
+          },
+        };
+  return 'window.dshIslandPage===$page&&window.dshStoryUpdate&&dshStoryUpdate(${jsonEncode(update)},${jsonEncode(reused)});';
 }
 
 /// An island's helpers over dshStory, as 酒馆助手's pages have them: its
@@ -335,7 +370,10 @@ $html
 /// done.
 const _storyJs = r'''
 (function(){
-  var d=dshStory;
+  var d=dshStory,initialWords=Object.create(null);
+  Object.keys(d.floors||{}).forEach(function(k){
+    var row=d.floors[k];if(row&&typeof row.message==='string')initialWords[k]=row.message;
+  });
   function clone(v){return v===undefined?undefined:JSON.parse(JSON.stringify(v));}
   function refusal(){
     var e=new Error('Read only in an island: writing to the story is 整页画布\'s');
@@ -457,7 +495,11 @@ const _storyJs = r'''
   }
   // The app's newer story (its own floor unchanged): read from now on, and
   // MVU's update told when the variables moved.
-  window.dshStoryUpdate=function(next){
+  window.dshStoryUpdate=function(next,reused){
+    if(Array.isArray(reused))reused.forEach(function(k){
+      if(k===null)next.message=initialWords[next.messageId];
+      else next.floors[k].message=initialWords[k];
+    });
     var was=JSON.stringify([d.latest,d.chat,d.global,d.character]),before=clone(d.latest)||{};
     d=next;
     if(JSON.stringify([d.latest,d.chat,d.global,d.character])===was)return;
