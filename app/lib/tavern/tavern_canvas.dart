@@ -1068,7 +1068,17 @@ ${lowPower ? tavernCalmJs : ''}
   }
   // Outside a message it throws, as the public page says.
   function getCurrentMessageId(){
-    var m=callerMessage(),id=m?floorOf(m.dataset.node):-1;
+    var m=callerMessage(),id=-1;
+    if(m&&m.isConnected){
+      var node=m.dataset.node,hint=m.getAttribute('mesid'),i=Number(hint);
+      // The displayed window can be renumbered before the script snapshot changes.
+      // Confirm the selected node; sibling or stale hints use the ordinary lookup.
+      if(node&&Number.isInteger(i)&&i>=0&&i<msgs.length&&String(i)===hint){
+        var row=msgs[i];
+        if(row&&row.ref&&row.ref.nodeId===node&&(row.messageId===undefined||row.messageId===i))return i;
+      }
+      id=floorOf(node);
+    }
     if(id<0)throw new Error('getCurrentMessageId: not called from a message on this page');
     return id;
   }
