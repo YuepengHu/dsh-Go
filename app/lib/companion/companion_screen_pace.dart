@@ -217,7 +217,8 @@ class CompanionScreenPace {
     String? period(String? name) => name != null && _wholeMatch.hasMatch(name) ? null : name;
     final scoringPeriod = period(scoring[3] ?? scoring[1]);
     final sentence = intro + text.substring(score.start).split(_sentenceEnd).first;
-    if (_reportIntro.hasMatch(sentence) ||
+    final adjacentIntro = clauses.length > 2 ? clauses.sublist(clauses.length - 3).join('，') : intro;
+    if (_reportIntro.hasMatch(adjacentIntro) ||
         following.skip(1).any((clause) => _retractedScore.hasMatch(clause.trim()))) {
       return null;
     }
