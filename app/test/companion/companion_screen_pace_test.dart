@@ -654,6 +654,36 @@ void main() {
     });
   }
 
+  for (final (description, history, next, repeated) in [
+    ('a shared button changes back after its neighbor is replaced',
+      ['保存按钮可以点击了，发送按钮可以点击了', '保存按钮不能点击了，付款按钮可以点击了'],
+      '保存按钮可以点击了，发送按钮可以点击了', false),
+    ('separate observations record the last state of each button',
+      ['保存按钮不能点击了', '发送按钮不能点击了'], '保存按钮可以点击了，发送按钮不能点击了', false),
+    ('an additional named button is observed for the first time',
+      ['保存按钮可以点击了'], '保存按钮可以点击了，发送按钮不能点击了', false),
+    ('a label does not establish clickability on the same button',
+      ['保存按钮显示“已完成”，发送按钮不能点击了'], '保存按钮可以点击了，发送按钮不能点击了', false),
+    ('a subset restates the last observed button state',
+      ['保存按钮可以点击了，发送按钮不能点击了'], '保存按钮现在能点了', true),
+    ('equivalent wording repeats two known button states',
+      ['保存按钮现在可以点击了，发送按钮现在不能点击了'], '保存按钮能点了，发送按钮不可以点击了', true),
+  ]) {
+    test('multiple named controls: $description', () {
+      String line(String claim) => '$claim，页面还在显示订单详情。';
+      final past = [for (final claim in history) (text: line(claim), at: 0)];
+      final pace = CompanionScreenPace();
+      for (final old in past) {
+        pace.shown(0, reading(quip: old.text), quip: true);
+      }
+      expect(companionScreenLineRepeats(line(next), past), repeated);
+      expect(pace.quipIsNew(line(next), now: 1000), !repeated);
+      final stored = [for (var i = 0; i < past.length - 1; i++) (id: 's$i', text: past[i].text, seq: i)];
+      expect(companionOrderedScreenLineRepeats(line(next),
+          [(text: past.last.text, at: 0, id: 'latest', nextSeq: past.length)], stored), repeated);
+    });
+  }
+
   test('a named control keeps its own last state across other controls', () {
     const saved = '保存按钮现在可以点击了，页面还在显示订单详情。';
     const locked = '保存按钮现在不能点击了，页面还在显示订单详情。';
