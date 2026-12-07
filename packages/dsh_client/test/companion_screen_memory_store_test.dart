@@ -21,6 +21,9 @@ class _JournalWithoutDeleteSharing implements File {
   bool existsSync() => file.existsSync();
 
   @override
+  String resolveSymbolicLinksSync() => file.resolveSymbolicLinksSync();
+
+  @override
   File renameSync(String newPath) {
     beforeRename?.call();
     if (Platform.isLinux) {
@@ -74,7 +77,6 @@ class _AppearingUsageJournal implements File {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
-
 
 void main() {
   late Directory directory;

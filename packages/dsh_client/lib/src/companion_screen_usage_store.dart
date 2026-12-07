@@ -281,9 +281,9 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     if (!create && !File(path).existsSync()) {
       if (!ifMissing) return false;
       // A hidden parent also makes existsSync return false. A settled receipt
-      // is known to be gone only when opening the file confirms that.
+      // is known to be gone only when checking its metadata confirms that.
       try {
-        File(path).openSync().closeSync();
+        File(path).lastModifiedSync();
       } on PathNotFoundException {
         return true;
       }

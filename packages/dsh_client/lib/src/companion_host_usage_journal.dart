@@ -135,7 +135,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       if (type == FileSystemEntityType.notFound) {
         // A directory that cannot be searched also looks empty to typeSync.
         try {
-          File(path).openSync().closeSync();
+          File(path).lastModifiedSync();
         } on PathNotFoundException {
           continue;
         } on FileSystemException {
@@ -253,14 +253,11 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         }
       } on SqliteException catch (error) {
         if (error.resultCode != SqlError.SQLITE_CORRUPT && error.resultCode != SqlError.SQLITE_NOTADB) return false;
-        // With a damaged header SQLite can reject BEGIN before testing the
-        // writer lock. A peer may still be using the rollback journal or WAL.
-        if (!locked && ['-journal', '-wal', '-shm'].any((suffix) => File('$path$suffix').existsSync())) {
-          if (!Platform.isWindows) {
-            probe?.close();
-            probe = _claimDamagedJournal(path);
-            if (probe == null) return false;
-          }
+        // A writer can hold RESERVED before its first page write creates a journal.
+        if (!locked && !Platform.isWindows) {
+          probe?.close();
+          probe = _claimDamagedJournal(path);
+          if (probe == null) return false;
         }
       }
       // Either recovery route can get here first in a mixed journal. A row
