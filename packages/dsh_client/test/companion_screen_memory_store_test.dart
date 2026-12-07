@@ -185,6 +185,31 @@ void main() {
     return () => writeHeader(header);
   }
 
+  test('a damaged journal stays at its original path while another Linux process has an idle reader', () async {
+    deferScreen('screen::earlier');
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    damageUsagePage(path, 'sqlite_autoindex_shown_screen_lines_1');
+    final peer = await Process.start(Platform.resolvedExecutable,
+        ['run', 'test/support/idle_journal_reader.dart', path]);
+    final diagnostics = peer.stderr.transform(utf8.decoder).join();
+    try {
+      final lines = peer.stdout.transform(utf8.decoder).transform(const LineSplitter());
+      expect(await lines.first.timeout(const Duration(seconds: 20)), 'ready');
+      expect(store.deferShownScreenOriginal(shownLine('screen::next')), isFalse);
+      expect(File(path).existsSync(), isTrue);
+      expect(directory.listSync().where((file) => file.path.contains('.unreadable-')), isEmpty);
+    } finally {
+      await peer.stdin.close();
+      expect(await peer.exitCode.timeout(const Duration(seconds: 10)), 0, reason: await diagnostics);
+    }
+
+    expect(store.deferShownScreenOriginal(shownLine('screen::next')), isFalse);
+    expect(store.deferShownScreenOriginal(shownLine('screen::next')), isTrue);
+    store.close();
+    open();
+    expect(store.messages().map((row) => row['id']), ['screen::earlier', 'screen::next']);
+  }, skip: Platform.isLinux ? false : 'Uses Linux process file descriptors');
+
   for (final pendingDisplay in [false, true]) {
     test('a failed shown-line write releases its damaged index for the next attempt (pending display: $pendingDisplay)', () {
       deferScreen('screen::first');
