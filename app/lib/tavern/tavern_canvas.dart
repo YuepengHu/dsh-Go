@@ -440,18 +440,24 @@ ${lowPower ? tavernCalmJs : ''}
       var replied=writing;writing=false;
       // A message drawn as it was is kept, not drawn again: its HTML (and
       // anything a card put in it) stays as it is.
-      var kept={},fresh=[];
+      var kept={},fresh=[],keptOwners=0;
       for(var c=chat.firstElementChild;c;c=c.nextElementSibling){if(c.dataset.node)kept[c.dataset.node]=c;}
       for(var i=0;i<list.length;i++){
         var e=list[i],key=sig(e),m=kept[e.node||''];
-        if(m&&m._dsh===key){delete kept[e.node];m.setAttribute('mesid',String(e.mesid));}
+        if(m&&m._dsh===key){
+          delete kept[e.node];m.setAttribute('mesid',String(e.mesid));
+          if(m._dshEventOwner&&m._dshEventOwner.events.size)keptOwners++;
+        }
         else{m=mes(e);m._dsh=key;fresh.push(m);}
         // Only the latest are always drawn; the rest while in sight.
         sight.watch(m,i>=list.length-$tavernCanvasTail);
         var at=chat.children[i];
         if(at!==m)chat.insertBefore(m,at||null);
       }
-      while(chat.children.length>list.length){sight.unwatch(chat.lastElementChild);chat.lastElementChild.remove();}
+      while(chat.children.length>list.length){
+        var old=chat.lastElementChild;releaseMessageEvents(old);sight.unwatch(old);old.remove();
+      }
+      reconcileMessageEvents(keptOwners);
       fresh.forEach(dshScope);
       if(lowPower)dshCalm();
       lastList=list;
@@ -753,12 +759,15 @@ ${lowPower ? tavernCalmJs : ''}
       if(target&&target!==m){
         var t=target.classList&&target.classList.contains('mes_text')?target:target.querySelector&&target.querySelector('.mes_text');
         if(t){
+          var shown=owner(t);
+          if(shown&&shown.parentNode===chat&&shown.querySelector('.mes_text')===t){releaseMessageEvents(shown);pruneMessageEvents();}
           t.innerHTML=fresh.querySelector('.mes_text').innerHTML;
           [].forEach.call(t.querySelectorAll('script'),function(x){if(!inert(x))x.remove();});
           dshScope(t);
         }
         return Promise.resolve();
       }
+      releaseMessageEvents(m);pruneMessageEvents();
       m.parentNode.replaceChild(fresh,m);
       sight.unwatch(m);fresh._dshIn=m._dshIn;sight.watch(fresh,m._dshTail);
       dshScope(fresh);
@@ -1058,13 +1067,14 @@ ${lowPower ? tavernCalmJs : ''}
   if(!window.SillyTavern)window.SillyTavern=SillyTavern;
   // The message the caller is in: the nearest named script on the stack;
   // else a src script while it first runs; else an inline handler's event.
-  function callerMessage(){
+  function callerMessage(named){
     var limit=Error.stackTraceLimit;Error.stackTraceLimit=200;
     var stack=String(new Error().stack||'');Error.stackTraceLimit=limit;
     var k=/dsh-mes-(\\d+)\\.js/.exec(stack),m=k&&marks[+k[1]]?marks[+k[1]].deref():null;
+    if(k&&named)return m&&m.isConnected&&m.dataset.node?m:null;
     if(!m&&document.currentScript)m=owner(document.currentScript);
-    if(!m&&window.event&&window.event.target)m=owner(window.event.target);
-    return m&&m.isConnected&&m.dataset.node?m:null;
+    if(!named&&!m&&window.event&&window.event.target)m=owner(window.event.target);
+    return m&&m.isConnected&&m.dataset.node?m:(named?undefined:null);
   }
   // Outside a message it throws, as the public page says.
   function getCurrentMessageId(){
@@ -1154,36 +1164,79 @@ ${lowPower ? tavernCalmJs : ''}
   // lower case is the same event (ST writes chat_id_changed for
   // CHAT_CHANGED). An event from the engine is answered once its handlers
   // are done and every engine call made meanwhile has come back.
-  var on={},inflight=[];
+  var on={},inflight=[],runningListener=null;
+  // The body copy in a displayed row has its own subscriptions. Replacing
+  // its text can retire it while the surrounding row remains connected.
+  function MessageEventOwner(row){this.row=row;this.events=new Set();}
+  var messageEventOwners=new Set(),retiredEventNames=new Set();
+  function releaseMessageEvents(row){
+    var scope=row._dshEventOwner;row._dshEventOwner=null;
+    if(!scope)return;
+    messageEventOwners.delete(scope);scope.row=null;
+    scope.events.forEach(function(k){retiredEventNames.add(k);});
+    scope.events.clear();
+  }
+  function pruneMessageEvents(){
+    retiredEventNames.forEach(function(k){
+      on[k]=on[k].filter(function(h){return !(h.owner instanceof MessageEventOwner)||h.owner.row;});
+    });
+    retiredEventNames.clear();
+  }
+  function reconcileMessageEvents(keptOwners){
+    // A card may already have detached the old row before this render.
+    if(keptOwners!==messageEventOwners.size){
+      messageEventOwners.forEach(function(scope){
+        if(scope.row.parentNode!==chat)releaseMessageEvents(scope.row);
+      });
+    }
+    pruneMessageEvents();
+  }
   function evName(n){var u=String(n).toUpperCase();return u==='CHAT_ID_CHANGED'?'CHAT_CHANGED':u;}
   // A listener already there for the event is not added again (酒馆助手's
   // 监听和发送事件 page); first and last move it to that end.
   function listen(n,fn,once,where){
     if(typeof fn!=='function')throw new TypeError('a listener is a function');
+    var scope=listenerOwner();
+    if(!scope||(scope instanceof MessageEventOwner&&!scope.row))return {stop:function(){}};
     var k=evName(n),list=on[k]||(on[k]=[]);
-    var at=-1;for(var i=0;i<list.length;i++)if(list[i].fn===fn)at=i;
-    if(at>=0&&!where)return {stop:function(){eventRemoveListener(n,fn);}};
-    var h=at>=0?list.splice(at,1)[0]:{fn:fn,once:once,owner:listenerOwner()};
-    if(where==='first')list.unshift(h);else list.push(h);
-    return {stop:function(){eventRemoveListener(n,fn);}};
+    if(scope instanceof MessageEventOwner){messageEventOwners.add(scope);scope.events.add(k);}
+    var at=list.findIndex(function(h){return h.owner===scope&&h.fn===fn;});
+    var h=at>=0?list[at]:{fn:fn,once:once,owner:scope};
+    if(at<0||where){
+      if(at>=0)list.splice(at,1);
+      if(where==='first')list.unshift(h);else list.push(h);
+    }
+    return {stop:function(){on[k]=(on[k]||[]).filter(function(entry){return entry!==h;});}};
   }
   // Whose a listener is: a card script's (each its own frame there), or this
   // page's; clearing reaches only the caller's own, as one frame's would.
-  function listenerOwner(){var s=callerScript();return s?'script:'+s.key:'page';}
-  function others(h){return h.owner!==listenerOwner();}
+  function listenerOwner(){
+    var row=callerMessage(true);
+    // A stale named script cannot borrow the owner of a callback invoking it.
+    if(row===null||(row&&row._dshEventOwner===null))return null;
+    if(runningListener)return runningListener.owner;
+    var s=callerScript();if(s)return 'script:'+s.key;
+    if(!row)return 'page';
+    return row._dshEventOwner||(row._dshEventOwner=new MessageEventOwner(row));
+  }
   function eventOn(n,fn){return listen(n,fn,false);}
   function eventOnce(n,fn){return listen(n,fn,true);}
   function eventMakeFirst(n,fn){return listen(n,fn,false,'first');}
   function eventMakeLast(n,fn){return listen(n,fn,false,'last');}
-  function eventRemoveListener(n,fn){var k=evName(n);on[k]=(on[k]||[]).filter(function(h){return h.fn!==fn;});}
-  function eventClearEvent(n){var k=evName(n);on[k]=(on[k]||[]).filter(others);}
-  function eventClearListener(fn){for(var k in on)on[k]=on[k].filter(function(h){return h.fn!==fn;});}
-  function eventClearAll(){for(var k in on)on[k]=on[k].filter(others);}
+  function removeListener(k,fn,scope){on[k]=(on[k]||[]).filter(function(h){return h.fn!==fn||h.owner!==scope;});}
+  function eventRemoveListener(n,fn){removeListener(evName(n),fn,listenerOwner());}
+  function eventClearEvent(n){var k=evName(n),scope=listenerOwner();on[k]=(on[k]||[]).filter(function(h){return h.owner!==scope;});}
+  function eventClearListener(fn){var scope=listenerOwner();for(var k in on)removeListener(k,fn,scope);}
+  function eventClearAll(){var scope=listenerOwner();for(var k in on)on[k]=on[k].filter(function(h){return h.owner!==scope;});}
   function fire(k,args){
     var hs=(on[k]||[]).slice();
     on[k]=(on[k]||[]).filter(function(h){return !h.once;});
     return Promise.all(hs.map(function(h){
-      return new Promise(function(ok){ok(h.fn.apply(null,args));}).then(function(){return null;},function(e){return e||new Error('failed');});
+      if(h.owner instanceof MessageEventOwner&&!h.owner.row)return null;
+      return new Promise(function(ok){
+        var previous=runningListener;runningListener=h;
+        try{ok(h.fn.apply(null,args));}finally{runningListener=previous;}
+      }).then(function(){return null;},function(e){return e||new Error('failed');});
     }));
   }
   function settle(){
