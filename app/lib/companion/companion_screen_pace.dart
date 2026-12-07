@@ -176,6 +176,10 @@ class CompanionScreenPace {
   static final _scoreResult = RegExp(
     r'^(?:轻松|艰难|惊险|勉强|顺利|成功|一举|一度|暂时|最终)?(?:获胜|取胜|胜出|领先|落后|反超|逆转)(?:了)?$',
   );
+  static final _reportIntro = RegExp(r'(?:^|[，,])\s*(?:有人|解说员?|主播|广播)?(?:误报|误传|传言|假设)\s*[，,]');
+  static final _retractedScore = RegExp(
+    r'(?:比分|赛果|这(?:个|一|条)?(?:说法|消息)|这是)[^，,。！？；!?;\n]*(?:误报|误传|有误|不(?:属)?实)',
+  );
   static final _actual = RegExp(r'但(?:是)?|却|实际(?:上)?|后来|随后');
   static final _totalWords = RegExp(r'^(?:最终|最后|已(?:经)?|一共|总共|共|只|仅|才|合计|总计)*$');
   static final _missed = RegExp(r'^(?:并|还)?(?:没(?:有)?|未(?:能)?|差(?:一)?点|险些)$');
@@ -203,6 +207,7 @@ class CompanionScreenPace {
     String? period(String? name) => name != null && _wholeMatch.hasMatch(name) ? null : name;
     final scoringPeriod = period(scoring[3] ?? scoring[1]);
     final sentence = intro + text.substring(score.start).split(_sentenceEnd).first;
+    if (_reportIntro.hasMatch(sentence) || _retractedScore.hasMatch(afterDegree.split(_sentenceEnd).first)) return null;
     final shorter = _scoreValue(score[2]!);
     final longer = _scoreValue(_number.matchAsPrefix(text, score.start)![2]!);
     final possible = {shorter, longer};
