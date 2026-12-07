@@ -121,3 +121,25 @@ test('a second stale snapshot fails without spinning and permits a later authori
   await ready;
   assert.equal(value('chat'), 401);
 });
+
+test('a failed repair acknowledges the lifecycle without running a handler on the incomplete cache', async () => {
+  const { w, calls, snapshots, answer, deliver, value } = openCanvas();
+  const seen = [];
+  w.eventOn('read', () => { seen.push(value('chat')); });
+  const outcome = w.dsh.scripts.ready().then(() => 'ready', () => 'failed');
+  for (let seq = 1; seq <= 201; seq++) deliver(seq, 'chat', 'current');
+  w.dsh.scripts.deliver({ kind: 'lifecycle', eventId: 'first', name: 'read', args: [] });
+  answer(0, 0, [], 'current');
+  await turn();
+  w.dsh.answer({ id: snapshots()[1].id, ok: false, error: { code: 'readFailed', message: 'repair failed' } });
+  assert.equal(await outcome, 'failed');
+  await turn();
+  assert.deepEqual(seen, []);
+  assert.deepEqual(calls.filter(c => c.type === 'ack').map(c => [c.eventId,c.status]), [['first','failed']]);
+  w.dsh.scripts.deliver({ kind: 'lifecycle', eventId: 'second', name: 'read', args: [] });
+  assert.equal(snapshots().length, 3);
+  answer(2, 201, [variable('chat',201)], 'current');
+  await turn();
+  assert.deepEqual(seen, [201]);
+  assert.deepEqual(calls.filter(c => c.type === 'ack').map(c => [c.eventId,c.status]), [['first','failed'],['second','completed']]);
+});
