@@ -523,13 +523,16 @@ ${lowPower ? tavernCalmJs : ''}
   }
   function getVariables(o){var e=kept(slot(o));return clone(e.pending!==undefined?e.pending:e.value);}
   function replaceVariables(variables,o){
-    var e=kept(slot(o)),mine=++e.seq;
+    var e=kept(slot(o));return writeVariables(e,e.target,variables);
+  }
+  function writeVariables(e,target,variables,guard){
+    var mine=++e.seq;e.pendingRef=guard;
     e.pending=clone(variables)||{};
-    return call('replaceVariables',{target:e.target,value:variables}).then(function(r){
+    return call('replaceVariables',{target:target,value:variables}).then(function(r){
       e.value=r.value;e.version=r.version;
-      if(e.seq===mine)e.pending=undefined;
+      if(e.seq===mine){e.pending=undefined;e.pendingRef=undefined;}
       return clone(r.value);
-    },function(x){if(e.seq===mine)e.pending=undefined;throw x;});
+    },function(x){if(e.seq===mine){e.pending=undefined;e.pendingRef=undefined;}throw x;});
   }
   // The engine's deliveries (cache): held until the snapshot is in, then
   // only those after its lastSeq; variables update in place (a write still
@@ -584,7 +587,14 @@ ${lowPower ? tavernCalmJs : ''}
     ready:function(){
       if(!loading)loading=call('snapshot').then(function(s){
         msgs=s.messages||[];
-        for(var k in vars)if(k.indexOf('message:')===0&&vars[k].pending===undefined)delete vars[k];
+        for(var k in vars){
+          var entry=vars[k];
+          if(entry.pendingRef){
+            var next=k==='message'?msgs[msgs.length-1]:msgs[Number(k.slice(8))];
+            if(!next||!sameRef(entry.pendingRef,next.ref)){delete vars[k];continue;}
+          }
+          if(k.indexOf('message:')===0&&entry.pending===undefined)delete vars[k];
+        }
         (s.variables||[]).forEach(function(v){
           var k=varKey(v.target),e=vars[k]||(vars[k]={seq:0});
           e.target=v.target;e.version=v.version;e.value=v.value;
@@ -636,11 +646,37 @@ ${lowPower ? tavernCalmJs : ''}
     if(!out.length)throw new TypeError('An empty variable path');
     return out;
   }
+  function messageAtNumber(n){return msgs[n<0?msgs.length+n:n];}
+  function updateRef(row){
+    if(!row)return null;
+    var ref=row.ref;
+    var last=vars.message;
+    if(!ref&&row===msgs[msgs.length-1]&&last&&last.target)ref=last.target.messageRef;
+    return ref&&typeof ref.chatId==='string'&&ref.chatId&&typeof ref.nodeId==='string'&&ref.nodeId?ref:null;
+  }
   function updateVariablesWith(updater,o){
     return attempt(function(){
-      var v=getVariables(o),r=updater(v);
-      var keep=function(n){return replaceVariables(n===undefined?v:n,o);};
-      return r&&typeof r.then==='function'?r.then(keep):keep(r);
+      var v=getVariables(o),message=o&&o.type==='message';
+      var n=message?o.message_id:null;
+      if(message&&(n===undefined||n==='latest'))n=-1;
+      var row=message&&messageAtNumber(n),ref=message&&updateRef(row);
+      var result=updater(v);
+      function keep(value){return replaceVariables(value===undefined?v:value,o);}
+      if(!result||typeof result.then!=='function')return keep(result);
+      if(!message)return result.then(keep);
+      return result.then(function(value){
+        var current=messageAtNumber(n);
+        var changed=ref?!sameRef(ref,updateRef(current)):current!==row;
+        if(changed){
+          var error=new Error('The message selected for this variable update changed.');
+          error.code='revisionConflict';throw error;
+        }
+        var entry=kept(slot({type:'message',message_id:n}));
+        // Earlier snapshots can lack an identity. Keep their usual wire
+        // target while the original row is still shown.
+        var target=ref?{scope:'message',messageId:n,messageRef:ref}:entry.target;
+        return writeVariables(entry,target,value===undefined?v:value,ref);
+      });
     });
   }
   function insertOrAssignVariables(vars,o){return attempt(function(){return replaceVariables(assignDeep(getVariables(o),vars||{}),o);});}
