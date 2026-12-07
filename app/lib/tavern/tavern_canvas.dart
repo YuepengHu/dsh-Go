@@ -436,7 +436,7 @@ ${lowPower ? tavernCalmJs : ''}
     },
     render:function(list){
       var stay=nearBottom()||!chat.firstChild;
-      if(stream){stream.remove();stream=null;}
+      if(stream){releaseStreamEvents();stream.remove();stream=null;}
       var replied=writing;writing=false;
       // A message drawn as it was is kept, not drawn again: its HTML (and
       // anything a card put in it) stays as it is.
@@ -481,10 +481,11 @@ ${lowPower ? tavernCalmJs : ''}
     },
     stream:function(name,html){
       var stay=nearBottom();
-      if(html===null){if(stream){stream.remove();stream=null;}return;}
+      if(html===null){if(stream){releaseStreamEvents();stream.remove();stream=null;}return;}
       writing=true;
       if(!stream){stream=mes({mesid:chat.children.length,node:'',name:name,html:'',user:false,system:false});stream.dataset.streaming='1';stream.setAttribute('aria-busy','true');chat.appendChild(stream);}
       else if(stream.getAttribute('ch_name')!==(name||'')){stream.setAttribute('ch_name',name||'');stream.setAttribute('aria-label',name||'');stream.querySelector('.name_text').textContent=name||'';}
+      releaseStreamEvents(true);
       stream.querySelector('.mes_text').innerHTML=html;
       dshScope(stream);
       if(lowPower)dshCalm(stream);
@@ -1171,14 +1172,29 @@ ${lowPower ? tavernCalmJs : ''}
   // The body copy in a displayed row has its own subscriptions. Replacing
   // its text can retire it while the surrounding row remains connected.
   function MessageEventOwner(row){this.row=row;this.events=new Set();}
-  var messageEventOwners=new Set(),retiredEventNames=new Set();
+  var messageEventOwners=new Set(),retiredEventNames=new Set(),messageRowObserver=null;
+  function watchMessageOwner(scope,k){
+    if(!messageEventOwners.size&&typeof MutationObserver==='function'){
+      if(!messageRowObserver)messageRowObserver=new MutationObserver(function(records){
+        records.forEach(function(change){
+          change.removedNodes.forEach(function(row){
+            if(row.parentNode!==chat&&row._dshEventOwner)releaseMessageEvents(row);
+          });
+        });
+        if(retiredEventNames.size)pruneMessageEvents();
+      });
+      messageRowObserver.observe(chat,{childList:true});
+    }
+    messageEventOwners.add(scope);scope.events.add(k);
+  }
   function releaseMessageEvents(row,keepRow){
     var scope=row._dshEventOwner;row._dshEventOwner=keepRow?undefined:null;
     // The replacement strips executable script tags. Only the old body had
     // named sources on this row; its new inline buttons can subscribe anew.
-    if(keepRow)row._dshReplacedBody=true;
+    if(keepRow&&row.dataset.node)row._dshReplacedBody=true;
     if(!scope)return;
-    messageEventOwners.delete(scope);scope.row=null;
+    if(messageEventOwners.delete(scope)&&!messageEventOwners.size&&messageRowObserver)messageRowObserver.disconnect();
+    scope.row=null;
     scope.events.forEach(function(k){retiredEventNames.add(k);});
     scope.events.clear();
   }
@@ -1187,6 +1203,16 @@ ${lowPower ? tavernCalmJs : ''}
       on[k]=on[k].filter(function(h){return !(h.owner instanceof MessageEventOwner)||h.owner.row;});
     });
     retiredEventNames.clear();
+  }
+  function liveMessageListener(scope){
+    if(!(scope instanceof MessageEventOwner))return true;
+    var row=scope.row;
+    if(row&&row.parentNode===chat&&row.isConnected)return true;
+    if(row)releaseMessageEvents(row);
+    return false;
+  }
+  function releaseStreamEvents(keepRow){
+    if(stream._dshEventOwner){releaseMessageEvents(stream,keepRow);pruneMessageEvents();}
   }
   function reconcileMessageEvents(keptOwners){
     // A card may already have detached the old row before this render.
@@ -1205,7 +1231,7 @@ ${lowPower ? tavernCalmJs : ''}
     var scope=listenerOwner();
     if(!scope||(scope instanceof MessageEventOwner&&!scope.row))return {stop:function(){}};
     var k=evName(n),list=on[k]||(on[k]=[]);
-    if(scope instanceof MessageEventOwner){messageEventOwners.add(scope);scope.events.add(k);}
+    if(scope instanceof MessageEventOwner)watchMessageOwner(scope,k);
     var at=list.findIndex(function(h){return h.owner===scope&&h.fn===fn;});
     var h=at>=0?list[at]:{fn:fn,once:once,owner:scope};
     if(at<0||where){
@@ -1257,13 +1283,15 @@ ${lowPower ? tavernCalmJs : ''}
   function fire(k,args){
     var hs=(on[k]||[]).slice();
     on[k]=(on[k]||[]).filter(function(h){return !h.once;});
-    return Promise.all(hs.map(function(h){
-      if(h.owner instanceof MessageEventOwner&&!h.owner.row)return null;
+    var result=Promise.all(hs.map(function(h){
+      if(!liveMessageListener(h.owner))return null;
       return new Promise(function(ok){
         var previous=runningListener,previousEvent=listenerEvent;runningListener=h;listenerEvent=window.event;
         try{ok(h.fn.apply(null,args));}finally{runningListener=previous;listenerEvent=previousEvent;}
       }).then(function(){return null;},function(e){return e||new Error('failed');});
     }));
+    if(retiredEventNames.size)pruneMessageEvents();
+    return result;
   }
   function settle(){
     if(!inflight.length)return Promise.resolve();
