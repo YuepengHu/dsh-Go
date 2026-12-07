@@ -313,6 +313,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         } on PathNotFoundException {
           continue;
         } on FileSystemException {
+          _hostUsageAwaitingImport = true;
           return (changed: changed, ready: false);
         }
       }
@@ -322,7 +323,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         imported: imported,
         onIsolated: () => ready = true,
         // A cold owner has no in-memory observation to start its retry timer.
-        onBusy: () => _hostUsageAwaitingImport = true,
+        onUnavailable: () => _hostUsageAwaitingImport = true,
       );
     }
     if (ready) _hostUsageAwaitingImport = false;
@@ -340,12 +341,12 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     String? path,
     void Function()? onIsolated,
     Set<(String, Object?)> imported = const {},
-    void Function()? onBusy,
+    void Function()? onUnavailable,
   }) {
     if (_mainFile.isEmpty) return false;
     return _accessUsageJournal(path ?? '$_mainFile.host-usage.sqlite', archiveId, action,
         create: create, onIsolated: onIsolated, settledCopies: _settledDamagedCopies,
-        onBusy: onBusy, imported: imported,
+        onUnavailable: onUnavailable, imported: imported,
         beforeMovingMixedJournal: path == '$_mainFile.screen-usage.sqlite'
             ? (journal) => _originalRecoveryFailure == null && _replayOriginals(journal, salvaging: true,
                 pendingEarlierScreenIds: _pendingEarlierPhoneScreens?.call() ?? const {}) : null);
@@ -355,7 +356,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     required Set<(String, Object?)> settledCopies,
     required bool create,
     void Function()? onIsolated,
-    void Function()? onBusy,
+    void Function()? onUnavailable,
     Set<(String, Object?)> imported = const {},
     bool Function(Database)? beforeMovingMixedJournal,
   }) {
@@ -368,12 +369,12 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       action(journal);
       return true;
     } on SqliteException catch (error) {
-      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED) {
-        onBusy?.call();
+      if (error.resultCode == SqlError.SQLITE_BUSY || error.resultCode == SqlError.SQLITE_LOCKED ||
+          error.resultCode == SqlError.SQLITE_CANTOPEN || error.resultCode == SqlError.SQLITE_READONLY) {
+        onUnavailable?.call();
         return false;
       }
-      if (create && (error.resultCode == SqlError.SQLITE_FULL || error.resultCode == SqlError.SQLITE_CANTOPEN ||
-          error.resultCode == SqlError.SQLITE_READONLY)) {
+      if (create && error.resultCode == SqlError.SQLITE_FULL) {
         return false;
       }
       if (error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB) {
