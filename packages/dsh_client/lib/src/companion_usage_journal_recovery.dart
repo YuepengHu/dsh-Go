@@ -114,10 +114,10 @@ Iterable<Row> _usageReceiptsForArchive(Database journal, String table, Object? a
 }
 
 bool _hasVerifiedUsageRow(Database journal, String table, String archive, Set<(String, Object?)> imported) =>
-    _readableUsageRows(journal, table).where((row) => row['archive_id'] == archive).any((row) =>
-        table == 'host_chat_snapshots' || table == 'observed_host_usage'
-        // The main transaction can commit even when a damaged index prevents removing its copy.
-        ? !imported.contains((table, row['checksum'])) && _journalHostUsage(row, timed: table == 'observed_host_usage') != null
+    _readableUsageRows(journal, table)
+        .where((row) => row['archive_id'] == archive && !imported.contains((table, row['checksum'])))
+        .any((row) => table == 'host_chat_snapshots' || table == 'observed_host_usage'
+        ? _journalHostUsage(row, timed: table == 'observed_host_usage') != null
         : _journalUsage(table, row) != null);
 
 typedef _JournalReply = ({String input, String request, int rev, int control, String words, int at, int offset});

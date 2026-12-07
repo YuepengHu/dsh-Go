@@ -212,6 +212,10 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       _deleteReceiptCopy(journal, receipt);
       _settledReceiptCleanup.remove(receipt);
     } on SqliteException catch (error) {
+      if (_damagedUsagePage(error)) {
+        _settledDamagedCopies.add((receipt.table, receipt.checksum));
+        return;
+      }
       if (!deferLockedCleanup ||
           !const {SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_READONLY}.contains(error.resultCode)) {
         rethrow;
@@ -270,7 +274,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
 
   bool _withScreenUsageJournal(void Function(Database) action, {
     required bool create, bool ifMissing = false, bool waitForLock = true, bool checkOriginals = false,
-    void Function(SqliteException)? onFailure, Set<(String, Object?)> consumed = const {},
+    void Function(SqliteException)? onFailure, Set<(String, Object?)> consumed = const {}, Set<(String, Object?)> expired = const {},
   }) {
     if (_mainFile.isEmpty) return ifMissing;
     final path = '$_mainFile.screen-usage.sqlite';
@@ -290,6 +294,11 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       if (create) guard = _usageWriterGuard(path);
       journal.execute(!waitForLock || _pollingRecoveryJournal ? 'PRAGMA busy_timeout=0' : 'PRAGMA busy_timeout=1000');
       action(journal);
+      if (!create && _settledDamagedCopies.isNotEmpty) {
+        journal.close();
+        journal = null;
+        _isolateUnreadableUsageJournal(path, SqlError.SQLITE_CORRUPT);
+      }
       return true;
     } on SqliteException catch (error) {
       if (checkOriginals && (error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB)) {
@@ -297,7 +306,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         journal = null;
         guard?.close();
         guard = null;
-        _isolateUnreadableUsageJournal(path, error.resultCode, originals: true, imported: consumed);
+        _isolateUnreadableUsageJournal(path, error.resultCode, originals: true, imported: consumed, expired: expired);
       }
       onFailure?.call(error);
       // The live owner still has its receipt. An existing durable entry

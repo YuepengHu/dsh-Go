@@ -194,9 +194,14 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     }
   }
 
-  bool _isolateUnreadableUsageJournal(String path, int code, {bool originals = false, Set<(String, Object?)> imported = const {}}) {
+  bool _isolateUnreadableUsageJournal(String path, int code, {
+    bool originals = false, Set<(String, Object?)> imported = const {}, Set<(String, Object?)> expired = const {},
+  }) {
     // An original replay also writes to the main archive. Verify the side
     // independently, and leave it with a peer that still has a write transaction.
+    final mixed = path.endsWith('.screen-usage.sqlite');
+    if (mixed) _settledDamagedCopies.addAll(imported);
+    final consumed = mixed ? {..._settledDamagedCopies, ...expired} : imported;
     Database? recovery;
     Database? probe;
     var locked = false;
@@ -219,7 +224,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         usageTables = probe.select("""SELECT name FROM sqlite_schema WHERE type='table' AND name IN
           ('receipts','confirmed_receipts','unsent_receipts','host_chat_snapshots','observed_host_usage',
            'wording_receipts','maintenance_receipts','maintenance_unsent_receipts')""");
-        if (path.endsWith('.screen-usage.sqlite')) {
+        if (mixed) {
           final tables = probe.select("""SELECT name FROM sqlite_schema WHERE type='table' AND name IN
             ('shown_screen_lines','completed_chat_replies','confirmed_host_replies','original_receipt_order')""");
           var damagedOriginal = false;
@@ -229,7 +234,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
               if (probe.select("PRAGMA quick_check('$table')").first.values.single != 'ok') {
                 damagedOriginal = true;
               }
-              if (table != 'original_receipt_order' && _hasVerifiedOriginal(probe, table, archiveId, imported)) {
+              if (table != 'original_receipt_order' && _hasVerifiedOriginal(probe, table, archiveId, consumed)) {
                 // A readable original may still need a dispatch receipt or its live display callback.
                 return false;
               }
@@ -241,6 +246,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
           if (originals && !damagedOriginal) return false;
         }
         if (!originals && probe.select('PRAGMA quick_check(1)').first.values.single == 'ok') {
+          if (mixed) _settledDamagedCopies.clear();
           return false;
         }
       } on SqliteException catch (error) {
@@ -254,7 +260,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       if (usageTables != null) {
         for (final row in usageTables) {
           try {
-            if (_hasVerifiedUsageRow(probe!, row['name'] as String, archiveId, imported)) {
+            if (_hasVerifiedUsageRow(probe!, row['name'] as String, archiveId, consumed)) {
               return false;
             }
           } on SqliteException catch (error) {
@@ -265,10 +271,12 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         }
       }
       // Keep the recovery guard exclusive across both rename attempts.
-      return _moveUnreadableUsageJournal(path, code, releaseProbe: () {
+      final moved = _moveUnreadableUsageJournal(path, code, releaseProbe: () {
         probe?.close();
         probe = null;
       });
+      if (moved && mixed) _settledDamagedCopies.clear();
+      return moved;
     } finally {
       probe?.close();
       recovery?.close();

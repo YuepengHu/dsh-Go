@@ -613,8 +613,8 @@ class CompanionMemoryStore {
     // A replay calls submitMessage itself. Publish an error only after its
     // pass unwinds, so the current row cannot wait on its own transcript.
     _originalRecoveryFailure = null;
-    final consumed = <(String, Object?)>{};
-    _withScreenUsageJournal(checkOriginals: true, create: false, consumed: consumed, onFailure: (error) {
+    final consumed = <(String, Object?)>{}, expired = <(String, Object?)>{};
+    _withScreenUsageJournal(checkOriginals: true, create: false, consumed: consumed, expired: expired, onFailure: (error) {
       // Only a lock or a full archive clears up later. A damaged journal must
       // not keep every new message out for good.
       if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
@@ -638,7 +638,7 @@ class CompanionMemoryStore {
             _replayCompletedChatReply(current, row, onMissingDispatch: (since) {
               // A damaged journal can wait one day for new dispatch evidence.
               if (_now() - since >= Duration.millisecondsPerDay) {
-                consumed.add(('completed_chat_replies', row['checksum']));
+                expired.add(('completed_chat_replies', row['checksum']));
               }
             })),
         ('confirmed_host_replies', _replayHostReply),
@@ -718,6 +718,8 @@ class CompanionMemoryStore {
   SqliteException? _originalRecoveryFailure;
   bool _replayingTranscript = false;
   final _settledReceiptCleanup = <_ReplayedReceipt>{};
+  // Mixed journals have separate replay passes for Host and phone receipts.
+  final _settledDamagedCopies = <(String, Object?)>{};
   Set<String> Function()? _pendingEarlierPhoneScreens;
 
   /// At publication of a new Full room, leave its earlier phone screens to
