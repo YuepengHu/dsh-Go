@@ -646,7 +646,6 @@ class CompanionMemoryStore {
     final tracked = tables.contains('original_receipt_order');
     SqliteException? unreadable;
     var canIsolate = true;
-    var recoveredRows = false;
     late final recoveredSequences = _readOriginalSequences(journal);
     final candidates = <({String table, int? sequence, bool Function() replay, bool Function() valid})>[];
     for (final (table, apply) in [
@@ -698,7 +697,6 @@ class CompanionMemoryStore {
         }
         final int? sequence;
         if (readBySlot) {
-          recoveredRows = true;
           sequence = tracked ? recoveredSequences[(table, row['receipt_slot'] as int)] : null;
         } else {
           sequence = row['receipt_sequence'] as int?;
@@ -707,13 +705,13 @@ class CompanionMemoryStore {
       }
     }
     var useTableOrder = false;
-    if (recoveredRows) {
+    if (unreadable != null) {
       candidates.removeWhere((receipt) => !receipt.valid());
       if (candidates.any((receipt) => receipt.sequence == null)) {
         // Both the ordinary and fallback queries visit one table in rowid order.
         // That order has no meaning across two different receipt tables.
         if (candidates.any((receipt) => receipt.table != candidates.first.table)) {
-          if (!salvaging && unreadable != null) throw unreadable;
+          if (!salvaging) throw unreadable;
           return false;
         }
         useTableOrder = true;
