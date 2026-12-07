@@ -588,6 +588,62 @@ void main() {
     }
   });
 
+  test('a damaged screen usage table retires after its confirmation and original replay', () {
+    final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+        inputTokens: 4, outputTokens: 3)!;
+    store.markRequestUncertain(request);
+    final usage = {'terminal': 'complete', 'input_tokens': 4};
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: request, provider: 'local', model: 'model',
+        usage: usage, observedSentAtMs: now), isTrue);
+    deferScreen('screen::shore');
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    damageUsagePage(path, 'receipts');
+    open();
+    expect(store.messages().map((row) => row['id']), ['screen::shore']);
+    final recovered = store.requests().singleWhere((row) => row['id'] == request);
+    expect(recovered['sent_at_ms'], now);
+    expect(jsonDecode(recovered['raw_usage']! as String), usage);
+    expect(File(path).existsSync(), isFalse);
+    expect(directory.listSync().where((file) => file.path.contains('.screen-usage.sqlite.unreadable-')), hasLength(1));
+
+    final next = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+        inputTokens: 4, outputTokens: 3)!;
+    store.markRequestSent(next);
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: next, provider: 'local', model: 'model',
+        usage: usage), isTrue);
+    store.close();
+    open();
+    expect(jsonDecode(store.requests().singleWhere((row) => row['id'] == next)['raw_usage']! as String), usage);
+    expect(store.messages().map((row) => row['id']), ['screen::shore']);
+  });
+
+  test('a failed screen usage write releases a damaged empty journal for the next attempt', () {
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: 'old', provider: 'local', model: 'model',
+        usage: {'terminal': 'complete'}), isTrue);
+    store.retryDeferredScreenUsage();
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    expect(File(path).existsSync(), isTrue);
+    final reader = sqlite3.open(path, mode: OpenMode.readOnly);
+    try {
+      expect(reader.select('SELECT * FROM receipts'), isEmpty);
+    } finally {
+      reader.close();
+    }
+    damageUsagePage(path, 'receipts');
+
+    final next = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+        inputTokens: 4, outputTokens: 3)!;
+    store.markRequestSent(next);
+    final usage = {'terminal': 'complete', 'output_tokens': 3};
+    bool write() => store.deferScreenUsage(archiveId: store.archiveId, requestId: next, provider: 'local',
+        model: 'model', usage: usage);
+    expect(write(), isFalse);
+    expect(write(), isTrue);
+    store.retryDeferredScreenUsage();
+    expect(jsonDecode(store.requests().singleWhere((row) => row['id'] == next)['raw_usage']! as String), usage);
+  });
+
   for (final cold in [false, true]) {
     test('a damaged unsent table cannot hide an independent confirmed dispatch (cold: $cold)', () {
       final q = say('user::first', '江面有什么？', role: 'user', offset: 0);
