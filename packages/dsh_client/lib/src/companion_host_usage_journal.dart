@@ -58,12 +58,20 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       if (delivery['archive_id'] != archiveId) throw _conflict;
       _checkHostUsageBinding(delivery, CompanionChatUsageSnapshot.fromJson(snapshot));
     }
-    final item = (deliveryId: delivery['id']! as String, at: observedAt, snapshot: _hostUsageSnapshot(CompanionChatUsageSnapshot.fromJson(snapshot)));
-    final queue = _waiting.putIfAbsent(key, () => {});
-    queue.putIfAbsent(item, () => Map.of(delivery));
+    final item = _queueHostObservation(delivery, snapshot, observedAt);
     if (waiting == null) return null;
-    final changed = _flushWaitingHostUsage(queue, current: item);
-    return queue.containsKey(item) ? null : changed;
+    final changed = _flushWaitingHostUsage(waiting, current: item);
+    return waiting.containsKey(item) ? null : changed;
+  }
+
+  _WaitingHostUsage _queueHostObservation(MemoryRow delivery, Map<String, Object?> snapshot, int observedAt) {
+    final item = (
+      deliveryId: delivery['id']! as String,
+      at: observedAt,
+      snapshot: _hostUsageSnapshot(CompanionChatUsageSnapshot.fromJson(snapshot)),
+    );
+    _waiting.putIfAbsent((_mainFile, archiveId), () => {}).putIfAbsent(item, () => Map.of(delivery));
+    return item;
   }
 
   bool _flushWaitingHostUsage(Map<_WaitingHostUsage, MemoryRow> queue, {_WaitingHostUsage? current}) {
@@ -120,14 +128,22 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         }
       }
     }
-    final durable = deferHostChatUsage(
-      archiveId: delivery['archive_id']! as String,
-      deliveryId: delivery['id']! as String,
-      snapshot: snapshot,
-      observedAtMs: observedAt,
-      delivery: delivery,
-    );
-    return durable ? prior.changed : null;
+    try {
+      final durable = deferHostChatUsage(
+        archiveId: delivery['archive_id']! as String,
+        deliveryId: delivery['id']! as String,
+        snapshot: snapshot,
+        observedAtMs: observedAt,
+        delivery: delivery,
+      );
+      return durable ? prior.changed : null;
+    } on SqliteException catch (error) {
+      // Isolating the damaged fallback does not save the observation that found it.
+      if (error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB) {
+        _queueHostObservation(delivery, snapshot, observedAt);
+      }
+      rethrow;
+    }
   }
 
   // Only a closed connection hands off its undurable rows. Do not retain
