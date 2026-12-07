@@ -175,15 +175,10 @@ extension CompanionMemoryScopeStore on CompanionMemoryStore {
     _withScreenUsageJournal(create: false, (journal) {
       if (journal.select("SELECT 1 FROM sqlite_master WHERE name='wording_receipts' AND type='table'").isEmpty) return;
       final archiveId = archive['id'];
-      for (final entry in journal.select('SELECT * FROM wording_receipts WHERE archive_id=?', [archiveId])) {
-        final fields = [
-          for (final key in ['archive_id', 'request_id', 'batch_id', 'provider', 'model', 'raw_usage', 'sent_at_ms'])
-            entry[key],
-        ];
-        if (_screenUsageChecksum(fields) != entry['checksum']) continue;
-        final usage = jsonDecode(entry['raw_usage'] as String) as Map<String, Object?>;
-        final terminal = usage['terminal'];
-        if (terminal is! String || (usage['usage_semantics'] != null && usage['usage_semantics'] is! String)) continue;
+      for (final entry in _usageReceiptsForArchive(journal, 'wording_receipts', archiveId)) {
+        final receipt = _journalUsage('wording_receipts', entry);
+        if (receipt == null) continue;
+        final usage = receipt.usage, terminal = usage['terminal'] as String;
         _transaction(() {
           final rows = _db.select(
             "SELECT * FROM memory_requests WHERE id=? AND category='followup' AND batch_id=? AND provider=? AND model=?",
