@@ -536,7 +536,7 @@ ${lowPower ? tavernCalmJs : ''}
   // in flight stays on top), a message rewritten in place is replaced, and
   // anything else about the path — a message gone or moved, a revision this
   // copy did not come from — is read afresh as a new snapshot.
-  var loaded=false,lastSeq=0,pathRev=null,held=[];
+  var loaded=false,lastSeq=0,pathRev=null,held=[],droppedThrough=0,heldGeneration=0;
   function sameRef(a,b){return !!a&&!!b&&a.chatId===b.chatId&&a.nodeId===b.nodeId;}
   function setVar(v){
     var t=v.target||{};
@@ -582,7 +582,26 @@ ${lowPower ? tavernCalmJs : ''}
   }
   dsh.scripts={
     ready:function(){
-      if(!loading)loading=call('snapshot').then(function(s){
+      if(!loading)loading=(async function(){
+        var s,required=0;
+        try{
+          for(;;){
+            var generation=heldGeneration,id=held.length&&held[0].contextId;
+            s=await call('snapshot');
+            if(generation!==heldGeneration){required=0;continue;}
+            var context=s.context&&s.context.id,target=held.length&&held[0].contextId;
+            if(context&&target&&context!==target){
+              // A retry can open a new native context with its own sequence.
+              if(id!==target){required=0;continue;}
+              held=[];break;
+            }
+            var covered=s.lastSeq||0;
+            if(covered>=droppedThrough)break;
+            if(covered<required)throw new Error('The snapshot did not cover the missing cache deliveries.');
+            required=droppedThrough;
+          }
+        }catch(x){loading=null;throw x;}
+        droppedThrough=0;
         msgs=s.messages||[];
         for(var k in vars)if(k.indexOf('message:')===0&&vars[k].pending===undefined)delete vars[k];
         (s.variables||[]).forEach(function(v){
@@ -592,13 +611,13 @@ ${lowPower ? tavernCalmJs : ''}
         adoptResources(s.resourceRefs,s.context);
         lastSeq=s.lastSeq||0;pathRev=s.pathRevision||null;loaded=true;
         renumber();
-        var waiting=held;held=[];waiting.forEach(apply);
+        var waiting=held;held=[];waiting.forEach(dsh.scripts.deliver);
         // The library's presets, for getPreset by name, on the way.
         preloadPresets();
         // A held delivery that moved the path read the snapshot again: wait
         // for that one, or a message just written runs before its floor is in.
         return loaded?true:loading;
-      },function(x){loading=null;throw x;});
+      })();
       return loading;
     },
     deliver:function(d){
@@ -615,8 +634,18 @@ ${lowPower ? tavernCalmJs : ''}
       // One the app shows from ST's places for buttons (tavernCanvasHostJs).
       if(d.kind==='press'){press(d.id);return;}
       if(d.kind!=='cache')return;
-      // Not asked for yet: a snapshot taken later covers what was dropped.
-      if(!loaded){if(!loading&&held.length>=200)held=[];held.push(d);return;}
+      // Keep one bounded batch even while the native snapshot is in flight.
+      // A later full read must cover every discarded cache sequence.
+      if(!loaded){
+        if(held.length&&held[0].contextId!==d.contextId){
+          held=[];droppedThrough=0;heldGeneration++;
+        }
+        if(held.length>=200){
+          held.forEach(function(item){if(item.seq>droppedThrough)droppedThrough=item.seq;});
+          held=[];
+        }
+        held.push(d);return;
+      }
       apply(d);
     },
     getVariables:getVariables,
