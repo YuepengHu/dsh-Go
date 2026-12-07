@@ -168,3 +168,95 @@ test('a committed message edit reports an incomplete canvas without submitting t
   assert.equal(value('chat'), 201);
   assert.equal(calls.filter(call => call.method === 'setChatMessages').length, 1);
 });
+
+test('a failed replacement snapshot during replay blocks callbacks and preserves the edit receipt', async () => {
+  const { w, calls, snapshots, value } = openCanvas();
+  const old = { chatId: 'chat', nodeId: 'removed' };
+  const seen = [];
+  w.eventOn('observe', () => seen.push(value('chat')));
+  const observe = eventId => w.dsh.scripts.deliver({ kind: 'lifecycle', eventId, name: 'observe', args: [] });
+  const ready = assert.rejects(w.dsh.scripts.ready(), { code: 'readFailed' });
+  w.dsh.scripts.deliver({ kind: 'cache', seq: 1, contextId: 'A', delta: {
+    baseRevision: 'before', newRevision: 'after', removedRefs: [old],
+  } });
+  w.dsh.scripts.deliver({ kind: 'cache', seq: 2, contextId: 'A', delta: {
+    baseRevision: 'after', newRevision: 'after', variables: [variable('chat',2)],
+  } });
+  observe('first');
+  const edit = w.setChatMessages([{message_id: 0, message: 'changed'}]).then(() => null, error => error);
+  const write = calls.find(c => c.method === 'setChatMessages');
+  w.dsh.answer({ id: write.id, ok: true, result: {} });
+  w.dsh.answer({ id: snapshots()[0].id, ok: true, result: {
+    context: {id: 'A'}, pathRevision: 'before', lastSeq: 0, variables: [variable('chat',0)],
+    messages: [{ref: { chatId: 'chat', nodeId: 'kept' }, messageId: 0, swipes: []},
+      {ref: old, messageId: 1, swipes: []}],
+  } });
+  await turn();
+  assert.equal(snapshots().length, 2);
+  assert.deepEqual(seen, []);
+  w.dsh.answer({ id: snapshots()[1].id, ok: false, error: { code: 'readFailed', message: 'storage unavailable' } });
+  await ready;
+  const failure = await edit;
+  await turn();
+  assert.deepEqual(seen, []);
+  assert.ok(failure);
+  assert.equal(failure.committed, true);
+  assert.equal(failure.code, 'readFailed');
+  assert.equal(snapshots().length, 2);
+  assert.deepEqual(calls.filter(c => c.type === 'ack').map(c => [c.eventId,c.status]), [['first','failed']]);
+  observe('retry');
+  assert.equal(snapshots().length, 3);
+  w.dsh.answer({ id: snapshots()[2].id, ok: true, result: {
+    context: {id: 'A'}, pathRevision: 'after', lastSeq: 1, variables: [variable('chat',0)],
+    messages: [{ref: { chatId: 'chat', nodeId: 'kept' }, messageId: 0, swipes: []}],
+  } });
+  await turn();
+  assert.deepEqual(seen, [2]);
+  assert.deepEqual(calls.filter(c => c.type === 'ack').map(c => [c.eventId,c.status]), [['first','failed'],['retry','completed']]);
+  assert.equal(calls.filter(c => c.method === 'setChatMessages').length, 1);
+});
+
+test('a path change without another buffered delivery still needs a replacement snapshot', async () => {
+  const { w, calls, snapshots } = openCanvas();
+  const removed = { chatId: 'chat', nodeId: 'tail' };
+  const first = w.dsh.scripts.ready();
+  w.dsh.answer({ id: snapshots()[0].id, ok: true, result: {
+    pathRevision: 'before', lastSeq: 0, variables: [],
+    messages: [{ref: removed, messageId: 0, message: 'old tail', swipes: []}],
+  } });
+  await first;
+  const seen = [];
+  w.eventOn('observe', () => seen.push(w.getChatMessages('0-9').length));
+  w.dsh.scripts.deliver({ kind: 'cache', seq: 1, delta: {
+    baseRevision: 'before', newRevision: 'after', removedRefs: [removed],
+  } });
+  const observe = eventId => w.dsh.scripts.deliver({kind: 'lifecycle', eventId, name: 'observe', args: []});
+  observe('unavailable');
+  w.dsh.answer({ id: snapshots()[1].id, ok: false, error: {code: 'readFailed', message: 'unavailable'} });
+  await turn();
+  assert.deepEqual(seen, []);
+  assert.equal(snapshots().length, 2);
+  observe('recovered');
+  assert.equal(snapshots().length, 3);
+  w.dsh.answer({ id: snapshots()[2].id, ok: true, result: {pathRevision: 'after', lastSeq: 1, variables: [], messages: []} });
+  await turn();
+  assert.deepEqual(seen, [0]);
+  assert.deepEqual(calls.filter(c => c.type === 'ack').map(c => [c.eventId,c.status]), [['unavailable','failed'],['recovered','completed']]);
+});
+
+for (const withDelivery of [false, true]) {
+  test('an ordinary first snapshot failure preserves startup behavior, buffered variable ' + withDelivery, async () => {
+    const { w, calls, snapshots, deliver } = openCanvas();
+    let callbacks = 0;
+    w.eventOn('observe', () => { callbacks++; });
+    const ready = assert.rejects(w.dsh.scripts.ready(), {code: 'readFailed'});
+    if (withDelivery) deliver(1);
+    w.dsh.scripts.deliver({kind: 'lifecycle', eventId: 'initial', name: 'observe', args: []});
+    w.dsh.answer({ id: snapshots()[0].id, ok: false, error: {code: 'readFailed'} });
+    await ready;
+    await turn();
+    assert.equal(callbacks, 1);
+    assert.equal(snapshots().length, 1);
+    assert.deepEqual(calls.filter(c => c.type === 'ack').map(c => [c.eventId,c.status]), [['initial','completed']]);
+  });
+}
