@@ -2348,6 +2348,41 @@ void main() {
       );
     }
 
+    test('a damaged Host checksum index cannot trap an imported observation or its successor', () {
+      final first = delivery(), next = delivery(request: 'rpc-2');
+      bool save(MemoryRow row, String id) => store.deferHostChatUsage(archiveId: store.archiveId,
+        deliveryId: row['id']! as String, delivery: row,
+        snapshot: hostSnapshot(row, [hostReceipt(id: id, requestIds: [row['request_id']! as String])]));
+      expect(save(first, 'first'), isTrue);
+      final path = '${store.databasePath}.host-usage.sqlite';
+      final db = sqlite3.open(path);
+      final index = db.select("PRAGMA index_list('observed_host_usage')").single['name'] as String;
+      final page = db.select('SELECT rootpage FROM sqlite_schema WHERE name=?', [index]).single['rootpage'] as int;
+      final size = db.select('PRAGMA page_size').single.values.single as int;
+      db.close();
+      final file = File(path).openSync(mode: FileMode.writeOnlyAppend);
+      try {
+        file.setPositionSync((page - 1) * size);
+        file.writeByteSync(0xa5);
+      } finally {
+        file.closeSync();
+      }
+      final probe = sqlite3.open(path, mode: OpenMode.readOnly);
+      try {
+        expect(probe.select('SELECT * FROM observed_host_usage NOT INDEXED'), hasLength(1));
+        expect(() => probe.select('SELECT checksum FROM observed_host_usage INDEXED BY "$index"'),
+            throwsA(isA<SqliteException>().having((error) => error.resultCode, 'error', SqlError.SQLITE_CORRUPT)));
+      } finally {
+        probe.close();
+      }
+      store.retryDeferredHostChatUsage();
+      expect(store.requests().map((row) => row['receipt_id']), ['first']);
+      expect(save(next, 'next'), isTrue);
+      store.retryDeferredHostChatUsage();
+      reopen();
+      expect(store.requests().map((row) => row['receipt_id']), unorderedEquals(['first', 'next']));
+    });
+
     test('an unreadable Host snapshot body does not hold later usage behind it', () {
       final first = delivery(), second = delivery(request: 'rpc-2');
       final large = hostSnapshot(first, [
