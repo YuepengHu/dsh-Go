@@ -627,8 +627,8 @@
     "ohos-attachment-diagnostic.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "995f14fa8226db3929cf32ca221246a96642d7c54ee0456bbf9910e0e7e231c4",
-          "before": "69db8918a82cdc6886345febc44f92fc0149437df968da0d3c546cc652fe1969"
+          "after": "20db99d7096c33882b4a01b9a56fefa3ff7f811e150da3afd19e962166851cbc",
+          "before": "e2850c78369320f74ee5c8bea51566701498da5a50c9584c2c46d30ff9719e36"
         }
       }
     },
@@ -775,8 +775,8 @@
     "ohos-piai-text-preabort.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "56111c4ac06e843bfa6c0922c4e7a0589c24baeb192b62d0646cfbaa4a0efd93",
-          "before": "995f14fa8226db3929cf32ca221246a96642d7c54ee0456bbf9910e0e7e231c4"
+          "after": "55b4faa7230cef49f9a4ef5e682ca676fe021c5f3ea263945e3fa34c8d22a62d",
+          "before": "20db99d7096c33882b4a01b9a56fefa3ff7f811e150da3afd19e962166851cbc"
         }
       }
     },
@@ -1113,6 +1113,18 @@
         "node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js": {
           "after": "a3e7c0f5ac845fb776d765c0884f5c49184a77f5d9895acdf1608f41a02ad26f",
           "before": "1a65c936cdca3109677e100f9907fbb0a93b0337cbf9a60d525417e2bc736214"
+        }
+      }
+    },
+    "piai-interrupted-responses-usage.diff": {
+      "0.2.2-rc.1": {
+        "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
+          "after": "e2850c78369320f74ee5c8bea51566701498da5a50c9584c2c46d30ff9719e36",
+          "before": "69db8918a82cdc6886345febc44f92fc0149437df968da0d3c546cc652fe1969"
+        },
+        "node_modules/@earendil-works/pi-ai/dist/api/openai-responses-shared.js": {
+          "after": "537535e69824c1302290c630becce5d5f6cb1ecf1ba68572a32b28d2ac91be2f",
+          "before": "efff324d3e32dee7cf81d6b54ffdc317e1d709c7b278b791ec6c76be507d4cac"
         }
       }
     },
@@ -3480,7 +3492,8 @@
       "piai-anthropic-initial-rejection.diff",
       "piai-gemini-usage-snapshots.diff",
       "piai-openai-reported-usage.diff",
-      "piai-responses-completed-disconnect.diff"
+      "piai-responses-completed-disconnect.diff",
+      "piai-interrupted-responses-usage.diff"
     ],
     "ohos": [
       "cordis-effect-dispose-completion.diff",
@@ -3730,6 +3743,7 @@
       "piai-gemini-usage-snapshots.diff",
       "piai-openai-reported-usage.diff",
       "piai-responses-completed-disconnect.diff",
+      "piai-interrupted-responses-usage.diff",
       "ohos-attachment-publication.diff",
       "ohos-attachment-diagnostic.diff",
       "ohos-hap-native-libraries.diff",
