@@ -539,3 +539,51 @@ test('a message waiting for an existing page operation does not take ownership o
   w.eventClearEvent('page tick');
   assert.deepEqual(await emit('page tick'), []);
 });
+
+for (const receiver of ['row', 'page']) {
+  test('a ' + receiver + ' listener keeps subscriptions read during its sender’s click', async () => {
+    const { w, chat, click, emit } = await start(true, [content, content]);
+    const [a, b] = chat.children.map(row => row.querySelector('.mes_text'));
+    const left = w.document.createElement('button'), right = w.document.createElement('button');
+    a.appendChild(left);
+    b.appendChild(right);
+    const send = "window.fromLeft = () => { eventOn('direct', shared); window.subscribe = eventOn; }; " +
+      "if (window.launch) window.done = eventEmit('start')";
+    click(left, left, send);
+    if (receiver === 'row') click(right, right, "eventOn('start', () => fromLeft())");
+    else w.eventOn('start', () => w.fromLeft());
+    w.launch = true;
+    click(left, left, send);
+    await w.done;
+    w.subscribe('later', w.shared);
+    await w.renderOneMessage(0, a);
+    for (const name of ['direct', 'later']) assert.deepEqual(await emit(name), ['shared'], name);
+    await w.renderOneMessage(1, b);
+    const after = receiver === 'row' ? [] : ['shared'];
+    for (const name of ['direct', 'later']) {
+      assert.deepEqual(await emit(name), after, name);
+      w.eventClearEvent(name);
+      assert.deepEqual(await emit(name), []);
+    }
+  });
+}
+
+for (const retired of [0, 1]) {
+  test('a synchronous receiver cannot subscribe through a retired ' + (retired ? 'receiver' : 'sender'), async () => {
+    const { w, chat, click, emit } = await start(true, [content, content]);
+    const bodies = chat.children.map(row => row.querySelector('.mes_text'));
+    const [left, right] = bodies.map(body => {
+      const button = w.document.createElement('button');
+      body.appendChild(button);
+      return button;
+    });
+    w.retire = () => w.renderOneMessage(retired, bodies[retired]);
+    const send = "window.fromLeft = () => eventOn('stale', shared); if(window.launch) window.done = eventEmit('start')";
+    click(left, left, send);
+    click(right, right, "eventOn('start', () => { retire(); fromLeft(); })");
+    w.launch = true;
+    click(left, left, send);
+    await w.done;
+    assert.deepEqual(await emit('stale'), []);
+  });
+}
