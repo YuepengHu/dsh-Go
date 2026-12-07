@@ -516,17 +516,34 @@ ${lowPower ? tavernCalmJs : ''}
     return 'script:'+JSON.stringify([o.kind,o.assetId,o.scriptId,c.kind,c.chatId,c.workingId].map(function(v){return v==null?null:v;}));
   }
   function kept(s){
+    var tail=msgs.length-1,last=msgs[tail];
+    if(last&&last.ref&&last.ref.chatId&&last.ref.nodeId&&(s.key==='message'||s.id===tail)){
+      // Both selectors currently edit one physical floor. Keep their bridge
+      // addresses separate: a numbered write still validates the selected path.
+      var key='message:'+tail,entry=vars.message||vars[key];
+      if(!entry)entry={target:{scope:'message'},version:null,value:last.data||{},seq:0};
+      else if(!vars.message)entry.target={scope:'message'};
+      vars.message=vars[key]=entry;return entry;
+    }
     var e=vars[s.key];
     if(e)return e;
     var m=s.id===undefined?null:msgs[s.id];
     return vars[s.key]={target:s.target||{scope:'message'},version:null,value:m&&m.data?m.data:{},seq:0};
   }
   function getVariables(o){var e=kept(slot(o));return clone(e.pending!==undefined?e.pending:e.value);}
+  var localVariableValues=new WeakSet();
   function replaceVariables(variables,o){
-    var e=kept(slot(o)),mine=++e.seq;
+    var s=slot(o),e=kept(s),mine=++e.seq,base=e.value;
     e.pending=clone(variables)||{};
-    return call('replaceVariables',{target:e.target,value:variables}).then(function(r){
-      e.value=r.value;e.version=r.version;
+    return call('replaceVariables',{target:s.id!==undefined?s.target:e.target,value:variables}).then(function(r){
+      // Replies can arrive in either order. Published cache data takes
+      // precedence over a reply based on an earlier value.
+      if(mine>(e.ack||0)){
+        e.ack=mine;
+        if(e.value===base||localVariableValues.has(e.value)){
+          e.value=r.value;e.version=r.version;localVariableValues.add(r.value);
+        }
+      }
       if(e.seq===mine)e.pending=undefined;
       return clone(r.value);
     },function(x){if(e.seq===mine)e.pending=undefined;throw x;});
@@ -583,10 +600,17 @@ ${lowPower ? tavernCalmJs : ''}
   dsh.scripts={
     ready:function(){
       if(!loading)loading=call('snapshot').then(function(s){
-        msgs=s.messages||[];
-        for(var k in vars)if(k.indexOf('message:')===0&&vars[k].pending===undefined)delete vars[k];
+        var previous=msgs;msgs=s.messages||[];
+        for(var k in vars){
+          var latest=k==='message';
+          if(!latest&&k.indexOf('message:')!==0)continue;
+          var id=latest?previous.length-1:Number(k.slice(8)),old=previous[id],next=msgs[latest?msgs.length-1:id];
+          var entry=vars[k];
+          if(entry.pending===undefined||!old||!next||!sameRef(old.ref,next.ref)){delete vars[k];continue;}
+          entry.value=next.data||{};entry.version=null;
+        }
         (s.variables||[]).forEach(function(v){
-          var k=varKey(v.target),e=vars[k]||(vars[k]={seq:0});
+          var k=varKey(v.target),e=k==='message'?kept({key:k}):(vars[k]||(vars[k]={seq:0}));
           e.target=v.target;e.version=v.version;e.value=v.value;
         });
         adoptResources(s.resourceRefs,s.context);
