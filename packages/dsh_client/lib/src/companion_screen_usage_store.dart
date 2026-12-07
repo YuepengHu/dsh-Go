@@ -14,7 +14,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     int? observedSentAtMs,
     bool notSent = false,
   }) {
-    return _withScreenUsageJournal(create: true, (journal) {
+    return _withScreenUsageJournal(create: true, checkWholeJournal: true, (journal) {
       // Earlier versions read and consume bare provider receipts. Keep the
       // confirmed dispatch independently so a later upgrade can still replay it.
       journal.execute('BEGIN IMMEDIATE');
@@ -81,6 +81,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       final archiveId = archive['id']! as String;
       final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((row) => row['name']).toSet();
       final disputed = <String>{};
+      SqliteException? unreadable;
       var readablePrimary = true;
       for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
         if (!tables.contains(table) || (table == 'unsent_receipts' && !readablePrimary)) continue;
@@ -88,7 +89,8 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         try {
           saved = journal.select('SELECT * FROM $table WHERE archive_id=?', [archiveId]);
         } on SqliteException catch (error) {
-          if (error.resultCode != SqlError.SQLITE_CORRUPT) rethrow;
+          if (!_damagedUsagePage(error)) rethrow;
+          unreadable ??= error;
           // A separate confirmed dispatch can still be read. An unsent proof
           // must not settle a request whose primary receipt could dispute it.
           if (table == 'receipts') readablePrimary = false;
@@ -99,8 +101,11 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         _replayScreenUsage(journal, table, saved, disputed, hasUnsentProofs: tables.contains('unsent_receipts'),
             deferLockedCleanup: recoverOriginals || _pollingRecoveryJournal);
       }
+      if (unreadable != null) throw unreadable;
     }
-    _withScreenUsageJournal(create: false, beforeIsolatingOriginals: recoverOriginals ? (_) => false : null,
+    _withScreenUsageJournal(create: false, checkWholeJournal: true,
+        beforeIsolatingOriginals: recoverOriginals ? (journal) => _replayOriginals(journal, throughId: throughId,
+            pendingEarlierScreenIds: pendingEarlierScreenIds, salvaging: true) : null,
         onFailure: (error) => usageFailure = error, (journal) {
       if (recoverOriginals || !_pollingRecoveryJournal) return replay(journal);
       // This optional usage pass precedes the ordinary maintenance write. A
@@ -294,7 +299,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   }
 
   bool _withScreenUsageJournal(void Function(Database) action, {
-    required bool create, bool ifMissing = false, bool waitForLock = true,
+    required bool create, bool ifMissing = false, bool waitForLock = true, bool checkWholeJournal = false,
     bool Function(Database)? beforeIsolatingOriginals,
     void Function(SqliteException)? onFailure,
   }) {
@@ -326,14 +331,14 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       return true;
     } on SqliteException catch (error) {
       if (_damagedUsagePage(error)) journal?.config.setIntConfig(_noCheckpointOnClose, 1);
-      if (beforeIsolatingOriginals != null && _damagedJournal(error)) {
+      if ((beforeIsolatingOriginals != null || checkWholeJournal) && _damagedJournal(error)) {
         journal?.close();
         journal = null;
         guard?.close();
         guard = null;
         try {
           CompanionHostUsageJournal._isolateUnreadableUsageJournal(path, error.resultCode, archiveId,
-              _settledDamagedCopies, beforeIsolatingOriginals: beforeIsolatingOriginals);
+              _settledDamagedCopies, checkWholeJournal: checkWholeJournal, beforeIsolatingOriginals: beforeIsolatingOriginals);
         } on SqliteException catch (recoveryError) {
           onFailure?.call(recoveryError);
           return false;
