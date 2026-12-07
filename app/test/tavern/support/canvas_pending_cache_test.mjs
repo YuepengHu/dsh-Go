@@ -143,3 +143,28 @@ test('a failed repair acknowledges the lifecycle without running a handler on th
   assert.deepEqual(seen, [201]);
   assert.deepEqual(calls.filter(c => c.type === 'ack').map(c => [c.eventId,c.status]), [['first','failed'],['second','completed']]);
 });
+
+test('a committed message edit reports an incomplete canvas without submitting the mutation again', async () => {
+  const { w, calls, snapshots, answer, deliver, value } = openCanvas();
+  const ready = w.dsh.scripts.ready().then(() => 'ready', () => 'failed');
+  for (let seq = 1; seq <= 201; seq++) deliver(seq, 'chat', 'current');
+  const edit = w.setChatMessages([{ message_id: 0, message: 'changed' }]);
+  const result = edit.then(() => null, error => error);
+  const write = calls.find(call => call.method === 'setChatMessages');
+  assert.ok(write);
+  w.dsh.answer({ id: write.id, ok: true, result: {} });
+  await turn();
+  answer(0, 0, [], 'current');
+  await turn();
+  w.dsh.answer({ id: snapshots()[1].id, ok: false, error: { code: 'readFailed', message: 'repair unavailable' } });
+  assert.equal(await ready, 'failed');
+  const failure = await result;
+  assert.ok(failure);
+  assert.equal(failure.committed, true);
+  assert.equal(failure.code, 'readFailed');
+  const recovered = w.dsh.scripts.ready();
+  answer(2, 201, [variable('chat',201)], 'current');
+  await recovered;
+  assert.equal(value('chat'), 201);
+  assert.equal(calls.filter(call => call.method === 'setChatMessages').length, 1);
+});
