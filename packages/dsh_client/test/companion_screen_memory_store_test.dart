@@ -334,6 +334,9 @@ void main() {
           controlRevision: store.archive['control_revision']! as int, text: '白灯亮了。',
           saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true), provider: 'local', model: 'model',
           usage: {'terminal': 'complete', 'output_tokens': 2}), isTrue);
+      expect(store.deferConfirmedHostReply(source: source, requestId: 'lost',
+          controlRevision: store.archive['control_revision']! as int, text: '蓝灯亮了。',
+          saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true)), isTrue);
       final path = '${store.databasePath}.screen-usage.sqlite';
       store.close();
       damageUsagePage(path, 'confirmed_host_replies');
