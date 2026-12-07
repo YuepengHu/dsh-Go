@@ -627,8 +627,8 @@
     "ohos-attachment-diagnostic.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "20db99d7096c33882b4a01b9a56fefa3ff7f811e150da3afd19e962166851cbc",
-          "before": "e2850c78369320f74ee5c8bea51566701498da5a50c9584c2c46d30ff9719e36"
+          "after": "0b780d08db0fe9aa260ce7977261f26253ba386d478f3b2892f08e4c857e9f13",
+          "before": "7bd01bfa9bbe07ad678c4ba48163c369676fc8a0b46e5aa184f18d0484358e3e"
         }
       }
     },
@@ -775,8 +775,8 @@
     "ohos-piai-text-preabort.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "55b4faa7230cef49f9a4ef5e682ca676fe021c5f3ea263945e3fa34c8d22a62d",
-          "before": "20db99d7096c33882b4a01b9a56fefa3ff7f811e150da3afd19e962166851cbc"
+          "after": "d039b58c32f6f0a661ad0405211ae674b8f1496f63b38954b577b93991fff248",
+          "before": "0b780d08db0fe9aa260ce7977261f26253ba386d478f3b2892f08e4c857e9f13"
         }
       }
     },
@@ -1037,6 +1037,14 @@
         "node_modules/@deepseek-ai/dsh-tools/lib/types/contracts.d.ts": {
           "after": "33d856934b59fe10cc4b83af0b04b8cb36b689c1fcf60dfd2fa2ac66deb923aa",
           "before": "1ffde725339118581cb60ae10e67fdc423a51ff14a545661e6a56124418ec5f8"
+        }
+      }
+    },
+    "piai-anthropic-delta-input.diff": {
+      "0.2.2-rc.1": {
+        "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
+          "after": "7bd01bfa9bbe07ad678c4ba48163c369676fc8a0b46e5aa184f18d0484358e3e",
+          "before": "e2850c78369320f74ee5c8bea51566701498da5a50c9584c2c46d30ff9719e36"
         }
       }
     },
@@ -3493,7 +3501,8 @@
       "piai-gemini-usage-snapshots.diff",
       "piai-openai-reported-usage.diff",
       "piai-responses-completed-disconnect.diff",
-      "piai-interrupted-responses-usage.diff"
+      "piai-interrupted-responses-usage.diff",
+      "piai-anthropic-delta-input.diff"
     ],
     "ohos": [
       "cordis-effect-dispose-completion.diff",
@@ -3744,6 +3753,7 @@
       "piai-openai-reported-usage.diff",
       "piai-responses-completed-disconnect.diff",
       "piai-interrupted-responses-usage.diff",
+      "piai-anthropic-delta-input.diff",
       "ohos-attachment-publication.diff",
       "ohos-attachment-diagnostic.diff",
       "ohos-hap-native-libraries.diff",
