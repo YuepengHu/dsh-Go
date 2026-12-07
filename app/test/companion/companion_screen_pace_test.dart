@@ -476,12 +476,30 @@ void main() {
     ('有人误报客队进了两球，主队以', '31:20分'),
   ]) {
     test('only the stated opponent total and scoring period resolve 十分: $intro', () {
-      final spoken = '${intro}三十一比二十分轻松获胜';
-      final digits = '$intro${numeric}轻松获胜';
+      final spoken = '$intro三十一比二十分轻松获胜';
+      final digits = '$intro$numeric轻松获胜';
       for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
         expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isTrue);
         final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
         expect(pace.quipIsNew(next, now: 1000), isFalse);
+      }
+    });
+  }
+
+  for (final (intro, different) in [
+    ('客队进了两球，最后共进二十球，主队以', '31:2十分'),
+    ('客队进了两球，但最终共进二十球，主队以', '31:2十分'),
+    ('客队进了两球，客队最终共进二十球，主队以', '31:2十分'),
+    ('客队没进二十球，后来最终共进二十球，主队以', '31:2十分'),
+    ('落后的客队进了两球，主队以', '31:20分'),
+  ]) {
+    test('a final or directly stated opponent total rules out the other score: $intro', () {
+      final spoken = '$intro三十一比二十分轻松获胜';
+      final digits = '$intro$different轻松获胜';
+      for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isFalse);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), isTrue);
       }
     });
   }
