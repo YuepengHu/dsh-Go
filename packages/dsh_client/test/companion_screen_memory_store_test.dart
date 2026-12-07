@@ -189,6 +189,27 @@ void main() {
     }, skip: Platform.isWindows || Platform.isLinux ? false : 'Requires Windows delete sharing or Linux descriptor inspection');
   }
 
+  test('a damaged mixed journal with a stale WAL waits for a live local SQLite handle', () {
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    final broken = File(path)..writeAsBytesSync(List.filled(1024, 0x51));
+    // A crash after a checkpoint can leave the WAL at zero bytes.
+    File('$path-wal').createSync();
+    final peer = sqlite3.open(path, mode: OpenMode.readOnly);
+    try {
+      expect(() => peer.select('SELECT name FROM sqlite_schema'),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'header', SqlError.SQLITE_NOTADB)));
+      store.retryDeferredHostChatUsage();
+      expect(broken.existsSync(), isTrue);
+    } finally {
+      peer.close();
+    }
+    store.retryDeferredHostChatUsage();
+    expect(broken.existsSync(), isFalse);
+    deferScreen('screen::newer');
+    say('user::next', '我也看到了。', role: 'user');
+    expect(store.messages().map((r) => r['id']), ['screen::newer', 'user::next']);
+  }, skip: Platform.isLinux || Platform.isAndroid || Platform.isWindows ? false : 'Needs native peer detection');
+
   for (final partial in [false, true]) {
     test('a competing recovery never quarantines an acknowledged screen original (partial=$partial)', () {
       final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
