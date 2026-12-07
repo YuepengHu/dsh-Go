@@ -72,6 +72,11 @@ function page(weak) {
     querySelectorAll: () => [], createElement: tag => new Element(tag) };
   vm.runInContext(code, context);
   function click(target, currentTarget, body) {
+    // HTML attribute handlers use their element as a lexical environment.
+    currentTarget.setAttribute('onclick', body);
+    const handler = vm.compileFunction(currentTarget.getAttribute('onclick'), ['event'], {
+      parsingContext: context, contextExtensions: [currentTarget],
+    });
     const previous = w.event;
     const event = { type: 'click', target, currentTarget };
     w.event = event;
@@ -83,7 +88,6 @@ function page(weak) {
         for (const fn of parent.capture.click ?? []) fn.call(parent, event);
       }
       event.currentTarget = currentTarget;
-      const handler = vm.runInContext('(function onclick(event) {' + body + '\n})', context);
       return handler.call(currentTarget, event);
     } finally {
       w.event = previous;
@@ -313,5 +317,118 @@ for (const weak of [true, false]) {
     assert.deepEqual(await emit('fresh'), []);
     subscribe();
     assert.deepEqual(await emit('fresh'), ['replacement']);
+  });
+}
+
+for (const weak of [true, false]) {
+  test('a card removes its row before the next event without a canvas redraw, WeakRef ' + weak, async () => {
+    const { w, chat, emit, effects } = await start(weak, [content, content]);
+    const first = chat.children[0];
+    w.eventOn('MESSAGE_RECEIVED', () => effects.push('page'));
+    assert.deepEqual(await emit('MESSAGE_RECEIVED'), [1, 2, 'page']);
+    first.remove();
+    assert.deepEqual(await emit('MESSAGE_RECEIVED'), [2, 'page']);
+    chat.appendChild(first);
+    assert.deepEqual(await emit('once'), [2]);
+  });
+
+  test('a handler detached earlier in the same dispatch is skipped, WeakRef ' + weak, async () => {
+    const { w, chat, emit, effects } = await start(weak, [content, content]);
+    w.eventMakeFirst('MESSAGE_RECEIVED', () => { chat.children[0].remove(); effects.push('page'); });
+    assert.deepEqual(await emit('MESSAGE_RECEIVED'), [2, 'page']);
+  });
+
+  test('a streaming button owns its subscriptions until its body changes or the preview closes, WeakRef ' + weak, async () => {
+    const { w, chat, click, emit, effects } = await start(weak, [content]);
+    w.addEventListener = w.removeEventListener = () => {};
+    w.ResizeObserver = class { observe() {} disconnect() {} };
+    w.eventOn('stream button', () => effects.push('page'));
+    function listen(label) {
+      const row = chat.lastElementChild;
+      assert.equal(row.dataset.node, '');
+      const button = w.document.createElement('button');
+      row.querySelector('.mes_text').appendChild(button);
+      click(button, button, "eventOn('stream button', () => effects.push('" + label + "'))");
+    }
+    w.dsh.stream('C', '<p>first</p>');
+    listen('first');
+    assert.deepEqual(await emit('stream button'), ['first', 'page']);
+    w.dsh.stream('C', '<p>second</p>');
+    assert.deepEqual(await emit('stream button'), ['page']);
+    listen('second');
+    assert.deepEqual(await emit('stream button'), ['page', 'second']);
+    w.dsh.stream('', null);
+    assert.deepEqual(await emit('stream button'), ['page']);
+    assert.deepEqual(await emit('MESSAGE_RECEIVED'), [1]);
+  });
+}
+
+test('only a subscribed chat row starts direct-child observation, and a row moved back before delivery survives', async () => {
+  const deferred = "saved.push(() => eventOn('tracked', shared));";
+  const { w, chat, emit } = await start(true, [deferred, deferred]);
+  let callback, starts = 0, stops = 0;
+  w.MutationObserver = class {
+    constructor(fn) { callback = fn; }
+    observe(target, options) {
+      assert.equal(target, chat);
+      assert.deepEqual({ ...options }, { childList: true });
+      starts++;
+    }
+    disconnect() { stops++; }
+  };
+  w.eventOn('page only', w.shared);
+  assert.equal(starts, 0);
+  w.saved[0]();
+  w.saved[1]();
+  assert.equal(starts, 1);
+  const [first, second] = chat.children;
+  first.remove();
+  chat.appendChild(first);
+  second.remove();
+  callback([{ removedNodes: [first] }, { removedNodes: [second] }]);
+  chat.appendChild(second);
+  assert.deepEqual(await emit('tracked'), ['shared']);
+  assert.equal(stops, 0);
+  first.remove();
+  callback([{ removedNodes: [first] }]);
+  assert.equal(stops, 1);
+  chat.appendChild(first);
+  assert.deepEqual(await emit('tracked'), []);
+});
+
+for (const weak of [true, false]) {
+  test('overlapping async button subscriptions retain their own body generation, WeakRef ' + weak, async () => {
+    const { w, chat, entries, click, emit } = await start(weak, [content, content]);
+    const bodies = chat.children.map(row => row.querySelector('.mes_text'));
+    const release = {};
+    async function subscribe(id, name) {
+      await w.renderOneMessage(id, bodies[id]);
+      w[name] = new Promise(resolve => { release[name] = resolve; });
+      const button = w.document.createElement('button');
+      bodies[id].appendChild(button);
+      click(button, button, "eventOnce('start', async () => { await " + name +
+        "; eventOn('tick', shared); eventOnce('once', shared); })");
+    }
+    await subscribe(0, 'oldA');
+    await subscribe(1, 'liveB');
+    const first = w.eventEmit('start');
+    await subscribe(0, 'newA');
+    const second = w.eventEmit('start');
+    w.eventOn('tick', w.shared);
+    w.eventOnce('once', w.shared);
+    release.liveB();
+    release.oldA();
+    await first;
+    release.newA();
+    await second;
+    assert.deepEqual(await emit('tick'), ['shared', 'shared', 'shared']);
+    assert.deepEqual(await emit('once'), ['shared', 'shared', 'shared']);
+    assert.deepEqual(await emit('once'), []);
+    w.eventClearEvent('tick');
+    assert.deepEqual(await emit('tick'), ['shared', 'shared']);
+    w.dsh.render([entries[1]]);
+    assert.deepEqual(await emit('tick'), ['shared']);
+    w.dsh.render([]);
+    assert.deepEqual(await emit('tick'), []);
   });
 }
