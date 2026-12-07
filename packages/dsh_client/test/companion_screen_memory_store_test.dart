@@ -991,6 +991,20 @@ void main() {
     expect(store.messages().map((row) => row['id']), [...ids, 'user::reply']);
   });
 
+  test('cold replay removes a healthy screen receipt as soon as its original is archived', () {
+    const id = 'screen::saved';
+    deferScreen(id);
+    store.close();
+    open();
+    expect(store.messages().map((row) => row['id']), [id]);
+    final journal = sqlite3.open('${store.databasePath}.screen-usage.sqlite', mode: OpenMode.readOnly);
+    try {
+      expect(journal.select('SELECT source_id FROM shown_screen_lines'), isEmpty);
+    } finally {
+      journal.close();
+    }
+  });
+
   test('a damaged original cleanup leaves independently settled usage removable', () {
     const line = 'screen::first';
     final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'm',
