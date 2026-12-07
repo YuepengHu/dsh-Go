@@ -2454,6 +2454,26 @@ void main() {
       });
     }
 
+    test('a caller sees the earlier disk receipt when its own Host write fails', () {
+      final earlier = delivery(), current = delivery(request: 'rpc-2');
+      expect(store.deferHostChatUsage(
+        archiveId: store.archiveId, deliveryId: earlier['id']! as String,
+        snapshot: hostSnapshot(earlier, [hostReceipt(id: 'disk-first')]), delivery: earlier,
+      ), isTrue);
+      database.execute("""
+        CREATE TRIGGER reject_current BEFORE INSERT ON memory_host_chat_receipts WHEN NEW.receipt_id='disk-second'
+        BEGIN SELECT RAISE(ABORT, 'rejected current receipt'); END;
+      """);
+      var notifications = 0;
+      expect(() => store.retainObservedHostChatUsage(
+        current, hostSnapshot(current, [hostReceipt(id: 'disk-second', requestIds: ['rpc-2'])]), now,
+        onPartialCommit: () => notifications++,
+      ), throwsA(isA<SqliteException>().having((e) => e.resultCode, 'resultCode', SqlError.SQLITE_CONSTRAINT)));
+      expect(store.requests().map((r) => r['receipt_id']), ['disk-first']);
+      expect(notifications, 1);
+    });
+
+
     test('a first Host write that isolates its journal preserves the observed receipt and its error', () {
       final row = delivery();
       final snapshot = hostSnapshot(row, [hostReceipt(id: 'first-attempt')]);
