@@ -838,6 +838,58 @@ void main() {
     });
   }
 
+  for (final order in ['one legacy table', 'recorded across tables', 'unknown across tables']) {
+    test('an unreadable archive index preserves recoverable receipt order: $order', () {
+      final question = say('user::before', '船到哪里了？', role: 'user');
+      final archive = store.archiveId;
+      final control = store.archive['control_revision']! as int;
+      final path = '${store.databasePath}.screen-usage.sqlite';
+      deferScreen('screen::first');
+      if (order != 'one legacy table') {
+        expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: control,
+            text: '船在码头。', saidAt: DateTime.fromMillisecondsSinceEpoch(now - 1, isUtc: true)), isTrue);
+      }
+      deferScreen('screen::last');
+      store.close();
+      final journal = sqlite3.open(path);
+      if (order != 'recorded across tables') {
+        for (final trigger in journal.select("SELECT name FROM sqlite_schema WHERE type='trigger'")) {
+          journal.execute('DROP TRIGGER ${trigger['name']}');
+        }
+        journal.execute('DROP TABLE original_receipt_order');
+      } else {
+        expect(journal.select('SELECT receipt_table FROM original_receipt_order NOT INDEXED ORDER BY rowid')
+            .map((row) => row['receipt_table']), ['shown_screen_lines', 'confirmed_host_replies', 'shown_screen_lines']);
+      }
+      final index = journal.select("PRAGMA index_list('shown_screen_lines')").single['name'] as String;
+      journal.close();
+      damageUsagePage(path, index);
+      final probe = sqlite3.open(path, mode: OpenMode.readOnly);
+      try {
+        expect(() => probe.select('SELECT * FROM shown_screen_lines WHERE archive_id=? ORDER BY rowid', [archive]),
+            throwsA(isA<SqliteException>().having((e) => e.resultCode, 'archive index', SqlError.SQLITE_CORRUPT)));
+        expect(probe.select('SELECT source_id FROM shown_screen_lines NOT INDEXED ORDER BY rowid')
+            .map((row) => row['source_id']), ['screen::first', 'screen::last']);
+      } finally {
+        probe.close();
+      }
+      open();
+      final expected = [
+        'user::before',
+        if (order != 'unknown across tables') ...[
+          'screen::first',
+          if (order == 'recorded across tables') 'reply:user::before:host',
+          'screen::last',
+        ],
+      ];
+      expect(store.messages().map((row) => row['id']), expected);
+      if (order == 'unknown across tables') expect(File(path).existsSync(), isTrue);
+      store.close();
+      open();
+      expect(store.messages().map((row) => row['id']), expected);
+    });
+  }
+
   test('unreadable receipt order does not isolate independently readable originals', () {
     final question = say('user::lamp', '岸边是什么？', role: 'user', offset: 0);
     final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!;
