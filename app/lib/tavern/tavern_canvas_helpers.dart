@@ -172,7 +172,7 @@ const _js = r'''
   }
   function toYaml(v){var flat=yamlValue(v);return (flat!==null?flat:yamlLines(v,'').join('\n')).replace(/\s+$/,'');}
   function substitudeMacros(text){
-    var chat=getVariables({type:'chat'}),global=null;
+    var chat=getVariables({type:'chat'}),global=null,message=null;
     return String(text).replace(/\{\{([^{}]*)\}\}/g,function(all,inner){
       var at=inner.indexOf('::'),name=(at<0?inner:inner.slice(0,at)).trim().toLowerCase(),arg=at<0?'':inner.slice(at+2);
       if(name==='user')return getCurrentPersonaName()||'';
@@ -184,7 +184,8 @@ const _js = r'''
         var g=global[arg.trim()];return g===undefined?'':typeof g==='object'?JSON.stringify(g):String(g);
       }
       if(name==='get_message_variable'||name==='format_message_variable'){
-        var v=dig(messageVariables(),macroPath(arg));
+        if(!message)message=messageVariables();
+        var v=dig(message,macroPath(arg));
         if(v===undefined)return all;
         if(name==='format_message_variable')return toYaml(noDollar(v));
         if(typeof v==='string')return v;
