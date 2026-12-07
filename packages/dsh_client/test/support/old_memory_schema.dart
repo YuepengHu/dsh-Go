@@ -4,8 +4,8 @@ import 'package:sqlite3/sqlite3.dart';
 /// Changing only user_version would leave new columns and hide migration bugs.
 void restoreOldMemorySchema(Database database, int version) {
   if (version < 25) {
-    database.execute('DROP TRIGGER IF EXISTS memory_legacy_read_insert');
-    database.execute('DROP TRIGGER IF EXISTS memory_legacy_read_update');
+    database.execute('DROP TRIGGER IF EXISTS memory_legacy_read_guard_insert');
+    database.execute('DROP TRIGGER IF EXISTS memory_legacy_read_guard_update');
     database.execute('DROP TABLE IF EXISTS memory_legacy_reads');
   }
   if (version < 24 &&

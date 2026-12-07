@@ -1015,16 +1015,16 @@ class CompanionMemoryStore {
     // import creates the card and topic before writing their migration mapping.
     for (final (name, event) in [('insert', 'INSERT'), ('update', 'UPDATE OF cleanup_read_revision,cleanup_state')]) {
       _db.execute('''
-        CREATE TRIGGER IF NOT EXISTS memory_legacy_read_$name BEFORE $event ON memory_migrations
+        DROP TRIGGER IF EXISTS memory_legacy_read_$name;
+        CREATE TRIGGER IF NOT EXISTS memory_legacy_read_guard_$name BEFORE $event ON memory_migrations
         WHEN NOT EXISTS (SELECT 1 FROM memory_legacy_reads
           WHERE legacy_store_id=NEW.legacy_store_id AND read_revision=NEW.cleanup_read_revision)
         BEGIN
           SELECT RAISE(ROLLBACK,'Stale complete legacy memory read')
             WHERE NEW.cleanup_read_revision < (SELECT read_revision FROM memory_legacy_reads
               WHERE legacy_store_id=NEW.legacy_store_id);
-          INSERT INTO memory_legacy_reads(legacy_store_id,read_revision)
-            VALUES(NEW.legacy_store_id,NEW.cleanup_read_revision)
-            ON CONFLICT(legacy_store_id) DO UPDATE SET read_revision=excluded.read_revision;
+          INSERT OR REPLACE INTO memory_legacy_reads(legacy_store_id,read_revision)
+            VALUES(NEW.legacy_store_id,NEW.cleanup_read_revision);
         END
       ''');
     }
