@@ -68,7 +68,18 @@ function page(weak) {
   w.document = { body: { scrollHeight: 0 }, getElementById: id => id === 'chat' ? chat : null,
     querySelectorAll: () => [], createElement: tag => new Element(tag) };
   vm.runInContext(code, context);
-  return { w, effects, calls, chat };
+  function click(target, currentTarget, body) {
+    const previous = w.event;
+    const event = { type: 'click', target, currentTarget };
+    w.event = event;
+    try {
+      const handler = vm.runInContext('(function onclick(event) {' + body + '\n})', context);
+      return handler.call(currentTarget, event);
+    } finally {
+      w.event = previous;
+    }
+  }
+  return { w, effects, calls, chat, click };
 }
 
 
@@ -166,3 +177,46 @@ for (const weak of [true, false]) {
     assert.deepEqual(await emit('shared'), ['shared']);
   });
 }
+
+test('an inline button can remove and clear its own row subscriptions', async () => {
+  const body = `(() => { const id = next(); eventOn('tick', shared);
+    eventOn('clear', () => effects.push(id)); saved.push(() => eventClearEvent('clear')); })()`.replaceAll('\n', ' ');
+  const { w, chat, effects, emit, click } = await start(true, [body, body]);
+  const pageHandle = w.eventOn('tick', w.shared);
+  w.eventOn('clear', () => effects.push('page'));
+  const button = w.document.createElement('button'), span = w.document.createElement('span');
+  chat.children[0].querySelector('.mes_text').appendChild(button);
+  button.appendChild(span);
+  click(span, button, "eventRemoveListener('tick', shared); eventClearEvent('clear')");
+  assert.deepEqual(await emit('clear'), [2, 'page']);
+  pageHandle.stop();
+  assert.deepEqual(await emit('tick'), ['shared']);
+  // A named callback from the other row still clears that row during this click.
+  click(span, button, 'saved[1]()');
+  assert.deepEqual(await emit('clear'), ['page']);
+});
+
+test('a delegated click and a nested tavern event retain the receiving scope', async () => {
+  const body = `(() => { const id=next(); eventOn('clear', () => effects.push(id)); })()`;
+  const { w, chat, effects, emit, click } = await start(true, [body, body]);
+  const button = w.document.createElement('button');
+  chat.children[0].querySelector('.mes_text').appendChild(button);
+  w.eventOn('clear', () => effects.push('page'));
+  click(button, chat, "eventClearEvent('clear')");
+  assert.deepEqual(await emit('clear'), [1, 2]);
+  w.eventOn('clear', () => effects.push('page'));
+  w.eventOn('drive', () => w.eventClearEvent('clear'));
+  await click(button, button, "return eventEmit('drive')");
+  assert.deepEqual(await emit('clear'), [1, 2]);
+});
+
+test('a new inline click dispatched by a page listener belongs to the clicked row', async () => {
+  const body = `(() => { const id=next(); eventOn('clear', () => effects.push(id)); })()`;
+  const { w, chat, effects, emit, click } = await start(true, [body, body]);
+  const button = w.document.createElement('button');
+  chat.children[0].querySelector('.mes_text').appendChild(button);
+  w.eventOn('clear', () => effects.push('page'));
+  w.eventOn('drive', () => click(button, button, "eventClearEvent('clear')"));
+  await w.eventEmit('drive');
+  assert.deepEqual(await emit('clear'), [2, 'page']);
+});
