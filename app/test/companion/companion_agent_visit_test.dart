@@ -5551,7 +5551,7 @@ void main() {
             if (openAi && code == 'completed empty') 'emptyResponseCompleted': true,
             'usage': usage, if (!completeMessage) 'error': {'code': code == 'interrupted stream' ? 'STREAM_CLOSED' : openAi && noBody ? 'MALFORMED_RESPONSE' : 'EMPTY_RESPONSE'}},
         ];
-        request.response.headers.contentType = ContentType.parse('application/x-ndjson');
+        request.response.headers.contentType = ContentType('application', 'x-ndjson', charset: 'utf-8');
         for (final frame in frames) {
           request.response.writeln(jsonEncode({'requestId': id, ...frame}));
         }
