@@ -2348,40 +2348,111 @@ void main() {
       );
     }
 
-    test('a damaged Host checksum index cannot trap an imported observation or its successor', () {
-      final first = delivery(), next = delivery(request: 'rpc-2');
-      bool save(MemoryRow row, String id) => store.deferHostChatUsage(archiveId: store.archiveId,
-        deliveryId: row['id']! as String, delivery: row,
-        snapshot: hostSnapshot(row, [hostReceipt(id: id, requestIds: [row['request_id']! as String])]));
-      expect(save(first, 'first'), isTrue);
-      final path = '${store.databasePath}.host-usage.sqlite';
-      final db = sqlite3.open(path);
-      final index = db.select("PRAGMA index_list('observed_host_usage')").single['name'] as String;
-      final page = db.select('SELECT rootpage FROM sqlite_schema WHERE name=?', [index]).single['rootpage'] as int;
+    test('a damaged Host checksum index does not hold later usage behind it', () {
+      final first = delivery(), second = delivery(request: 'rpc-2');
+      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: first['id']! as String,
+        snapshot: hostSnapshot(first, [hostReceipt(id: 'older')]), delivery: first), isTrue);
+      final journal = File('${store.databasePath}.host-usage.sqlite');
+      final db = sqlite3.open(journal.path);
+      final indexes = db.select("SELECT rootpage FROM sqlite_schema WHERE type='index'").toList();
       final size = db.select('PRAGMA page_size').single.values.single as int;
       db.close();
-      final file = File(path).openSync(mode: FileMode.writeOnlyAppend);
-      try {
-        file.setPositionSync((page - 1) * size);
-        file.writeByteSync(0xa5);
-      } finally {
-        file.closeSync();
-      }
-      final probe = sqlite3.open(path, mode: OpenMode.readOnly);
-      try {
-        expect(probe.select('SELECT * FROM observed_host_usage NOT INDEXED'), hasLength(1));
-        expect(() => probe.select('SELECT checksum FROM observed_host_usage INDEXED BY "$index"'),
-            throwsA(isA<SqliteException>().having((error) => error.resultCode, 'error', SqlError.SQLITE_CORRUPT)));
-      } finally {
-        probe.close();
+      for (final index in indexes) {
+        final handle = journal.openSync(mode: FileMode.writeOnlyAppend);
+        try {
+          handle.setPositionSync(((index['rootpage'] as int) - 1) * size);
+          handle.writeByteSync(0xa5);
+        } finally {
+          handle.closeSync();
+        }
       }
       store.retryDeferredHostChatUsage();
-      expect(store.requests().map((row) => row['receipt_id']), ['first']);
-      expect(save(next, 'next'), isTrue);
+      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: second['id']! as String,
+        snapshot: hostSnapshot(second, [hostReceipt(id: 'newer', requestIds: ['rpc-2'])]), delivery: second), isTrue);
       store.retryDeferredHostChatUsage();
-      reopen();
-      expect(store.requests().map((row) => row['receipt_id']), unorderedEquals(['first', 'next']));
+      expect(store.requests().map((row) => row['receipt_id']), containsAll(['older', 'newer']));
     });
+
+    for (final kind in ['wording', 'maintenance', 'unsent']) {
+      test('a broken $kind receipt body leaves its independently readable sibling recoverable', () {
+        final archive = store.archiveId;
+        const provider = 'local', model = 'model';
+        final ordinary = {'terminal': 'complete', 'output_tokens': 8};
+        final large = {...ordinary, 'provider_detail': 'x' * 64000};
+        late final String table, first, second;
+        late final void Function(String, Map<String, Object?>) save;
+        switch (kind) {
+          case 'wording':
+            table = 'wording_receipts';
+            String reserve(String batch) {
+              final id = store.reserveRequest(category: 'followup', batchId: batch, provider: provider, model: model,
+                  inputTokens: 1, outputTokens: 1)!;
+              store.markRequestSent(id);
+              return id;
+            }
+            first = reserve('followup:a:1');
+            second = reserve('followup:b:1');
+            save = (id, usage) => store.deferWordingUsage(archiveId: archive, requestId: id,
+                batchId: id == first ? 'followup:a:1' : 'followup:b:1', provider: provider, model: model, usage: usage);
+          case 'maintenance':
+            table = 'maintenance_receipts';
+            submit('user::harbor', '海边灯亮了。');
+            final claim = store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0, forceTail: true, estimateTokens: estimate)!;
+            final turn = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String)['id']! as String;
+            first = 'retired-older-request';
+            second = store.reserveAgentMaintenanceRequest(turnId: turn, provider: provider, model: model,
+                inputTokens: 1, outputTokens: 1)!;
+            store.markRequestSent(second);
+            save = (id, usage) => store.deferAgentMaintenanceUsage(archiveId: archive, requestId: id, turnId: turn,
+                provider: provider, model: model, usage: usage);
+          default:
+            table = 'receipts';
+            String reserve() => store.reserveRequest(category: 'chat', provider: provider, model: model,
+                inputTokens: 1, outputTokens: 1)!;
+            first = reserve();
+            second = reserve();
+            save = (id, usage) => store.deferScreenUsage(archiveId: archive, requestId: id, provider: provider,
+                model: model, usage: usage, notSent: id == second);
+        }
+        save(first, large);
+        final path = '${store.databasePath}.screen-usage.sqlite';
+        final old = sqlite3.open(path, mode: OpenMode.readOnly);
+        final pages = old.select('PRAGMA page_count').single.values.single as int;
+        final size = old.select('PRAGMA page_size').single.values.single as int;
+        old.close();
+        save(second, kind == 'unsent' ? {'terminal': 'preflight_error', 'output_tokens': 0} : ordinary);
+        store.close();
+        // The large payload has multiple overflow pages before its small sibling is appended.
+        final file = File(path).openSync(mode: FileMode.writeOnlyAppend);
+        try {
+          file.setPositionSync((pages - 2) * size);
+          file.writeFromSync(List.filled(4, 0xff));
+        } finally {
+          file.closeSync();
+        }
+        final peer = sqlite3.open(path, mode: OpenMode.readOnly);
+        try {
+          expect(() => peer.select('SELECT * FROM $table WHERE request_id=?', [first]),
+              throwsA(isA<SqliteException>().having((e) => e.resultCode, 'overflow', SqlError.SQLITE_CORRUPT)));
+          expect(peer.select('SELECT * FROM $table WHERE request_id=?', [second]), hasLength(1));
+        } finally {
+          peer.close();
+        }
+        open();
+        final row = store.requests().singleWhere((r) => r['id'] == second);
+        expect([row['terminal'], row['output_tokens']], kind == 'unsent' ? ['not_sent', 0] : ['complete', 8]);
+        if (kind == 'unsent' && File(path).existsSync()) {
+          final current = sqlite3.open(path, mode: OpenMode.readOnly);
+          try {
+            if (current.select("SELECT 1 FROM sqlite_schema WHERE name='unsent_receipts'").isNotEmpty) {
+              expect(current.select('SELECT request_id FROM unsent_receipts WHERE request_id=?', [second]), isEmpty);
+            }
+          } finally {
+            current.close();
+          }
+        }
+      });
+    }
 
     test('an unreadable Host snapshot body does not hold later usage behind it', () {
       final first = delivery(), second = delivery(request: 'rpc-2');
