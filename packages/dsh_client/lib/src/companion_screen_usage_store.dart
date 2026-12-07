@@ -29,6 +29,12 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     });
   }
 
+  /// Only the filtered receipt for this dispatched notice crosses into the accounting journal.
+  bool deferNoticeUsage({required String requestId, required String model, required Map<String, Object?> usage}) =>
+      _withScreenUsageJournal(create: true, (journal) {
+        _saveUsageReceipt(journal, 'notice_receipts', archiveId, requestId, 'deepseek', model, usage);
+      });
+
   void _saveUsageReceipt(Database journal, String table, String archiveId, String requestId,
       String provider, String model, Object payload) {
     journal.execute('''CREATE TABLE IF NOT EXISTS $table (
@@ -82,7 +88,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((row) => row['name']).toSet();
       final disputed = <String>{};
       var readablePrimary = true;
-      for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
+      for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts', 'notice_receipts']) {
         if (!tables.contains(table) || (table == 'unsent_receipts' && !readablePrimary)) continue;
         Iterable<Row> saved;
         try {
@@ -139,8 +145,8 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       _ReplayedReceipt? settledProof;
       _transaction(() {
         final rows = _db.select(
-          "SELECT * FROM memory_requests WHERE id=? AND category='chat' AND provider=? AND model=?",
-          [saved['request_id'], saved['provider'], saved['model']],
+          'SELECT * FROM memory_requests WHERE id=? AND category=? AND provider=? AND model=?',
+          [requestId, table == 'notice_receipts' ? 'notice' : 'chat', saved['provider'], saved['model']],
         );
         if (rows.isEmpty) return;
         final row = rows.single;
