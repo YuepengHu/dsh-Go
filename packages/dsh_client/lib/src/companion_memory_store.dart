@@ -616,7 +616,8 @@ class CompanionMemoryStore {
     // A replay calls submitMessage itself. Publish an error only after its
     // pass unwinds, so the current row cannot wait on its own transcript.
     _originalRecoveryFailure = null;
-    _withScreenUsageJournal(create: false,
+    final invalidReplyKeys = <(String, List<Object?>)>[];
+    final replayed = _withScreenUsageJournal(create: false,
         beforeIsolatingOriginals: (journal) => _replayOriginals(journal, throughId: throughId,
             pendingEarlierScreenIds: pendingEarlierScreenIds, salvaging: true),
         onFailure: (error) {
@@ -631,7 +632,25 @@ class CompanionMemoryStore {
     }, (journal) {
       journal.execute('PRAGMA secure_delete=ON');
       journal.execute('BEGIN');
-      _replayOriginals(journal, throughId: throughId, pendingEarlierScreenIds: pendingEarlierScreenIds);
+      _replayOriginals(journal, throughId: throughId, pendingEarlierScreenIds: pendingEarlierScreenIds,
+          invalidReplyKeys: invalidReplyKeys);
+      journal.execute('COMMIT');
+    });
+    if (!replayed || invalidReplyKeys.isEmpty) {
+      return;
+    }
+    // A peer can repair the payload without changing its stored checksum.
+    // Read it again under the cleanup write lock before discarding anything.
+    _withScreenUsageJournal(create: false, waitForLock: false, (journal) {
+      journal.execute('PRAGMA secure_delete=ON');
+      journal.execute('BEGIN IMMEDIATE');
+      const where = 'archive_id=? AND request_id=? AND source_id=?';
+      for (final (table, key) in invalidReplyKeys) {
+        final row = journal.select('SELECT * FROM $table WHERE $where', key).firstOrNull;
+        if (row != null && _journalReply(row, host: table == 'confirmed_host_replies') == null) {
+          journal.execute('DELETE FROM $table WHERE $where', key);
+        }
+      }
       journal.execute('COMMIT');
     });
   }
@@ -640,6 +659,7 @@ class CompanionMemoryStore {
   // confirmations pass through the same authorization and ordering as usual.
   bool _replayOriginals(Database journal, {
     String? throughId, bool salvaging = false, Set<String> pendingEarlierScreenIds = const {},
+    List<(String, List<Object?>)>? invalidReplyKeys,
   }) {
     final current = archive;
     final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
@@ -684,6 +704,10 @@ class CompanionMemoryStore {
           try {
             // A completed main write stays visible even if its receipt copy cannot be removed yet.
             final settled = apply(current, row);
+            if (settled == null && invalidReplyKeys != null && table != 'shown_screen_lines' &&
+                _journalReply(row, host: table == 'confirmed_host_replies') == null) {
+              invalidReplyKeys.add((table, [current['id'], row['request_id'], row['source_id']]));
+            }
             if (!salvaging && unreadable == null && settled != null) {
               _deleteReplayedReceipt(journal, true, settled);
             }
