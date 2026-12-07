@@ -56,7 +56,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     final key = (_mainFile, archiveId);
     final waiting = _waiting[key];
     if (waiting == null) {
-      final saved = _saveHostChatUsage(delivery, snapshot, observedAt);
+      final saved = _saveHostChatUsage(delivery, snapshot, observedAt, onPartialCommit: onPartialCommit);
       if (saved != null || _mainFile.isEmpty) return saved;
     } else {
       _checkedNow(observedAt);
@@ -90,7 +90,9 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         final first = queue.entries.first;
         final item = first.key;
         try {
-          final saved = _saveHostChatUsage(first.value, jsonDecode(item.snapshot) as MemoryRow, item.at);
+          final saved = _saveHostChatUsage(
+            first.value, jsonDecode(item.snapshot) as MemoryRow, item.at, onPartialCommit: () => changed = true,
+          );
           if (saved == null) break;
           if (saved) changed = true;
         } on SqliteException catch (error) {
@@ -124,16 +126,29 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     return changed;
   }
 
-  bool? _saveHostChatUsage(MemoryRow delivery, Map<String, Object?> snapshot, int observedAt) {
+  bool? _saveHostChatUsage(
+    MemoryRow delivery, Map<String, Object?> snapshot, int observedAt, {void Function()? onPartialCommit}
+  ) {
     final prior = _restoreHostChatUsage();
-    if (prior.ready) {
+    bool? saved;
+    try {
+      saved = _writeHostChatUsage(delivery, snapshot, observedAt, mainReady: prior.ready);
+    } finally {
+      if (prior.changed && saved == null) onPartialCommit?.call();
+    }
+    return saved == null ? null : saved || prior.changed;
+  }
+
+  bool? _writeHostChatUsage(
+    MemoryRow delivery, Map<String, Object?> snapshot, int observedAt, {required bool mainReady}
+  ) {
+    if (mainReady) {
       try {
-        final updated = importHostChatUsage(
+        return importHostChatUsage(
           deliveryId: delivery['id']! as String,
           snapshot: snapshot,
           observedAtMs: observedAt,
         );
-        return updated || prior.changed;
       } on SqliteException catch (error) {
         if (error.resultCode != SqlError.SQLITE_BUSY && error.resultCode != SqlError.SQLITE_LOCKED &&
             error.resultCode != SqlError.SQLITE_FULL) {
@@ -149,7 +164,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         observedAtMs: observedAt,
         delivery: delivery,
       );
-      return durable ? prior.changed : null;
+      return durable ? false : null;
     } on SqliteException catch (error) {
       // Isolating the damaged fallback does not save the observation that found it.
       if (error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB) {
