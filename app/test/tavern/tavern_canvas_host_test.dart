@@ -44,4 +44,16 @@ void main() {
     expect(page, contains('function startFrame(s){\n    hostAnchors();'));
     expect(page, contains("if(d.kind==='press'){press(d.id);return;}"));
   });
+
+  test('asynchronous variable edits carry their published message version', () async {
+    final dir = Directory.systemTemp.createTempSync('dsh-message-version-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final page = File('${dir.path}/canvas.html')..writeAsStringSync(_canvas());
+    final result = await Process.run(
+      'node',
+      ['--test', 'test/tavern/support/canvas_async_version_test.mjs'],
+      environment: {'DSH_CANVAS_PAGE': page.path},
+    );
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+  });
 }
