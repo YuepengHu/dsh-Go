@@ -243,3 +243,20 @@ test('a named row listener can click another row and receive a Tavern event back
   assert.deepEqual(await emit('inner'), [1, 'page']);
   assert.deepEqual(await emit('delegate'), [1, 2]);
 });
+
+test('a click sent by the page cannot lend its row to a named helper', async () => {
+  const body = `(() => { const id = next();
+    eventOn('clear', () => effects.push(id)); saved.push(() => eventClearEvent('clear'));
+  })()`.replaceAll('\n', ' ');
+  const { w, chat, entries, effects, emit, click } = await start(true, [body, body]);
+  const button = w.document.createElement('button');
+  chat.children[0].querySelector('.mes_text').appendChild(button);
+  w.eventOn('clear', () => effects.push('page'));
+  w.eventOn('drive', () => click(button, button, 'saved[1]()'));
+  await w.eventEmit('drive');
+  assert.deepEqual(await emit('clear'), [1, 'page']);
+  w.dsh.render([entries[0]]);
+  await turn();
+  await w.eventEmit('drive');
+  assert.deepEqual(await emit('clear'), [1, 'page']);
+});
