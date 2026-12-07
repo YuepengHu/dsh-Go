@@ -778,10 +778,17 @@ ${lowPower ? tavernCalmJs : ''}
   // The rest of ST's interface is not here, rather than faked.
   function stMessage(x){
     var ss=x.swipes&&x.swipes.length?x.swipes:null;
-    var out={name:x.name,is_user:x.role==='user',is_system:!!x.hidden,mes:x.message,extra:x.extra||{},
-      swipe_id:x.swipeId||0,variables:ss?ss.map(function(s){return s.data||{};}):[x.data||{}]};
-    if(ss)out.swipes=ss.map(function(s){return s.text;});
-    return clone(out);
+    // Keep long immutable texts out of the JSON copy of the mutable fields.
+    var body=x.message,isText=typeof body==='string';
+    var out=clone({name:x.name,is_user:x.role==='user',is_system:!!x.hidden,mes:isText?'':body,extra:x.extra||{},
+      swipe_id:x.swipeId||0,variables:ss?ss.map(function(s){return s.data||{};}):[x.data||{}]});
+    if(isText)out.mes=body;
+    if(ss)out.swipes=Array.from(ss,function(s){
+      var text=s&&s.text;
+      // Unusual wire values keep JSON array semantics, including a missing text becoming null.
+      return typeof text==='string'?text:clone([text])[0];
+    });
+    return out;
   }
   var SillyTavern={
     getContext:function(){return SillyTavern;},
