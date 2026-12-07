@@ -210,6 +210,34 @@ void main() {
     expect(store.messages().map((r) => r['id']), ['screen::newer', 'user::next']);
   }, skip: Platform.isLinux || Platform.isAndroid || Platform.isWindows ? false : 'Needs native peer detection');
 
+  test('quarantine keeps the last committed WAL frames with an unreadable main file', () {
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    final former = sqlite3.open(path);
+    former.select('PRAGMA journal_mode=WAL');
+    former.execute('CREATE TABLE previous(value)');
+    former.select('PRAGMA wal_checkpoint(TRUNCATE)');
+    former.execute('INSERT INTO previous VALUES(1)');
+    former.config.setIntConfig(1006, 1); // SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE
+    former.close();
+    final wal = File('$path-wal').readAsBytesSync();
+    expect(wal, isNotEmpty);
+    final damaged = File(path);
+    final file = damaged.openSync(mode: FileMode.writeOnlyAppend);
+    try {
+      file.setPositionSync(0);
+      file.writeFromSync(List.filled(16, 0x51));
+    } finally {
+      file.closeSync();
+    }
+
+    store.retryDeferredHostChatUsage();
+    expect(damaged.existsSync(), isFalse);
+    final saved = directory.listSync().whereType<File>().where((f) =>
+        f.uri.pathSegments.last.startsWith('${damaged.uri.pathSegments.last}.unreadable-') && f.path.endsWith('-wal'));
+    expect(saved, hasLength(1));
+    expect(saved.single.readAsBytesSync(), wal);
+  }, skip: Platform.isLinux || Platform.isAndroid || Platform.isWindows ? false : 'Needs native peer detection');
+
   for (final partial in [false, true]) {
     test('a competing recovery never quarantines an acknowledged screen original (partial=$partial)', () {
       final peer = CompanionMemoryStore(sqlite3.open(store.databasePath), nowMilliseconds: () => now);
