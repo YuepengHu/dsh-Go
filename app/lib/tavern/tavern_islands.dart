@@ -445,7 +445,12 @@ const _storyJs = r'''
   function eventOn(name,fn){(listeners[name]||(listeners[name]=[])).push(fn);return {stop:function(){eventRemoveListener(name,fn);}};}
   function eventMakeFirst(name,fn){(listeners[name]||(listeners[name]=[])).unshift(fn);return {stop:function(){eventRemoveListener(name,fn);}};}
   function eventOnce(name,fn){
-    function once(){eventRemoveListener(name,once);return fn.apply(this,arguments);}
+    var called=false;
+    function once(){
+      if(called)return;
+      called=true;eventRemoveListener(name,once);
+      return fn.apply(this,arguments);
+    }
     return eventOn(name,once);
   }
   function eventRemoveListener(name,fn){var l=listeners[name],i=l?l.indexOf(fn):-1;if(i>=0)l.splice(i,1);}
