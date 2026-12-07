@@ -208,7 +208,9 @@ class CompanionScreenPace {
     if (!_scoreResult.hasMatch(following.first.trim())) return null;
     final punctuation = _sentenceEnd.firstMatch(afterDegree)?[0];
     if ((punctuation == '?' || punctuation == '？') &&
-        (following.length == 1 || _scoreConfirmation.hasMatch(following.last.trim()))) return null;
+        (following.length == 1 || _scoreConfirmation.hasMatch(following.last.trim()))) {
+      return null;
+    }
     final scoringTeam = scoring[2];
     String? period(String? name) => name != null && _wholeMatch.hasMatch(name) ? null : name;
     final scoringPeriod = period(scoring[3] ?? scoring[1]);
