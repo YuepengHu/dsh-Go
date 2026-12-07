@@ -846,11 +846,8 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
           }
         }
       });
-      journal.execute('DELETE FROM $table WHERE archive_id=? AND request_id=? AND checksum=?', [
-        archiveId,
-        saved['request_id'],
-        saved['checksum'],
-      ]);
+      _deleteReplayedReceipt(journal, false, (table: table, id: saved['request_id'] as String,
+        hostRequest: null, checksum: saved['checksum'] as String));
     }
   }
 

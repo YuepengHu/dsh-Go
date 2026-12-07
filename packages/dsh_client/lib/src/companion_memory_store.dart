@@ -444,6 +444,7 @@ class CompanionMemoryStore {
           _db.execute('PRAGMA user_version = 24');
         });
       }
+      _presenceArchiveId = archive['id']! as String;
       _recoveringOnOpen = true;
       // Read a durable provider verdict before retiring an interrupted scope.
       _retryMaintenanceUsage();
@@ -568,7 +569,6 @@ class CompanionMemoryStore {
         _db.execute('''CREATE INDEX IF NOT EXISTS memory_request_budget_clock
           ON memory_requests($_latestRequestClock) WHERE $_sharedBudgetRows''');
       });
-      _presenceArchiveId = archive['id']! as String;
       _lastShownScreenGrant = _readShownScreenGrant();
       _retryWordingUsage();
       if (!screenMemoryEnabled) _retireDisabledScreenMemory();

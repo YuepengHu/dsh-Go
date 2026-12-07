@@ -202,11 +202,8 @@ extension CompanionMemoryScopeStore on CompanionMemoryStore {
             ]);
           }
         });
-        journal.execute('DELETE FROM wording_receipts WHERE archive_id=? AND request_id=? AND checksum=?', [
-          archiveId,
-          entry['request_id'],
-          entry['checksum'],
-        ]);
+        _deleteReplayedReceipt(journal, false, (table: 'wording_receipts', id: entry['request_id'] as String,
+          hostRequest: null, checksum: entry['checksum'] as String));
       }
     });
   }
