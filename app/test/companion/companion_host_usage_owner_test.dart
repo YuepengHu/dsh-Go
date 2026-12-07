@@ -167,6 +167,87 @@ Map<String, Object?> _unknown(MemoryRow delivery, {String instance = 'new-instan
 };
 
 void main() {
+  for (final locked in [false, true]) {
+    test('a cold owner imports saved Host usage after its journal unlocks: $locked', () async {
+      final dir = Directory.systemTemp.createTempSync('cold-host-usage-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final journal = '$path.host-usage.sqlite';
+      final first = _Fixture(path: path);
+      final delivery = first.delivery('saved');
+      expect(first.store.deferHostChatUsage(
+        archiveId: delivery['archive_id'] as String, deliveryId: delivery['id'] as String,
+        snapshot: _snapshot(delivery), observedAtMs: _at,
+      ), isTrue);
+      first.store.close();
+
+      final peer = sqlite3.open(journal);
+      var peerClosed = false;
+      try {
+        expect(peer.select('SELECT COUNT(*) AS n FROM observed_host_usage').single['n'], 1);
+        if (locked) {
+          peer.select('PRAGMA locking_mode=EXCLUSIVE');
+          peer.execute('BEGIN EXCLUSIVE');
+          final reader = sqlite3.open(journal);
+          try {
+            expect(() => reader.select('SELECT COUNT(*) FROM observed_host_usage'), throwsA(
+              isA<SqliteException>().having((e) => e.resultCode, 'competing reader', SqlError.SQLITE_BUSY),
+            ));
+          } finally {
+            reader.close();
+          }
+        }
+        final cold = _Fixture(path: path);
+        final owner = cold.owner;
+        try {
+          if (locked) {
+            expect(cold.store.requests(), isEmpty);
+            final settled = Completer<void>();
+            owner.addListener(() {
+              if (!settled.isCompleted && cold.store.requests().isNotEmpty) settled.complete();
+            });
+            peer.execute('COMMIT');
+            peer.close();
+            peerClosed = true;
+            await settled.future.timeout(const Duration(seconds: 10));
+          }
+          final row = cold.store.requests().single;
+          expect(row['delivery_ids'], [delivery['id']]);
+          expect(row['output_tokens'], 3);
+          final reader = sqlite3.open(journal);
+          try {
+            expect(reader.select('SELECT COUNT(*) AS n FROM observed_host_usage').single['n'], 0);
+          } finally {
+            reader.close();
+          }
+          expect(cold.queries, isEmpty);
+        } finally {
+          owner.dispose();
+          await cold.store.closed.future;
+        }
+      } finally {
+        if (!peerClosed) peer.close();
+      }
+    });
+  }
+
+  test('a cold owner with a damaged Host journal still settles a new delivery', () async {
+    final dir = Directory.systemTemp.createTempSync('damaged-cold-host-usage-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/archive.sqlite';
+    final first = _Fixture(path: path);
+    first.store.close();
+    File('$path.host-usage.sqlite').writeAsStringSync('an incomplete journal');
+    final cold = _Fixture(path: path);
+    final delivery = cold.delivery('new');
+    cold.answer = (_) async => _snapshot(delivery);
+    await cold.open();
+    await cold.pull();
+    expect(cold.queries, hasLength(1));
+    expect(cold.store.requests().single['delivery_ids'], [delivery['id']]);
+    expect(cold.store.hasPendingHostChatUsage, isFalse);
+  });
+
   for (final field in ['snapshot', 'checksum', 'observed_at_ms', 'delivery_id', 'invalid JSON', 'invalid shape']) {
     test('a malformed usage row leaves the next receipt available on cold open: $field', () {
       final dir = Directory.systemTemp.createTempSync('bad-host-usage-row-');
