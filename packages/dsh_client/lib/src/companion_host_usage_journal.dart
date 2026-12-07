@@ -177,6 +177,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         return false;
       }
       if (error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB) {
+        journal?.config.setIntConfig(_noCheckpointOnClose, 1);
         journal?.close();
         journal = null;
         guard?.close();
@@ -218,6 +219,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       }
       try {
         probe = sqlite3.open(path, mode: OpenMode.readWrite);
+        probe.config.setIntConfig(_noCheckpointOnClose, 1);
         probe.execute('PRAGMA locking_mode=EXCLUSIVE');
         probe.execute('BEGIN EXCLUSIVE');
         locked = true;
@@ -253,7 +255,13 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         if (error.resultCode != SqlError.SQLITE_CORRUPT && error.resultCode != SqlError.SQLITE_NOTADB) return false;
         // With a damaged header SQLite can reject BEGIN before testing the
         // writer lock. A peer may still be using the rollback journal or WAL.
-        if (!locked && ['-journal', '-wal', '-shm'].any((suffix) => File('$path$suffix').existsSync())) return false;
+        if (!locked && ['-journal', '-wal', '-shm'].any((suffix) => File('$path$suffix').existsSync())) {
+          if (!Platform.isWindows) {
+            probe?.close();
+            probe = _claimDamagedJournal(path);
+            if (probe == null) return false;
+          }
+        }
       }
       // Either recovery route can get here first in a mixed journal. A row
       // owned by the other route still needs its ordinary replay opportunity.
@@ -271,7 +279,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         }
       }
       // Keep the recovery guard exclusive across both rename attempts.
-      final moved = _moveUnreadableUsageJournal(path, code, releaseProbe: () {
+      final moved = _moveUnreadableUsageJournal(path, code, primaryFirst: Platform.isWindows && !locked, releaseProbe: () {
         probe?.close();
         probe = null;
       });
@@ -283,13 +291,16 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     }
   }
 
-  bool _moveUnreadableUsageJournal(String path, int code, {void Function()? releaseProbe}) {
+  bool _moveUnreadableUsageJournal(String path, int code, {bool primaryFirst = false, void Function()? releaseProbe}) {
     final aside = '$path.unreadable-${uuidV4()}';
     log('Isolating unreadable usage journal (SQLite $code)', name: 'companion.usage');
     final moved = <String>[];
     try {
       // Keep the database and any existing journal companions together, including rollback mode.
-      for (final suffix in ['-journal', '-wal', '-shm', '']) {
+      // With an unreadable Windows header let an active handle reject the
+      // primary rename before touching any companion files.
+      final members = primaryFirst ? ['', '-journal', '-wal', '-shm'] : ['-journal', '-wal', '-shm', ''];
+      for (final suffix in members) {
         final member = File('$path$suffix');
         if (suffix.isNotEmpty && !member.existsSync()) continue;
         member.renameSync('$aside$suffix');
@@ -314,7 +325,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       final sharingViolation = errno == 32 || (Platform.isWindows && (errno == 5 || errno == 33));
       if (restored && sharingViolation && releaseProbe != null) {
         releaseProbe();
-        return _moveUnreadableUsageJournal(path, code);
+        return _moveUnreadableUsageJournal(path, code, primaryFirst: primaryFirst);
       }
       log('Could not move unreadable usage journal (SQLite $code)', name: 'companion.usage');
       return false;

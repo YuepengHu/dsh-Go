@@ -20,6 +20,50 @@ Database? _usageWriterGuard(String path) {
 bool _damagedUsagePage(SqliteException error) =>
     error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB;
 
+// SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE keeps SQLite from discarding a committed
+// WAL when the last handle closes on a database with an unreadable header.
+const _noCheckpointOnClose = 1006;
+
+// unix-excl locks the database at the first read, before SQLite parses a
+// malformed header. POSIX process locks still permit another local connection.
+Database? _claimDamagedJournal(String path) {
+  Database? probe;
+  try {
+    probe = sqlite3.open(path, mode: OpenMode.readWrite, vfs: 'unix-excl');
+    probe.config.setIntConfig(_noCheckpointOnClose, 1);
+    probe.select('SELECT count(*) FROM sqlite_schema');
+  } on SqliteException catch (error) {
+    if (probe != null && _damagedUsagePage(error) && _onlyJournalHandle(path)) {
+      return probe;
+    }
+  }
+  probe?.close();
+  return null;
+}
+
+bool _onlyJournalHandle(String path) {
+  final unixProc = Platform.isLinux || Platform.isAndroid || Platform.operatingSystem == 'ohos';
+  final handles = Directory(unixProc ? '/proc/self/fd' : '/dev/fd');
+  try {
+    final target = File(path).resolveSymbolicLinksSync();
+    var matches = 0;
+    for (final handle in handles.listSync(followLinks: false)) {
+      try {
+        final name = handle is Link ? handle.targetSync() : handle.path;
+        if (name.startsWith('/') && (name == target || FileSystemEntity.identicalSync(name, target))) {
+          if (++matches > 1) return false;
+        }
+      } on PathNotFoundException {
+        // The enumeration itself can have already closed its directory handle.
+        continue;
+      }
+    }
+    return matches == 1;
+  } on FileSystemException {
+    return false;
+  }
+}
+
 typedef _JournalUsage = ({Map<String, Object?> usage, int? sentAt, bool notSent});
 
 _JournalUsage? _journalUsage(String table, Row row) {

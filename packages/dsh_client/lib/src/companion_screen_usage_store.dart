@@ -295,13 +295,15 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       journal.execute(!waitForLock || _pollingRecoveryJournal ? 'PRAGMA busy_timeout=0' : 'PRAGMA busy_timeout=1000');
       action(journal);
       if (!create && _settledDamagedCopies.isNotEmpty) {
+        journal.config.setIntConfig(_noCheckpointOnClose, 1);
         journal.close();
         journal = null;
         _isolateUnreadableUsageJournal(path, SqlError.SQLITE_CORRUPT);
       }
       return true;
     } on SqliteException catch (error) {
-      if (checkOriginals && (error.resultCode == SqlError.SQLITE_CORRUPT || error.resultCode == SqlError.SQLITE_NOTADB)) {
+      if (_damagedUsagePage(error)) journal?.config.setIntConfig(_noCheckpointOnClose, 1);
+      if (checkOriginals && _damagedUsagePage(error)) {
         journal?.close();
         journal = null;
         guard?.close();
