@@ -17,6 +17,9 @@ function canvas() {
   });
   w.window = w;
   vm.runInContext(code, w);
+  const messages = Array.from({ length: 8 }, (_, i) => ({
+    ref: { chatId: 'chat', nodeId: 'n' + i }, messageId: i, swipes: [], data: {},
+  }));
   let seq = 0;
   function answer(call, result) {
     w.dsh.answer({ id: call.id, ok: true, result });
@@ -27,13 +30,13 @@ function canvas() {
   async function snapshot(version, ids) {
     const at = calls.length;
     if (seq) w.dsh.scripts.deliver({ kind: 'cache', seq, delta: {
-      baseRevision: 'old', removedRefs: [{ chatId: 'chat', nodeId: 'removed-' + seq }],
+      baseRevision: 'path-' + (seq-1), newRevision: 'path-' + seq, removedRefs: [messages.pop().ref],
     } });
     const ready = w.dsh.scripts.ready();
     const call = calls.slice(at).find(c => c.method === 'snapshot');
     assert.ok(call, 'expected a new snapshot');
     answer(call, {
-      messages: [], variables: [], lastSeq: seq++, pathRevision: 'current',
+      messages: messages.slice(), variables: [], pathRevision: 'path-' + seq, lastSeq: seq++,
       resourceRefs: { presetLibrary: { version, presets: ids.map(id => ({ id, name: 'name-' + id })) } },
     });
     await ready;
@@ -91,4 +94,32 @@ test('a library without a revision continues to read stored values on a full rel
     await turn();
     assert.equal(w.getPreset('name-a').extensions.text, value);
   }
+});
+
+test('a late write reply is checked on the next reload without rereading other presets', async () => {
+  const { w, calls, snapshot, fill } = canvas();
+  for (const c of await snapshot('library-1', ['a','b'])) fill(c, 'first');
+  await turn();
+
+  const start = calls.length;
+  const edit = w.replacePreset('name-a', { extensions: { text: 'my edit' } });
+  const read = calls.slice(start).find(c => c.method === 'readPreset');
+  assert.ok(read);
+  fill(read, 'first');
+  await turn();
+  const write = calls.slice(start).find(c => c.method === 'replacePreset');
+  assert.ok(write);
+
+  for (const c of await snapshot('library-3', ['a','b'])) fill(c, 'newest');
+  await turn();
+  w.dsh.answer({ id: write.id, ok: true, result: {
+    ref: write.params.ref, raw: write.params.raw, version: 'intermediate-write',
+  } });
+  await edit;
+  const reconfirm = await snapshot('library-3', ['a','b']);
+  assert.deepEqual(reconfirm.map(c => c.params.ref.presetId), ['a']);
+  fill(reconfirm[0], 'newest');
+  await turn();
+  assert.equal(w.getPreset('name-a').extensions.text, 'newest');
+  assert.equal(w.getPreset('name-b').extensions.text, 'newest');
 });
