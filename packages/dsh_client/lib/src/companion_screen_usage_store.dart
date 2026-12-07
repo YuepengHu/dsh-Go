@@ -122,6 +122,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       final (:usage, sentAt: observedSentAtMs, :notSent) = receipt;
       final terminal = usage['terminal'] as String;
       var retain = false;
+      _ReplayedReceipt? settledProof;
       _transaction(() {
         final rows = _db.select(
           "SELECT * FROM memory_requests WHERE id=? AND category='chat' AND provider=? AND model=?",
@@ -160,8 +161,10 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
               retain = true;
               return;
             }
-            if (_sameReceiptPayload(proof, [false, usage])) {
+            if (proof != null && _sameReceiptPayload(proof, [false, usage])) {
               _recordUnsentUsage(row, usage);
+              settledProof = (table: 'unsent_receipts', id: requestId, hostRequest: null,
+                checksum: _screenUsageChecksum([saved['archive_id'], requestId, saved['provider'], saved['model'], proof]));
             } else if (proof != null) {
               // Older writers could pair different payloads. Keep both until
               // the request acquires a matching primary receipt.
@@ -191,6 +194,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       // A crash between these two commits can only replay the same receipt.
       _deleteReplayedReceipt(journal, deferLockedCleanup,
           (table: table, id: saved['request_id']! as String, hostRequest: null, checksum: saved['checksum']! as String));
+      if (settledProof case final proof?) _deleteReplayedReceipt(journal, deferLockedCleanup, proof);
     }
   }
 

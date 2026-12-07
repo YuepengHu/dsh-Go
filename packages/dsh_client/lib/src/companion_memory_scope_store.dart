@@ -175,7 +175,7 @@ extension CompanionMemoryScopeStore on CompanionMemoryStore {
     _withScreenUsageJournal(create: false, (journal) {
       if (journal.select("SELECT 1 FROM sqlite_master WHERE name='wording_receipts' AND type='table'").isEmpty) return;
       final archiveId = archive['id'];
-      for (final entry in journal.select('SELECT * FROM wording_receipts WHERE archive_id=?', [archiveId])) {
+      for (final entry in _usageReceiptsForArchive(journal, 'wording_receipts', archiveId)) {
         final receipt = _journalUsage('wording_receipts', entry);
         if (receipt == null) continue;
         final usage = receipt.usage, terminal = usage['terminal'] as String;

@@ -773,7 +773,7 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   void _retryMaintenanceReceiptTable(Database journal, String table, {required bool notSent}) {
     if (journal.select("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", [table]).isEmpty) return;
     final archiveId = archive['id'];
-    for (final saved in journal.select('SELECT * FROM $table WHERE archive_id=?', [archiveId])) {
+    for (final saved in _usageReceiptsForArchive(journal, table, archiveId)) {
       final receipt = _journalUsage(table, saved);
       if (receipt == null) continue;
       final usage = receipt.usage, terminal = usage['terminal'] as String;

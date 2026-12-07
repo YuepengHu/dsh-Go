@@ -94,6 +94,15 @@ Iterable<Row> _readableUsageRows(Database journal, String table) sync* {
   }
 }
 
+Iterable<Row> _usageReceiptsForArchive(Database journal, String table, Object? archive) {
+  try {
+    return journal.select('SELECT * FROM $table WHERE archive_id=?', [archive]);
+  } on SqliteException catch (error) {
+    if (!_damagedUsagePage(error)) rethrow;
+    return _readableUsageRows(journal, table).where((row) => row['archive_id'] == archive);
+  }
+}
+
 bool _hasVerifiedUsageRow(Database journal, String table, Set<(String, Object?)> imported) =>
     _readableUsageRows(journal, table).any((row) => table == 'host_chat_snapshots' || table == 'observed_host_usage'
         // The main transaction can commit even when a damaged index prevents removing its copy.
