@@ -97,7 +97,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
           saved = _readableUsageRows(journal, table).where((row) => row['archive_id'] == archiveId);
         }
         _replayScreenUsage(journal, table, saved, disputed, hasUnsentProofs: tables.contains('unsent_receipts'),
-            deferLockedCleanup: recoverOriginals);
+            deferLockedCleanup: recoverOriginals || _pollingRecoveryJournal);
       }
     }
     _withScreenUsageJournal(create: false, beforeIsolatingOriginals: recoverOriginals ? (_) => false : null,
