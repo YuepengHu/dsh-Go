@@ -1175,13 +1175,19 @@ ${lowPower ? tavernCalmJs : ''}
   function eventOnce(n,fn){return listen(n,fn,true);}
   function eventMakeFirst(n,fn){return listen(n,fn,false,'first');}
   function eventMakeLast(n,fn){return listen(n,fn,false,'last');}
-  function eventRemoveListener(n,fn){var k=evName(n);on[k]=(on[k]||[]).filter(function(h){return h.fn!==fn;});}
-  function eventClearEvent(n){var k=evName(n);on[k]=(on[k]||[]).filter(others);}
-  function eventClearListener(fn){for(var k in on)on[k]=on[k].filter(function(h){return h.fn!==fn;});}
-  function eventClearAll(){for(var k in on)on[k]=on[k].filter(others);}
+  function retainListeners(k,keep){
+    var list=on[k];if(!list)return;
+    var remaining=list.filter(keep);
+    if(remaining.length)on[k]=remaining;else delete on[k];
+  }
+  function eventRemoveListener(n,fn){retainListeners(evName(n),function(h){return h.fn!==fn;});}
+  function eventClearEvent(n){retainListeners(evName(n),others);}
+  function eventClearListener(fn){for(var k in on)retainListeners(k,function(h){return h.fn!==fn;});}
+  function eventClearAll(){for(var k in on)retainListeners(k,others);}
   function fire(k,args){
-    var hs=(on[k]||[]).slice();
-    on[k]=(on[k]||[]).filter(function(h){return !h.once;});
+    var hs=on[k];if(!hs)return Promise.resolve([]);
+    // Detach the dispatch snapshot before a handler can register or remove another.
+    retainListeners(k,function(h){return !h.once;});
     return Promise.all(hs.map(function(h){
       return new Promise(function(ok){ok(h.fn.apply(null,args));}).then(function(){return null;},function(e){return e||new Error('failed');});
     }));
@@ -1547,7 +1553,7 @@ $tavernCanvasHostJs
   }
   function stopFrame(k){
     var f=frames[k];delete frames[k];frameAt[f.n]=null;f.el.remove();delete buttons[k];delete buttonWrites[k];delete listMoved[k];buttonGen[k]=(buttonGen[k]||0)+1;
-    for(var e in on)on[e]=on[e].filter(function(h){return h.owner!=='script:'+k;});
+    for(var e in on)retainListeners(e,function(h){return h.owner!=='script:'+k;});
   }
   function startFrame(s){
     hostAnchors();
