@@ -477,6 +477,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
           }
         }
       }
+      if (Platform.isLinux && _linuxPeerHoldsJournal(path)) return false;
       // Keep the recovery guard exclusive across both rename attempts.
       final moved = _moveUnreadableUsageJournal(path, code, primaryFirst: Platform.isWindows && !locked, releaseProbe: () {
         probe?.close();

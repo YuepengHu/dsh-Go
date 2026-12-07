@@ -64,6 +64,36 @@ bool _onlyJournalHandle(String path) {
   }
 }
 
+// An idle SQLite connection holds no transaction lock. On Linux its open
+// descriptor still names the original inode even after an exclusive probe succeeds.
+bool _linuxPeerHoldsJournal(String path) {
+  final String target, self;
+  final List<FileSystemEntity> processes;
+  try {
+    target = File(path).resolveSymbolicLinksSync();
+    self = Directory('/proc/self').resolveSymbolicLinksSync();
+    processes = Directory('/proc').listSync(followLinks: false);
+  } on FileSystemException {
+    return false;
+  }
+  for (final process in processes.whereType<Directory>()) {
+    if (process.path == self || int.tryParse(process.path.substring('/proc/'.length)) == null) continue;
+    try {
+      for (final fd in Directory('${process.path}/fd').listSync(followLinks: false).whereType<Link>()) {
+        try {
+          final name = fd.targetSync();
+          if (name == target || (name.startsWith('/') && FileSystemEntity.identicalSync(name, target))) return true;
+        } on PathNotFoundException {
+          // The peer closed this descriptor since the directory listing.
+        }
+      }
+    } on FileSystemException {
+      // Kernel threads and processes outside this user's view may not expose fds.
+    }
+  }
+  return false;
+}
+
 typedef _JournalUsage = ({Map<String, Object?> usage, int? sentAt, bool notSent});
 
 _JournalUsage? _journalUsage(String table, Row row) {
