@@ -78,6 +78,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
     CompanionMemoryEmbeddings? embeddings,
   }) : _now = nowMilliseconds ?? (() => DateTime.now().millisecondsSinceEpoch),
        embeddings = embeddings ?? CompanionMemoryEmbeddings() {
+    store.onParkedHostChatUsage = _retryUnwrittenHostUsage;
     _retryUnwrittenHostUsage();
   }
 
@@ -1039,6 +1040,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    store.onParkedHostChatUsage = null;
     _hostUsageRetry?.cancel();
     maintenanceWork.dispose();
     store.invalidateRawErase();

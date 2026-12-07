@@ -7,6 +7,17 @@ typedef _WaitingHostUsage = ({String deliveryId, int at, String snapshot});
 extension CompanionHostUsageJournal on CompanionMemoryStore {
   static final _waiting = <(String, String), Map<_WaitingHostUsage, MemoryRow>>{};
   static final _parked = <(String, String), Timer>{};
+  static final _parkedWrites = StreamController<(String, String)>.broadcast();
+
+  void _listenForParkedHostUsage() {
+    if (_mainFile.isEmpty) return;
+    final own = (_mainFile, archiveId);
+    _parkedHostUsageWrites = _parkedWrites.stream.where((key) => key == own).listen((_) {
+      _hostUsageAwaitingImport = true;
+      onParkedHostChatUsage?.call();
+    });
+  }
+
   bool get hasUnwrittenHostChatUsage => _waiting.containsKey((_mainFile, archiveId));
   bool get hasPendingHostChatUsage => _hostUsageAwaitingImport || hasUnwrittenHostChatUsage;
 
@@ -186,6 +197,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       _parked.remove(key);
       final queue = _waiting[key];
       if (queue == null) return;
+      final before = queue.length;
       Database? main;
       try {
         // Reading an existing archive by its persisted id prevents a new phone
@@ -209,6 +221,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       } finally {
         main?.close();
       }
+      if (queue.length < before) _parkedWrites.add(key);
       if (queue.isEmpty) {
         _waiting.remove(key);
       } else {
