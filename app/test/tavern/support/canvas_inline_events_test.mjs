@@ -432,3 +432,110 @@ for (const weak of [true, false]) {
     assert.deepEqual(await emit('tick'), []);
   });
 }
+
+test('an inline click can defer its first subscription until after the body was replaced', async () => {
+  const { w, chat, emit, click } = await start(true, [content, content]);
+  let release;
+  w.gate = new Promise(resolve => { release = resolve; });
+  for (const row of chat.children) {
+    const button = w.document.createElement('button');
+    row.querySelector('.mes_text').appendChild(button);
+    click(button, button, "gate.then(() => eventOn('deferred', shared))");
+  }
+  await w.renderOneMessage(0, chat.children[0].querySelector('.mes_text'));
+  release();
+  await turn();
+  w.eventClearEvent('deferred');
+  assert.deepEqual(await emit('deferred'), ['shared']);
+  w.dsh.render([]);
+  assert.deepEqual(await emit('deferred'), []);
+});
+
+test('a button moving between rows keeps methods captured by each click and discards ambiguous late registrations', async () => {
+  const { w, chat, emit, click } = await start(true, [content, content]);
+  const [first, second] = chat.children.map(row => row.querySelector('.mes_text'));
+  const button = w.document.createElement('button');
+  const release = {};
+  w.gates = {};
+  for (const id of ['A', 'B']) w.gates[id] = new Promise(resolve => { release[id] = resolve; });
+  const handler = "const id = locationId, subscribe = eventOn; eventOn('live-' + id, shared); " +
+    "eventOnce('start-' + id, async () => { await gates[id]; subscribe('tick', () => effects.push(id)); eventOn('unknown', shared); })";
+  first.appendChild(button);
+  w.locationId = 'A';
+  click(button, button, handler);
+  const a = w.eventEmit('start-A');
+  second.appendChild(button);
+  w.locationId = 'B';
+  click(button, button, handler);
+  const b = w.eventEmit('start-B');
+  await w.renderOneMessage(0, first);
+  assert.deepEqual(await emit('live-A'), []);
+  assert.deepEqual(await emit('live-B'), ['shared']);
+  release.B();
+  release.A();
+  await Promise.all([a,b]);
+  assert.deepEqual(await emit('tick'), ['B']);
+  assert.deepEqual(await emit('unknown'), []);
+  await w.renderOneMessage(1, second);
+  assert.deepEqual(await emit('live-B'), []);
+  assert.deepEqual(await emit('tick'), []);
+});
+
+test('a live button helper called by another listener uses the receiving listener, while a retired helper cannot subscribe', async () => {
+  const { w, chat, emit, click } = await start(true, [content, content]);
+  const [a, b] = chat.children.map(row => row.querySelector('.mes_text'));
+  const left = w.document.createElement('button'), right = w.document.createElement('button');
+  a.appendChild(left);
+  b.appendChild(right);
+  click(left, left, "eventOn('anchor', shared); window.fromLeft = key => eventOn(key,shared)");
+  click(right, right, "eventOn('start', () => fromLeft('received'))");
+  await w.eventEmit('start');
+  await w.renderOneMessage(0,a);
+  assert.deepEqual(await emit('received'), ['shared']);
+  click(right, right, "fromLeft('retired')");
+  assert.deepEqual(await emit('retired'), []);
+  await w.renderOneMessage(1,b);
+  assert.deepEqual(await emit('received'), []);
+});
+
+test('an inline scope honors card overrides on the element and on the page', async () => {
+  for (const mode of ['element', 'page', 'attribute']) {
+    const { w, chat, click } = await start(true, [content]);
+    const button = w.document.createElement('button');
+    chat.children[0].querySelector('.mes_text').appendChild(button);
+    let calls = 0;
+    w.custom = () => { calls++; };
+    const original = w.eventOn;
+    if (mode === 'attribute') {
+      click(button, button, "{ eventOn = custom; eventOn('seed', shared); }");
+      assert.equal(w.eventOn, w.custom);
+    } else {
+      click(button, button, "eventOn('seed', shared)");
+      if (mode === 'element') button.eventOn = w.custom;
+      else w.eventOn = w.custom;
+      click(button, button, "eventOn('next', shared)");
+      if (mode === 'element') {
+        assert.equal(w.eventOn, original);
+        assert.ok(Object.keys(button).includes('eventOn'));
+      }
+    }
+    assert.equal(calls, 1);
+  }
+});
+
+test('a message waiting for an existing page operation does not take ownership of it', async () => {
+  const { w, chat, emit, click } = await start(true, [content]);
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  w.alreadyRunning = (async () => { await gate; w.eventOn('page tick', w.shared); })();
+  const body = chat.children[0].querySelector('.mes_text'), button = w.document.createElement('button');
+  body.appendChild(button);
+  click(button, button, "eventOn('start', () => alreadyRunning)");
+  const done = w.eventEmit('start');
+  await w.renderOneMessage(0, body);
+  release();
+  await done;
+  assert.deepEqual(await emit('page tick'), ['shared']);
+  w.eventClearEvent('page tick');
+  assert.deepEqual(await emit('page tick'), []);
+});
