@@ -659,6 +659,64 @@ void main() {
     }
   });
 
+  test('a screen usage write recovers an older confirmed receipt before retry', () {
+    final older = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+        inputTokens: 4, outputTokens: 3)!;
+    store.markRequestUncertain(older);
+    final usage = {'terminal': 'complete', 'input_tokens': 4};
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: older, provider: 'local',
+        model: 'model', usage: usage, observedSentAtMs: now), isTrue);
+    final next = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+        inputTokens: 4, outputTokens: 3)!;
+    store.markRequestSent(next);
+    damageUsagePage('${store.databasePath}.screen-usage.sqlite', 'receipts');
+    bool write() => store.deferScreenUsage(archiveId: store.archiveId, requestId: next, provider: 'local',
+        model: 'model', usage: usage);
+    expect(write(), isFalse);
+    expect(write(), isTrue);
+    store.close();
+    open();
+    expect(store.requests().singleWhere((row) => row['id'] == older)['sent_at_ms'], now);
+    expect(store.requests().singleWhere((row) => row['id'] == next)['raw_usage'], usage);
+  });
+
+  test('a stale unsent copy cannot hold new usage behind a broken primary table', () {
+    final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+        inputTokens: 4, outputTokens: 3)!;
+    final usage = {'terminal': 'complete', 'input_tokens': 4};
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: id, provider: 'local', model: 'model',
+        usage: {'terminal': 'not_sent'}, notSent: true), isTrue);
+    store.markRequestSent(id);
+    final next = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+        inputTokens: 4, outputTokens: 3)!;
+    store.markRequestSent(next);
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    damageUsagePage(path, 'receipts');
+    open();
+    expect(store.requests().singleWhere((r) => r['id'] == id)['sent_at_ms'], isNotNull);
+    store.retryDeferredScreenUsage();
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: next, provider: 'local', model: 'model',
+        usage: usage), isTrue);
+  });
+
+  test('a missing primary receipt keeps an unresolved unsent proof only for its evidence window', () {
+    final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+        inputTokens: 4, outputTokens: 3)!;
+    store.markRequestUncertain(id);
+    expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: id, provider: 'local', model: 'model',
+        usage: {'terminal': 'not_sent'}, notSent: true), isTrue);
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    damageUsagePage(path, 'receipts');
+    store.retryDeferredScreenUsage();
+    expect(File(path).existsSync(), isTrue);
+    expect(store.requests().singleWhere((r) => r['id'] == id)['raw_usage'], isNull);
+    now += Duration.millisecondsPerDay;
+    store.retryDeferredScreenUsage();
+    expect(File(path).existsSync(), isFalse);
+    expect(store.requests().singleWhere((r) => r['id'] == id)['raw_usage'], isNull);
+  });
+
   test('a damaged screen usage table retires after its confirmation and original replay', () {
     final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
         inputTokens: 4, outputTokens: 3)!;
