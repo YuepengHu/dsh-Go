@@ -378,6 +378,52 @@ void main() {
     });
   }
 
+  test('the room sees an earlier queued receipt while the current observation is still pending', () async {
+    final directory = Directory.systemTemp.createTempSync('host-partial-drain-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final path = '${directory.path}/memory.sqlite';
+    final f = _Fixture(path: path);
+    final current = f.delivery('current');
+    f.database.execute('PRAGMA busy_timeout=0');
+    final writer = sqlite3.open(path);
+    final side = sqlite3.open('$path.host-usage.sqlite')..execute('CREATE TABLE marker(id INTEGER)');
+    var queued = false;
+    f.answer = (_) async {
+      final earlier = f.delivery('earlier');
+      writer.execute('BEGIN IMMEDIATE');
+      side.execute('BEGIN EXCLUSIVE');
+      queued = f.store.retainObservedHostChatUsage(earlier, _snapshot(earlier), _at) == null;
+      writer.execute('COMMIT');
+      side.execute('COMMIT');
+      return _snapshot(current);
+    };
+    await f.open();
+    f.database.createFunction(
+      functionName: 'hold_journal',
+      argumentCount: const AllowedArgumentCount(0),
+      function: (_) {
+        side.execute('BEGIN EXCLUSIVE');
+        return 1;
+      },
+    );
+    f.database.execute('''CREATE TEMP TRIGGER hold_after_first AFTER INSERT ON memory_host_chat_receipts
+      WHEN NEW.receipt_id='physical-earlier' BEGIN SELECT hold_journal(); END''');
+    final notices = <List<Object?>>[];
+    f.owner.addListener(() => notices.add(f.store.requests().map((row) => row['receipt_id']).toList()));
+    try {
+      await f.pull();
+      expect(queued, isTrue);
+      expect(f.store.hasUnwrittenHostChatUsage, isTrue);
+      expect(f.store.requests().map((row) => row['receipt_id']), ['physical-earlier']);
+      expect(notices, contains(['physical-earlier']));
+    } finally {
+      if (!side.autocommit) side.execute('ROLLBACK');
+      if (!writer.autocommit) writer.execute('ROLLBACK');
+      side.close();
+      writer.close();
+    }
+  });
+
   test('the room retries an observed receipt after its first journal write isolates the file', () async {
     final directory = Directory.systemTemp.createTempSync('host-isolated-observation-');
     addTearDown(() => directory.deleteSync(recursive: true));
