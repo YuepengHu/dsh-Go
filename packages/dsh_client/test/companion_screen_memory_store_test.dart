@@ -838,20 +838,33 @@ void main() {
     });
   }
 
-  for (final order in ['one legacy table', 'recorded across tables', 'unknown across tables']) {
+  for (final order in ['one legacy table', 'recorded across tables', 'unknown across tables',
+      'only invalid rows in the unreadable table']) {
     test('an unreadable archive index preserves recoverable receipt order: $order', () {
       final question = say('user::before', '船到哪里了？', role: 'user');
       final archive = store.archiveId;
       final control = store.archive['control_revision']! as int;
       final path = '${store.databasePath}.screen-usage.sqlite';
+      final invalidScreens = order == 'only invalid rows in the unreadable table';
+      final waiting = order == 'unknown across tables' || invalidScreens;
+      final request = invalidScreens
+          ? store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!
+          : null;
+      if (request != null) store.markRequestSent(request);
       deferScreen('screen::first');
       if (order != 'one legacy table') {
         expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: control,
             text: '船在码头。', saidAt: DateTime.fromMillisecondsSinceEpoch(now - 1, isUtc: true)), isTrue);
       }
+      if (request != null) {
+        expect(store.deferCompletedChatReply(source: question, requestId: request, controlRevision: control,
+            text: '灯还亮着。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true), provider: 'local',
+            model: 'model', usage: {'terminal': 'complete'}), isTrue);
+      }
       deferScreen('screen::last');
       store.close();
       final journal = sqlite3.open(path);
+      if (invalidScreens) journal.execute("UPDATE shown_screen_lines SET checksum='invalid'");
       if (order != 'recorded across tables') {
         for (final trigger in journal.select("SELECT name FROM sqlite_schema WHERE type='trigger'")) {
           journal.execute('DROP TRIGGER ${trigger['name']}');
@@ -876,14 +889,14 @@ void main() {
       open();
       final expected = [
         'user::before',
-        if (order != 'unknown across tables') ...[
+        if (!waiting) ...[
           'screen::first',
           if (order == 'recorded across tables') 'reply:user::before:host',
           'screen::last',
         ],
       ];
       expect(store.messages().map((row) => row['id']), expected);
-      if (order == 'unknown across tables') expect(File(path).existsSync(), isTrue);
+      if (waiting) expect(File(path).existsSync(), isTrue);
       store.close();
       open();
       expect(store.messages().map((row) => row['id']), expected);
