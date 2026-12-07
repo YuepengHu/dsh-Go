@@ -153,11 +153,24 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       final receipt = _journalUsage(table, saved);
       if (receipt == null) continue;
       final requestId = saved['request_id'] as String;
-      if (table == 'unsent_receipts' && disputed.contains(requestId)) continue;
       final (:usage, sentAt: observedSentAtMs, :notSent) = receipt;
       final terminal = usage['terminal'] as String;
       var retain = false;
       _ReplayedReceipt? settledProof;
+      void awaitEvidence(Row row) {
+        // Keep both original payloads. An expired or terminal request only
+        // stops vetoing isolation after SQLite confirms this file is damaged.
+        retain = true;
+        final since = (row['uncertain_at_ms'] ?? row['reserved_at_ms']) as int;
+        // Cold opening also releases reservations. A readable first receipt
+        // can still match its not-sent proof if that proof becomes available.
+        final hasFirstReceipt = table == 'receipts' || disputed.contains(requestId);
+        final pending = row['state'] == 'reserved' || row['terminal'] == 'dispatch_unknown' ||
+            (hasFirstReceipt && row['terminal'] == 'not_sent' && row['raw_usage'] == null);
+        if (row['sent_at_ms'] != null || !pending || _now() - since >= Duration.millisecondsPerDay) {
+          expiredProofs.add((table, saved['checksum']));
+        }
+      }
       _transaction(() {
         final rows = _db.select(
           "SELECT * FROM memory_requests WHERE id=? AND category='chat' AND provider=? AND model=?",
@@ -165,21 +178,15 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         );
         if (rows.isEmpty) return;
         final row = rows.single;
-        if (notSent && !readablePrimary && !_sameReceiptPayload(row['raw_usage'], usage)) {
-          // Without a matching primary receipt, leave the proof intact. Only a
-          // request still waiting for dispatch evidence may hold the damaged file.
-          retain = true;
-          final since = (row['uncertain_at_ms'] ?? row['reserved_at_ms']) as int;
-          if (row['sent_at_ms'] != null || (row['state'] != 'reserved' && row['terminal'] != 'dispatch_unknown') ||
-              _now() - since >= Duration.millisecondsPerDay) {
-            expiredProofs.add((table, saved['checksum']));
-          }
+        if ((table == 'unsent_receipts' && disputed.contains(requestId)) ||
+            (notSent && !readablePrimary && !_sameReceiptPayload(row['raw_usage'], usage))) {
+          awaitEvidence(row);
           return;
         }
         if (row['raw_usage'] != null && !_sameReceiptPayload(row['raw_usage'], usage)) {
           // A legacy reader may already have consumed the bare receipt. Keep
           // the contradictory proof for an unresolved request.
-          retain = notSent && row['sent_at_ms'] == null && row['state'] != 'released';
+          if (notSent && row['sent_at_ms'] == null && row['state'] != 'released') awaitEvidence(row);
           return;
         }
         if (notSent) {
@@ -204,7 +211,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
               // Keep the bare receipt for this request until its proof is readable.
               // Other requests can still have independent confirmation of dispatch.
               disputed.add(requestId);
-              retain = true;
+              awaitEvidence(row);
               return;
             }
             if (proof != null && _sameReceiptPayload(proof, [false, usage])) {
@@ -215,7 +222,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
               // Older writers could pair different payloads. Keep both until
               // the request acquires a matching primary receipt.
               disputed.add(requestId);
-              retain = true;
+              awaitEvidence(row);
             }
           }
           return;
