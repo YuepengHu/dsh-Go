@@ -241,6 +241,58 @@ void main() {
     }, skip: Platform.isWindows || Platform.isLinux ? false : 'Requires Windows delete sharing or Linux descriptor inspection');
   }
 
+  for (final invalid in [true, false]) {
+    test('a saved Light reply without dispatch waits only if it can be restored (invalid time: $invalid)', () {
+      final question = say('user::shore', '岸上的灯呢？', role: 'user', offset: 0);
+      final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+          inputTokens: 3, outputTokens: 3)!;
+      store.markRequestUncertain(request);
+      final control = store.archive['control_revision']! as int;
+      const words = '白灯亮了。';
+      expect(store.deferCompletedChatReply(source: question, requestId: request, controlRevision: control,
+          text: words, saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true), provider: 'local',
+          model: 'model', usage: {'terminal': 'complete', 'output_tokens': 2}), isTrue);
+      final path = '${store.databasePath}.screen-usage.sqlite';
+      if (invalid) {
+        // Older writers could sign a time that submitMessage cannot accept.
+        final saved = sqlite3.open(path);
+        final fields = [store.archiveId, request, question['id'], question['source_rev'], control, words, -1, 0];
+        saved.execute('UPDATE completed_chat_replies SET said_at=-1,checksum=? WHERE request_id=?',
+            [sha256.convert(utf8.encode(jsonEncode(fields))).toString(), request]);
+        saved.close();
+      }
+      say('user::wait', '接着看。', role: 'user');
+      final side = sqlite3.open(path, mode: OpenMode.readOnly);
+      try {
+        expect(side.select('SELECT request_id FROM completed_chat_replies').map((r) => r['request_id']),
+            invalid ? isEmpty : [request]);
+      } finally {
+        side.close();
+      }
+      store.markRequestSent(request);
+      say('user::later', '还在看。', role: 'user');
+      expect(store.messages().where((r) => r['text'] == words), invalid ? isEmpty : hasLength(1));
+    });
+  }
+
+  test('a malformed confirmed Host reply leaves its healthy sibling available', () {
+    final source = say('user::lamp', '岸上的灯呢？', role: 'user', offset: 0);
+    final control = store.archive['control_revision']! as int;
+    final at = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
+    for (final request in ['older', 'later']) {
+      expect(store.deferConfirmedHostReply(source: source, requestId: request, controlRevision: control,
+          text: '蓝灯$request。', saidAt: at), isTrue);
+    }
+    final side = sqlite3.open('${store.databasePath}.screen-usage.sqlite');
+    final fields = [store.archiveId, source['id'], 'older', source['source_rev'], control, '   ', now, 0];
+    side.execute('UPDATE confirmed_host_replies SET words=?,checksum=? WHERE request_id=?',
+        ['   ', sha256.convert(utf8.encode(jsonEncode(fields))).toString(), 'older']);
+    side.close();
+    say('user::next', '我也看到了。', role: 'user');
+    expect(store.messages().map((r) => r['id']), ['user::lamp', 'reply:user::lamp:later', 'user::next']);
+    expect(store.messages().where((r) => r['text'] == '蓝灯later。'), hasLength(1));
+  });
+
   test('a damaged Host page keeps a readable Light reply available for later dispatch evidence', () {
     final question = say('user::lamp', '灯塔在哪？', role: 'user', offset: 0);
     final revision = store.archive['control_revision']! as int;
