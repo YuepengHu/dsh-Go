@@ -766,6 +766,44 @@ void main() {
     }
   }
 
+  for (final repaired in [false, true]) {
+    test('an invalid Light checksum retires without discarding a repaired receipt (repair: $repaired)', () {
+      final question = say('user::lamp', '灯在哪边？', role: 'user');
+      final requests = <String>[];
+      for (final words in ['北岸。', '港口。']) {
+        final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+            inputTokens: 4, outputTokens: 2)!;
+        store.markRequestSent(id);
+        expect(store.deferCompletedChatReply(source: question, requestId: id,
+            controlRevision: store.archive['control_revision']! as int, text: words,
+            saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true), provider: 'local', model: 'model',
+            usage: {'terminal': 'complete'}), isTrue);
+        requests.add(id);
+      }
+      final id = requests.first;
+      final journal = sqlite3.open('${store.databasePath}.screen-usage.sqlite');
+      try {
+        journal.execute("UPDATE completed_chat_replies SET words='旧内容。' WHERE request_id=?", [id]);
+        if (repaired) {
+          journal.execute('BEGIN');
+          expect(journal.select('SELECT words FROM completed_chat_replies WHERE request_id=?', [id]).single['words'], '旧内容。');
+        }
+        store.nextAgentMaintenance(kind: 'extract', offsetMinutes: 0, forceTail: true,
+            estimateTokens: (text) => text.length);
+        expect(store.messages().map((row) => row['text']), ['灯在哪边？', '港口。']);
+        if (repaired) {
+          journal.execute('COMMIT');
+          journal.execute("UPDATE completed_chat_replies SET words='北岸。' WHERE request_id=?", [id]);
+        }
+        say('user::again', '看见了。', role: 'user');
+        expect(store.messages().map((row) => row['text']), ['灯在哪边？', '港口。', if (repaired) '北岸。', '看见了。']);
+        expect(journal.select('SELECT request_id FROM completed_chat_replies'), isEmpty);
+      } finally {
+        journal.close();
+      }
+    });
+  }
+
   for (final invalidSibling in [false, true]) {
     test('a single confirmed original is restored when its receipt order is unreadable (invalid sibling: $invalidSibling)', () {
       deferScreen('screen::only');
