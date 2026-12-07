@@ -3048,6 +3048,41 @@ void main() {
       });
     }
 
+    test('an existing sibling observes a retired owner parking the only Host read', () async {
+      final first = delivery();
+      final path = store.databasePath;
+      final sibling = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => now);
+      final main = sqlite3.open(path), side = sqlite3.open('$path.host-usage.sqlite');
+      addTearDown(sibling.close);
+      bool closed = false;
+      try {
+        expect(sibling.hasPendingHostChatUsage, isFalse);
+        main.execute('BEGIN IMMEDIATE');
+        side.execute('BEGIN EXCLUSIVE');
+        expect(store.retainObservedHostChatUsage(
+          first, hostSnapshot(first, [hostReceipt(id: 'only-observation')]), now,
+        ), isNull);
+        expect(sibling.hasPendingHostChatUsage, isTrue);
+        store.close();
+        closed = true;
+        main.execute('COMMIT');
+        side.execute('COMMIT');
+        final clock = Stopwatch()..start();
+        while (sibling.hasUnwrittenHostChatUsage && clock.elapsed < const Duration(seconds: 5)) {
+          await Future<void>.delayed(const Duration(milliseconds: 50));
+        }
+        expect(side.select('SELECT delivery_id FROM observed_host_usage').single['delivery_id'], first['id']);
+        expect(sibling.requests(), isEmpty);
+        expect(sibling.hasPendingHostChatUsage, isTrue, reason: 'the live sibling can still schedule its room refresh');
+      } finally {
+        if (!main.autocommit) main.execute('ROLLBACK');
+        if (!side.autocommit) side.execute('ROLLBACK');
+        main.close();
+        side.close();
+        if (closed) open();
+      }
+    });
+
     test('a temporarily uninitialized archive cannot consume a parked Host observation', () async {
       final first = delivery(), path = store.databasePath, archive = store.archiveId;
       final main = sqlite3.open(path), side = sqlite3.open('$path.host-usage.sqlite');

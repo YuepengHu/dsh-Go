@@ -378,6 +378,40 @@ void main() {
     });
   }
 
+  test('an already open room hears the only Host receipt after its previous owner closes', () async {
+    final dir = Directory.systemTemp.createTempSync('host-parked-room-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/memory.sqlite';
+    final first = _Fixture(path: path);
+    final row = first.delivery();
+    final sibling = _Fixture(path: path);
+    final settled = Completer<void>();
+    sibling.owner.addListener(() {
+      if (!settled.isCompleted && sibling.store.requests().isNotEmpty) settled.complete();
+    });
+    final main = sqlite3.open(path);
+    final side = sqlite3.open('$path.host-usage.sqlite');
+    try {
+      first.database.execute('PRAGMA busy_timeout=0');
+      main.execute('BEGIN IMMEDIATE');
+      side.execute('BEGIN EXCLUSIVE');
+      expect(first.store.retainObservedHostChatUsage(row, _snapshot(row), _at), isNull);
+      first.disposeOwner();
+      await first.store.closed.future;
+      main.execute('COMMIT');
+      side.execute('COMMIT');
+      await settled.future.timeout(const Duration(seconds: 6));
+      expect(sibling.store.requests().single['delivery_ids'], [row['id']]);
+      expect(sibling.queries, isEmpty);
+    } finally {
+      main.close();
+      side.close();
+      first.disposeOwner();
+      sibling.disposeOwner();
+      await sibling.store.closed.future;
+    }
+  });
+
   test('the room sees an earlier queued receipt while the current observation is still pending', () async {
     final directory = Directory.systemTemp.createTempSync('host-partial-drain-');
     addTearDown(() => directory.deleteSync(recursive: true));
