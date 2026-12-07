@@ -14,7 +14,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     int? observedSentAtMs,
     bool notSent = false,
   }) {
-    return _withScreenUsageJournal(create: true, checkWholeJournal: true, (journal) {
+    return _writeScreenReceipt((journal) {
       // Earlier versions read and consume bare provider receipts. Keep the
       // confirmed dispatch independently so a later upgrade can still replay it.
       journal.execute('BEGIN IMMEDIATE');
@@ -27,6 +27,18 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       }
       journal.execute('COMMIT');
     });
+  }
+
+  bool _writeScreenReceipt(void Function(Database) write) {
+    SqliteException? failure;
+    final saved = _withScreenUsageJournal(write, create: true, onFailure: (error) => failure = error);
+    if (failure case final error? when _damagedJournal(error)) {
+      // The write handle is closed. Replay both kinds before retiring a mixed
+      // journal, even if its empty damaged table was readable through an index.
+      _retryDeferredScreenUsage(recoverOriginals: true, damagedWrite: error,
+          pendingEarlierScreenIds: _pendingEarlierPhoneScreens?.call() ?? const <String>{});
+    }
+    return saved;
   }
 
   void _saveUsageReceipt(Database journal, String table, String archiveId, String requestId,
@@ -75,16 +87,18 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
 
   void _retryDeferredScreenUsage({
     required bool recoverOriginals, String? throughId, bool opening = false, Set<String> pendingEarlierScreenIds = const {},
+    SqliteException? damagedWrite,
   }) {
     SqliteException? usageFailure;
+    final expiredProofs = <(String, Object?)>{};
     void replay(Database journal) {
       final archiveId = archive['id']! as String;
       final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((row) => row['name']).toSet();
       final disputed = <String>{};
-      SqliteException? unreadable;
+      var unreadable = damagedWrite;
       var readablePrimary = true;
       for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
-        if (!tables.contains(table) || (table == 'unsent_receipts' && !readablePrimary)) continue;
+        if (!tables.contains(table)) continue;
         Iterable<Row> saved;
         try {
           saved = journal.select('SELECT * FROM $table WHERE archive_id=?', [archiveId]);
@@ -99,11 +113,12 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
           saved = _readableUsageRows(journal, table).where((row) => row['archive_id'] == archiveId);
         }
         _replayScreenUsage(journal, table, saved, disputed, hasUnsentProofs: tables.contains('unsent_receipts'),
-            deferLockedCleanup: recoverOriginals || _pollingRecoveryJournal);
+            deferLockedCleanup: recoverOriginals || _pollingRecoveryJournal,
+            readablePrimary: readablePrimary, expiredProofs: expiredProofs);
       }
       if (unreadable != null) throw unreadable;
     }
-    _withScreenUsageJournal(create: false, checkWholeJournal: true,
+    _withScreenUsageJournal(create: false, checkWholeJournal: true, expiredProofs: expiredProofs,
         beforeIsolatingOriginals: recoverOriginals ? (journal) => _replayOriginals(journal, throughId: throughId,
             pendingEarlierScreenIds: pendingEarlierScreenIds, salvaging: true) : null,
         onFailure: (error) => usageFailure = error, (journal) {
@@ -131,7 +146,8 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   }
 
   void _replayScreenUsage(Database journal, String table, Iterable<Row> receipts, Set<String> disputed, {
-    required bool hasUnsentProofs, required bool deferLockedCleanup,
+    required bool hasUnsentProofs, required bool deferLockedCleanup, required bool readablePrimary,
+    required Set<(String, Object?)> expiredProofs,
   }) {
     for (final saved in receipts) {
       final receipt = _journalUsage(table, saved);
@@ -149,6 +165,17 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         );
         if (rows.isEmpty) return;
         final row = rows.single;
+        if (notSent && !readablePrimary && !_sameReceiptPayload(row['raw_usage'], usage)) {
+          // Without a matching primary receipt, leave the proof intact. Only a
+          // request still waiting for dispatch evidence may hold the damaged file.
+          retain = true;
+          final since = (row['uncertain_at_ms'] ?? row['reserved_at_ms']) as int;
+          if (row['sent_at_ms'] != null || (row['state'] != 'reserved' && row['terminal'] != 'dispatch_unknown') ||
+              _now() - since >= Duration.millisecondsPerDay) {
+            expiredProofs.add((table, saved['checksum']));
+          }
+          return;
+        }
         if (row['raw_usage'] != null && !_sameReceiptPayload(row['raw_usage'], usage)) {
           // A legacy reader may already have consumed the bare receipt. Keep
           // the contradictory proof for an unresolved request.
@@ -300,7 +327,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
 
   bool _withScreenUsageJournal(void Function(Database) action, {
     required bool create, bool ifMissing = false, bool waitForLock = true, bool checkWholeJournal = false,
-    bool Function(Database)? beforeIsolatingOriginals,
+    bool Function(Database)? beforeIsolatingOriginals, Set<(String, Object?)> expiredProofs = const {},
     void Function(SqliteException)? onFailure,
   }) {
     if (_mainFile.isEmpty) return ifMissing;
@@ -338,7 +365,8 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         guard = null;
         try {
           CompanionHostUsageJournal._isolateUnreadableUsageJournal(path, error.resultCode, archiveId,
-              _settledDamagedCopies, checkWholeJournal: checkWholeJournal, beforeIsolatingOriginals: beforeIsolatingOriginals);
+              _settledDamagedCopies, checkWholeJournal: checkWholeJournal, beforeIsolatingOriginals: beforeIsolatingOriginals,
+              expiredProofs: expiredProofs);
         } on SqliteException catch (recoveryError) {
           onFailure?.call(recoveryError);
           return false;
