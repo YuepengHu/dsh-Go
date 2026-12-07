@@ -229,7 +229,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
               if (probe.select("PRAGMA quick_check('$table')").first.values.single != 'ok') {
                 damagedOriginal = true;
               }
-              if (table != 'original_receipt_order' && _hasVerifiedOriginal(probe, table)) {
+              if (table != 'original_receipt_order' && _hasVerifiedOriginal(probe, table, imported)) {
                 // A readable original may still need a dispatch receipt or its live display callback.
                 return false;
               }

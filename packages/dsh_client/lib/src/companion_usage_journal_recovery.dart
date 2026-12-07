@@ -154,7 +154,9 @@ bool _recoverableReply(_JournalReply reply) =>
   return null;
 }
 
-bool _hasVerifiedOriginal(Database journal, String table) => _readableUsageRows(journal, table).any((row) {
+bool _hasVerifiedOriginal(Database journal, String table, Set<(String, Object?)> consumed) =>
+    _readableUsageRows(journal, table).any((row) {
+  if (consumed.contains((table, row['checksum']))) return false;
   if (table != 'shown_screen_lines') {
     final reply = _journalReply(row, host: table == 'confirmed_host_replies');
     return reply != null && _recoverableReply(reply);

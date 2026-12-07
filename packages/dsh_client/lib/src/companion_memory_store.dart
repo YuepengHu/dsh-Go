@@ -613,7 +613,8 @@ class CompanionMemoryStore {
     // A replay calls submitMessage itself. Publish an error only after its
     // pass unwinds, so the current row cannot wait on its own transcript.
     _originalRecoveryFailure = null;
-    _withScreenUsageJournal(checkOriginals: true, create: false, onFailure: (error) {
+    final consumed = <(String, Object?)>{};
+    _withScreenUsageJournal(checkOriginals: true, create: false, consumed: consumed, onFailure: (error) {
       // Only a lock or a full archive clears up later. A damaged journal must
       // not keep every new message out for good.
       if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
@@ -633,7 +634,13 @@ class CompanionMemoryStore {
       final pending = <({int sequence, bool Function() replay})>[];
       for (final (table, apply) in [
         ('shown_screen_lines', _replayShownScreenLine),
-        ('completed_chat_replies', _replayCompletedChatReply),
+        ('completed_chat_replies', (MemoryRow current, Row row) =>
+            _replayCompletedChatReply(current, row, onMissingDispatch: (since) {
+              // A damaged journal can wait one day for new dispatch evidence.
+              if (_now() - since >= Duration.millisecondsPerDay) {
+                consumed.add(('completed_chat_replies', row['checksum']));
+              }
+            })),
         ('confirmed_host_replies', _replayHostReply),
       ]) {
         if (!tables.contains(table)) continue;
@@ -661,8 +668,11 @@ class CompanionMemoryStore {
             try {
               // A completed main write stays visible even if its receipt copy cannot be removed yet.
               final settled = apply(current, row);
-              if (settled != null && unreadable == null) {
-                _deleteReplayedReceipt(journal, true, settled);
+              if (settled != null) {
+                consumed.add((table, settled.checksum));
+                if (unreadable == null) {
+                  _deleteReplayedReceipt(journal, true, settled);
+                }
               }
             } finally {
               _replayingTranscript = false;

@@ -270,7 +270,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
 
   bool _withScreenUsageJournal(void Function(Database) action, {
     required bool create, bool ifMissing = false, bool waitForLock = true, bool checkOriginals = false,
-    void Function(SqliteException)? onFailure,
+    void Function(SqliteException)? onFailure, Set<(String, Object?)> consumed = const {},
   }) {
     if (_mainFile.isEmpty) return ifMissing;
     final path = '$_mainFile.screen-usage.sqlite';
@@ -297,7 +297,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
         journal = null;
         guard?.close();
         guard = null;
-        _isolateUnreadableUsageJournal(path, error.resultCode, originals: true);
+        _isolateUnreadableUsageJournal(path, error.resultCode, originals: true, imported: consumed);
       }
       onFailure?.call(error);
       // The live owner still has its receipt. An existing durable entry
