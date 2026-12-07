@@ -646,9 +646,9 @@ class CompanionMemoryStore {
     final tracked = tables.contains('original_receipt_order');
     SqliteException? unreadable;
     var canIsolate = true;
-    var missingOrder = false;
-    final legacy = <({bool Function() replay, bool Function() valid})>[];
-    final pending = <({int sequence, bool Function() replay, bool Function() valid})>[];
+    var recoveredRows = false;
+    late final recoveredSequences = _readOriginalSequences(journal);
+    final candidates = <({String table, int? sequence, bool Function() replay, bool Function() valid})>[];
     for (final (table, apply) in [
       ('shown_screen_lines', _replayShownScreenLine),
       ('completed_chat_replies', (MemoryRow current, Row row) =>
@@ -659,7 +659,7 @@ class CompanionMemoryStore {
       final order = tracked ? 'o.rowid' : 'NULL';
       final join = tracked ? "LEFT JOIN original_receipt_order o ON o.receipt_table='$table' AND o.slot=r.rowid" : '';
       Iterable<Row> rows;
-      var orderLost = false;
+      var readBySlot = false;
       try {
         rows = journal.select(
           'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
@@ -668,14 +668,13 @@ class CompanionMemoryStore {
       } on SqliteException catch (error) {
         if (!_damagedJournal(error)) rethrow;
         unreadable ??= error;
-        // A failed archive or order lookup can still leave readable rows.
-        // A single surviving original has no relative position to reconstruct.
-        orderLost = true;
-        rows = _readableUsageRows(journal, table).where((row) =>
+        // Fetch the receipt directly and recover its order from the separate table.
+        readBySlot = true;
+        rows = _readableUsageRows(journal, table, includeSlot: true).where((row) =>
             row['archive_id'] == current['id'] && _verifiedOriginalRow(table, row));
       }
       for (final row in rows) {
-        bool valid() => orderLost || _verifiedOriginalRow(table, row);
+        bool valid() => readBySlot || _verifiedOriginalRow(table, row);
         if (table == 'shown_screen_lines' && row['source_id'] != throughId &&
             pendingEarlierScreenIds.contains(row['source_id'])) {
           if (valid()) canIsolate = false;
@@ -697,29 +696,35 @@ class CompanionMemoryStore {
           return throughId != null && throughId == (table == 'shown_screen_lines' ? row['source_id']
               : "reply:${row['source_id']}:${row['request_id']}");
         }
-        if (orderLost) missingOrder = true;
-        final sequence = orderLost ? null : row['receipt_sequence'];
-        if (sequence is int) {
-          pending.add((sequence: sequence, replay: replay, valid: valid));
+        final int? sequence;
+        if (readBySlot) {
+          recoveredRows = true;
+          sequence = tracked ? recoveredSequences[(table, row['receipt_slot'] as int)] : null;
         } else {
-          // Older files recorded order within each table only.
-          legacy.add((replay: replay, valid: valid));
+          sequence = row['receipt_sequence'] as int?;
         }
+        candidates.add((table: table, sequence: sequence, replay: replay, valid: valid));
       }
     }
-    if (missingOrder) {
-      // An invalid row in a readable table has no place in the recovered order.
-      legacy.removeWhere((receipt) => !receipt.valid());
-      pending.removeWhere((receipt) => !receipt.valid());
-      if (legacy.length + pending.length > 1) {
-        if (!salvaging && unreadable != null) throw unreadable;
-        return false;
+    var useTableOrder = false;
+    if (recoveredRows) {
+      candidates.removeWhere((receipt) => !receipt.valid());
+      if (candidates.any((receipt) => receipt.sequence == null)) {
+        // Both the ordinary and fallback queries visit one table in rowid order.
+        // That order has no meaning across two different receipt tables.
+        if (candidates.any((receipt) => receipt.table != candidates.first.table)) {
+          if (!salvaging && unreadable != null) throw unreadable;
+          return false;
+        }
+        useTableOrder = true;
       }
     }
-    pending.sort((a, b) => a.sequence.compareTo(b.sequence));
-    final ordered = legacy.map((receipt) => receipt.replay).followedBy(pending.map((receipt) => receipt.replay)).iterator;
+    final recorded = candidates.where((receipt) => receipt.sequence != null).toList();
+    if (!useTableOrder) recorded.sort((a, b) => a.sequence!.compareTo(b.sequence!));
+    final ordered = (useTableOrder ? candidates :
+        candidates.where((receipt) => receipt.sequence == null).followedBy(recorded)).iterator;
     while (ordered.moveNext()) {
-      if (ordered.current()) {
+      if (ordered.current.replay()) {
         if (ordered.moveNext()) return false;
         break;
       }

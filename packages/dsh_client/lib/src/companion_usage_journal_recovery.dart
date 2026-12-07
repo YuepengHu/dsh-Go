@@ -78,12 +78,13 @@ _JournalUsage? _journalUsage(String table, Row row) {
 
 /// Fetch by rowid so an unreadable overflow chain in one body cannot conceal
 /// a sibling row whose complete receipt is still retrievable.
-Iterable<Row> _readableUsageRows(Database journal, String table) sync* {
+Iterable<Row> _readableUsageRows(Database journal, String table, {bool includeSlot = false}) sync* {
+  final columns = includeSlot ? 'rowid AS receipt_slot,*' : '*';
   try {
     final slots = journal.select('SELECT rowid FROM $table NOT INDEXED ORDER BY rowid');
     for (final slot in slots) {
       try {
-        final rows = journal.select('SELECT * FROM $table NOT INDEXED WHERE rowid=?', [slot.values.single]);
+        final rows = journal.select('SELECT $columns FROM $table NOT INDEXED WHERE rowid=?', [slot.values.single]);
         if (rows.isNotEmpty) yield rows.single;
       } on SqliteException catch (error) {
         if (!_damagedUsagePage(error)) rethrow;
@@ -92,6 +93,19 @@ Iterable<Row> _readableUsageRows(Database journal, String table) sync* {
   } on SqliteException catch (error) {
     if (!_damagedUsagePage(error)) rethrow;
   }
+}
+
+// A broken receipt-table index does not invalidate a separately stored order.
+// An unreadable or duplicated mapping cannot prove a position.
+Map<(String, int), int?> _readOriginalSequences(Database journal) {
+  final result = <(String, int), int?>{};
+  for (final row in _readableUsageRows(journal, 'original_receipt_order', includeSlot: true)) {
+    final table = row['receipt_table'], slot = row['slot'];
+    if (table is String && slot is int) {
+      result.update((table, slot), (_) => null, ifAbsent: () => row['receipt_slot'] as int);
+    }
+  }
+  return result;
 }
 
 bool _hasVerifiedUsageRow(Database journal, String table) =>
