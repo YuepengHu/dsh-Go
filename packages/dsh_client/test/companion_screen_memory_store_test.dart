@@ -603,7 +603,7 @@ void main() {
     expect(store.messages().map((row) => row['id']), ['screen::shore']);
     final recovered = store.requests().singleWhere((row) => row['id'] == request);
     expect(recovered['sent_at_ms'], now);
-    expect(jsonDecode(recovered['raw_usage']! as String), usage);
+    expect(recovered['raw_usage'], usage);
     expect(File(path).existsSync(), isFalse);
     expect(directory.listSync().where((file) => file.path.contains('.screen-usage.sqlite.unreadable-')), hasLength(1));
 
@@ -614,7 +614,7 @@ void main() {
         usage: usage), isTrue);
     store.close();
     open();
-    expect(jsonDecode(store.requests().singleWhere((row) => row['id'] == next)['raw_usage']! as String), usage);
+    expect(store.requests().singleWhere((row) => row['id'] == next)['raw_usage'], usage);
     expect(store.messages().map((row) => row['id']), ['screen::shore']);
   });
 
@@ -641,7 +641,7 @@ void main() {
     expect(write(), isFalse);
     expect(write(), isTrue);
     store.retryDeferredScreenUsage();
-    expect(jsonDecode(store.requests().singleWhere((row) => row['id'] == next)['raw_usage']! as String), usage);
+    expect(store.requests().singleWhere((row) => row['id'] == next)['raw_usage'], usage);
   });
 
   for (final cold in [false, true]) {
