@@ -5491,15 +5491,17 @@ void main() {
     for (final openAi in [false, true])
       for (final code in ['completed empty', 'no response body', 'interrupted stream']) (openAi, code),
     (true, 'blank message'),
+    for (final openAi in [false, true])
+      for (final code in ['invisible message', 'visible invalid message']) (openAi, code),
     (true, 'thinking only'),
   ]) {
     test('a Full-mode screen classification uses the Host outcome before pacing (${openAi ? 'OpenAI ' : ''}$code)', () async {
       final peer = await NotesPeer.open();
       addTearDown(peer.close);
       final texts = <String>[];
-      final completeMessage = code == 'blank message' || code == 'thinking only';
+      final completeMessage = const {'blank message', 'thinking only', 'invisible message', 'visible invalid message'}.contains(code);
       final terminal = completeMessage ? 'complete' : code == 'interrupted stream' ? 'incomplete' : 'provider_error';
-      final cooldown = completeMessage || code == 'completed empty';
+      final cooldown = code != 'visible invalid message' && (completeMessage || code == 'completed empty');
       final provider = openAi ? 'openai-siwc' : HostModelRoute.provider;
       final model = openAi ? 'siwc-test' : companionLightModel;
       peer.respond = (request, body) async {
@@ -5534,7 +5536,14 @@ void main() {
           {'type': 'accepted', 'instanceId': HostModelRoute.instanceId, 'provider': provider, 'model': model},
           if (!openAi) {'type': 'dispatch', 'atMs': _now, 'boundary': 'fetch-invoked'},
           if (completeMessage) {'type': 'message', 'message': {
-            'content': [if (code == 'thinking only') {'type': 'thinking', 'thinking': 'thinking'} else {'type': 'text', 'text': '  '}],
+            'content': [
+              if (code == 'thinking only') {'type': 'thinking', 'thinking': 'thinking'}
+              else {'type': 'text', 'text': switch (code) {
+                'invisible message' => '\u2068\u200b\ufe0f\u2069',
+                'visible invalid message' => '\u2068♥️\u2069',
+                _ => '  ',
+              }},
+            ],
             'stopReason': 'end_turn', 'source': {'kind': 'model', 'provider': provider, 'model': model},
           }},
           {'type': 'finish', 'dispatched': openAi ? null : true, 'dispatchAtMs': openAi ? null : _now, 'terminal': terminal,
@@ -5603,44 +5612,46 @@ void main() {
     });
   }
 
-  test('a paid empty text classification waits only for that same tree input', () async {
-    var elapsed = 1000;
-    final visit = await _Visit.open([for (var i = 0; i < 4; i++) _message(words: '')],
-        screenElapsedMilliseconds: () => elapsed);
-    final ambient = _AmbientUi();
-    final resident = _screenStoryResident(visit, ambient);
-    final native = _ScreenSamplePort(frequency: 'normal');
-    native.releaseNote.complete();
-    native.install();
-    final observer = CompanionScreenObserver(agent: visit.agent);
-    try {
-      await resident.openMemory();
-      await visit.container.read(companionPersonaProvider.notifier).ready;
-      observer.start();
-      await _until(() => native.reportedReasons.isNotEmpty);
-      elapsed += 19999;
-      await _until(() => native.samples >= 2);
-      native.text = '换到了另一集。';
-      await _until(() => visit.requests.any((body) => jsonEncode(body).contains(native.text)) &&
-          native.reportedReasons.length == visit.requests.length);
-      expect(visit.requests, hasLength(2),
-          reason: 'a fresh token for the same text stays free; the next sample with changed text is eligible');
-      elapsed += 20000;
-      await _until(() => native.reportedReasons.length >= 3);
-      final receipts = visit.memory.store.requests();
-      expect(receipts, hasLength(3));
-      expect(receipts.every((row) => row['sent_at_ms'] != null && row['terminal'] == 'complete' &&
-          row['raw_usage'] != null), isTrue);
-      expect(native.finishCalls, 0);
-      expect(ambient.presented, isEmpty);
-    } finally {
-      observer.dispose();
-      await pumpEventQueue();
-      native.close();
-      resident.close();
-      await visit.close();
-    }
-  });
+  for (final (label, reply) in const [('empty', ''), ('invisible', '\u0000\u200d\u2060')]) {
+    test('a paid $label text classification waits only for that same tree input', () async {
+      var elapsed = 1000;
+      final visit = await _Visit.open([for (var i = 0; i < 4; i++) _message(words: reply)],
+          screenElapsedMilliseconds: () => elapsed);
+      final ambient = _AmbientUi();
+      final resident = _screenStoryResident(visit, ambient);
+      final native = _ScreenSamplePort(frequency: 'normal');
+      native.releaseNote.complete();
+      native.install();
+      final observer = CompanionScreenObserver(agent: visit.agent);
+      try {
+        await resident.openMemory();
+        await visit.container.read(companionPersonaProvider.notifier).ready;
+        observer.start();
+        await _until(() => native.reportedReasons.isNotEmpty);
+        elapsed += 19999;
+        await _until(() => native.samples >= 2);
+        native.text = '换到了另一集。';
+        await _until(() => visit.requests.any((body) => jsonEncode(body).contains(native.text)) &&
+            native.reportedReasons.length == visit.requests.length);
+        expect(visit.requests, hasLength(2),
+            reason: 'a fresh token for the same text stays free; the next sample with changed text is eligible');
+        elapsed += 20000;
+        await _until(() => native.reportedReasons.length >= 3);
+        final receipts = visit.memory.store.requests();
+        expect(receipts, hasLength(3));
+        expect(receipts.every((row) => row['sent_at_ms'] != null && row['terminal'] == 'complete' &&
+            row['raw_usage'] != null), isTrue);
+        expect(native.finishCalls, 0);
+        expect(ambient.presented, isEmpty);
+      } finally {
+        observer.dispose();
+        await pumpEventQueue();
+        native.close();
+        resident.close();
+        await visit.close();
+      }
+    });
+  }
 
   for (final failure in ['no model', 'hourly quota', 'model error', 'invalid reply', 'aside error']) {
     test('screen snapshot explains $failure after the actual observation', () async {
