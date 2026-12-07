@@ -595,6 +595,35 @@ void main() {
       '按钮能点了. 剩余1.5秒。', '按钮不能点了. 剩余1.5秒。', false),
     ('a conditional example separated by a comma',
       '假设一种情形，标题下面这个小按钮写着“未连接”。', '假设一种情形，标题下面这个小按钮写着“已连接”。', true),
+    ('a named control becomes clickable',
+      '保存按钮现在不能点击了，页面还在显示订单详情。', '保存按钮现在可以点击了，页面还在显示订单详情。', false),
+    ('a named control displays a corrected label',
+      '付款按钮显示“未完成”，页面还在显示订单详情。', '付款按钮显示“已完成”，页面还在显示订单详情。', false),
+    ('a named control keeps an equivalent disabled state',
+      '发送按钮现在不能点击了，页面还在显示订单详情。', '发送按钮现在不可以点击了，页面还在显示订单详情。', true),
+    ('a named control question does not assert a state',
+      '保存按钮现在不能点击了，对吗？页面还在显示订单详情。', '保存按钮现在可以点击了，对吗？页面还在显示订单详情。', true),
+    ('a named control in reported speech is not a direct observation',
+      '她说保存按钮不能点击了，页面还在显示订单详情。', '她说保存按钮可以点击了，页面还在显示订单详情。', true),
+    ('a named control inside a quoted message stays part of that message',
+      '聊天记录写着“订单已经同步，保存按钮现在可以点击了，我们明天核对”。',
+      '聊天记录写着“订单已经同步，保存按钮现在不能点击了，我们明天核对”。', true),
+    ('a named control keeps its identity after a time or observation phrase',
+      '目前保存按钮可以点击了，页面还在显示订单详情。', '可以看到保存按钮可以点击了，页面还在显示订单详情。', true),
+    ('a named control mentioned by a message is not a direct observation',
+      '聊天消息提到保存按钮现在可以点击了，页面还在显示订单详情。', '聊天消息提到保存按钮现在不能点击了，页面还在显示订单详情。', true),
+    ('a named control in a second claim can change independently',
+      '保存按钮可以点击了，发送按钮可以点击了，页面还在显示订单详情。', '保存按钮可以点击了，付款按钮可以点击了，页面还在显示订单详情。', false),
+    ('a named control in a conditional is not a changed button',
+      '若保存按钮现在可以点击了，就能继续填写订单详情。', '若保存按钮现在不能点击了，就能继续填写订单详情。', true),
+    ('a named control can have an action and its object in the caption',
+      '保存当前草稿按钮显示「已完成」，页面还在显示订单详情。', '保存当前草稿按钮显示「未完成」，页面还在显示订单详情。', false),
+    ('a named control can have a Latin caption',
+      'Checkout按钮显示「已完成」，页面还在显示订单详情。', 'Checkout按钮显示「未完成」，页面还在显示订单详情。', false),
+    ('a named control can be replaced by a different action button',
+      '刷新按钮可以点击了，页面还在显示订单详情。', '撤销按钮可以点击了，页面还在显示订单详情。', false),
+    ('a named control does not inherit a negation from a comment',
+      '保存按钮还是灰色，留言说还没看到图片。', '保存按钮还是灰色，留言说还没有看到图片。', true),
     ('a position inside the control name contains punctuation',
       '页面最上方、进度条下面的保存按钮写着「未保存」，这旁边还有一枚灰色的圆圈。',
       '页面最上方、进度条下面的保存按钮写着「已保存」，这旁边还有一枚灰色的圆圈。', false),
@@ -629,6 +658,77 @@ void main() {
       expect(pace.quipIsNew(changed, now: 1000), isFalse);
     });
   }
+
+  for (final (description, history, next, repeated) in [
+    ('a change to the right button stays visible beside the left button',
+      ['页面右侧的按钮不能点击了', '页面左侧的按钮不能点击了'],
+      '页面右侧的按钮可以点击了，页面左侧的按钮不能点击了', false),
+    ('an unidentified button may change within a repeated two-clause description',
+      ['保存按钮可以点击了，按钮不能点击了'], '保存按钮可以点击了，按钮可以点击了', false),
+    ('the same unidentified button words beside a named state may repeat',
+      ['保存按钮可以点击了，按钮不能点击了'], '保存按钮可以点击了，按钮不能点击了', true),
+    ('a named state is new beside a previously described position',
+      ['页面右侧的按钮不能点击了'], '保存按钮可以点击了，页面右侧的按钮不能点击了', false),
+    ('a named state changes beside a previously described position',
+      ['保存按钮不能点击了', '页面右侧的按钮不能点击了'], '保存按钮可以点击了，页面右侧的按钮不能点击了', false),
+    ('a positioned state changes beside an unchanged named button',
+      ['保存按钮可以点击了，页面右侧的按钮不能点击了'], '保存按钮可以点击了，页面右侧的按钮可以点击了', false),
+    ('both known descriptions repeat in the reverse order',
+      ['保存按钮可以点击了，页面右侧的按钮不能点击了'], '页面右侧的按钮不能点击了，保存按钮可以点击了', true),
+    ('the same combination of named and positioned states repeats',
+      ['保存按钮可以点击了，页面右侧的按钮不能点击了'], '保存按钮可以点击了，页面右侧的按钮不能点击了', true),
+    ('an unidentified button cannot establish the state of a new named button',
+      ['按钮不能点击了'], '保存按钮可以点击了，按钮不能点击了', false),
+    ('a contradictory statement beside a named state does not establish the latter',
+      ['保存按钮可以点击了，保存按钮不能点击了'], '保存按钮不能点击了，发送按钮可以点击了', false),
+    ('contradictory nearby claims do not erase a change to a separate button',
+      ['保存按钮不能点击了，发送按钮可以点击了，发送按钮不能点击了'],
+      '保存按钮可以点击了，发送按钮可以点击了，发送按钮不能点击了', false),
+    ('a shared button changes back after its neighbor is replaced',
+      ['保存按钮可以点击了，发送按钮可以点击了', '保存按钮不能点击了，付款按钮可以点击了'],
+      '保存按钮可以点击了，发送按钮可以点击了', false),
+    ('separate observations record the last state of each button',
+      ['保存按钮不能点击了', '发送按钮不能点击了'], '保存按钮可以点击了，发送按钮不能点击了', false),
+    ('an additional named button is observed for the first time',
+      ['保存按钮可以点击了'], '保存按钮可以点击了，发送按钮不能点击了', false),
+    ('a label does not establish clickability on the same button',
+      ['保存按钮显示“已完成”，发送按钮不能点击了'], '保存按钮可以点击了，发送按钮不能点击了', false),
+    ('a subset restates the last observed button state',
+      ['保存按钮可以点击了，发送按钮不能点击了'], '保存按钮现在能点了', true),
+    ('equivalent wording repeats two known button states',
+      ['保存按钮现在可以点击了，发送按钮现在不能点击了'], '保存按钮能点了，发送按钮不可以点击了', true),
+  ]) {
+    test('multiple named controls: $description', () {
+      String line(String claim) => '$claim，页面还在显示订单详情。';
+      final past = [for (final claim in history) (text: line(claim), at: 0)];
+      final pace = CompanionScreenPace();
+      for (final old in past) {
+        pace.shown(0, reading(quip: old.text), quip: true);
+      }
+      expect(companionScreenLineRepeats(line(next), past), repeated);
+      expect(pace.quipIsNew(line(next), now: 1000), !repeated);
+      final stored = [for (var i = 0; i < past.length - 1; i++) (id: 's$i', text: past[i].text, seq: i)];
+      expect(companionOrderedScreenLineRepeats(line(next),
+          [(text: past.last.text, at: 0, id: 'latest', nextSeq: past.length)], stored), repeated);
+    });
+  }
+
+  test('a named control keeps its own last state across other controls', () {
+    const saved = '保存按钮现在可以点击了，页面还在显示订单详情。';
+    const locked = '保存按钮现在不能点击了，页面还在显示订单详情。';
+    const send = '发送按钮现在可以点击了，页面还在显示订单详情。';
+    final history = <CompanionScreenLine>[];
+    final pace = CompanionScreenPace();
+    for (final (line, fresh) in [(saved, true), (send, true), (locked, true), (send, false), (saved, true)]) {
+      final now = history.length * 1000;
+      expect(companionScreenLineRepeats(line, history), !fresh, reason: line);
+      expect(pace.quipIsNew(line, now: now), fresh, reason: line);
+      if (fresh) {
+        history.add((text: line, at: now));
+        pace.shown(now, reading(quip: line), quip: true);
+      }
+    }
+  });
 
   test('generic prefixes do not turn scores or ratios into clock times', () {
     for (final (earlier, line) in [
