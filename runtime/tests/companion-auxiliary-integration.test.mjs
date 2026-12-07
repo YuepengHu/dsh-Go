@@ -765,24 +765,37 @@ for (const provider of ['google', 'google-vertex']) {
   });
 }
 
+async function openAiScreenFixture(t, api) {
+  let wire;
+  const provider = 'compatible-screen', model = 'chosen-piai-model';
+  const f = await fixture(t, {
+    transport: () => new Response(wire, { headers: { 'content-type': 'text/event-stream' } }),
+    async configureLlm({ ctx, engine, providerOptions }) {
+      const plugin = await engine.load('dsh-llm-pi-ai');
+      ctx.provide('credentials', { resolve: async () => ({ value: 'local-test-credential' }) });
+      plugin.apply(ctx, plugin.Config({ providers: { [provider]: { api, baseURL: providerOptions.baseURL,
+        apiKeyEnv: 'FIXTURE_OPENAI', models: [{ id: model, input: ['text', 'image'], contextWindow: 8192, maxTokens: 256 }] } } }));
+    },
+  });
+  const image = { mediaType: 'image/jpeg', width: 1, height: 1, data: '/9j/wAALCAABAAEBAREA/9k=' };
+  return async (name, rows) => {
+    wire = rows.map(row => `data: ${JSON.stringify(row)}\n\n`).join('') + (api === 'openai-completions' ? 'data: [DONE]\n\n' : '');
+    const before = f.requests.length;
+    const result = await f.http('POST', { v: 1, instanceId: f.body.instanceId, requestId: name.replaceAll(' ', '-'),
+      kind: 'screen', provider, model, system: 'Describe the picture.', input: 'What changed?', image, maxTokens: 128 }, path + '/screen');
+    assert.equal(f.requests.length, before + 1);
+    assert.equal(result.status, 200);
+    return result.body;
+  };
+}
+
 for (const api of ['openai-completions', 'openai-responses']) {
   integration(api + ' preserves observed screen usage across nullable snapshots', async t => {
-    let wire;
-    const provider = 'compatible-screen', model = 'chosen-piai-model';
-    const f = await fixture(t, {
-      transport: () => new Response(wire, { headers: { 'content-type': 'text/event-stream' } }),
-      async configureLlm({ ctx, engine, providerOptions }) {
-        const plugin = await engine.load('dsh-llm-pi-ai');
-        ctx.provide('credentials', { resolve: async () => ({ value: 'local-test-credential' }) });
-        plugin.apply(ctx, plugin.Config({ providers: { [provider]: { api, baseURL: providerOptions.baseURL,
-          apiKeyEnv: 'FIXTURE_OPENAI', models: [{ id: model, input: ['text', 'image'], contextWindow: 8192, maxTokens: 256 }] } } }));
-      },
-    });
+    const send = await openAiScreenFixture(t, api);
     const chat = api === 'openai-completions';
     const input = chat ? 'prompt_tokens' : 'input_tokens', output = chat ? 'completion_tokens' : 'output_tokens';
     const known = { [input]: 15, [output]: 7 };
     const cached = { ...known, [input + '_details']: { cached_tokens: 3 } };
-    const image = { mediaType: 'image/jpeg', width: 1, height: 1, data: '/9j/wAALCAABAAEBAREA/9k=' };
     const cases = [
       ['same values', known, known, 15, 7],
       ['omitted counts', known, {}, 15, 7],
@@ -816,13 +829,9 @@ for (const api of ['openai-completions', 'openai-responses']) {
         rows.splice(1, 0, chat ? { object: 'chat.completion.chunk', choices: [] }
           : { type: 'response.in_progress', response: { status: 'in_progress' } });
       }
-      wire = rows.map(row => `data: ${JSON.stringify(row)}\n\n`).join('') + (chat ? 'data: [DONE]\n\n' : '');
-      const before = f.requests.length;
-      const result = await f.http('POST', { v: 1, instanceId: f.body.instanceId, requestId: name.replaceAll(' ', '-'),
-        kind: 'screen', provider, model, system: 'Describe the picture.', input: 'What changed?', image, maxTokens: 128 }, path + '/screen');
-      assert.equal(f.requests.length, before + 1);
-      assert.equal(result.body.filter(frame => frame.type === 'text').map(frame => frame.text).join(''), 'PI_AI_SOURCE_REPLY');
-      const finish = result.body.at(-1);
+      const frames = await send(name, rows);
+      assert.equal(frames.filter(frame => frame.type === 'text').map(frame => frame.text).join(''), 'PI_AI_SOURCE_REPLY');
+      const finish = frames.at(-1);
       assert.equal(finish.terminal, 'complete');
       assert.equal(finish.usage.output_tokens, null);
       const [usage] = finish.usage.runtime_normalized_usage;
@@ -841,3 +850,44 @@ for (const api of ['openai-completions', 'openai-responses']) {
     });
   });
 }
+
+integration('interrupted OpenAI Responses screen calls retain observed usage without completing the answer', async t => {
+  const send = await openAiScreenFixture(t, 'openai-responses');
+  const frame = (phase, id, usage) => ({ type: 'response.' + phase, response: {
+    id, status: phase === 'created' ? 'in_progress' : phase, usage,
+    ...(phase === 'failed' ? { error: { code: 'server_error', message: 'Synthetic failure' } } : {}),
+  } });
+  const bill = { input_tokens: 18, input_tokens_details: { cached_tokens: 3 }, output_tokens: 7, total_tokens: 25 };
+  const known = frame('created', 'a', bill), empty = frame('created', 'a');
+  const reported = { inputTokens: 15, cacheReadTokens: 3, cacheWriteTokens: 0, outputTokens: 7 };
+  for (const [name, rows, expected, total] of [
+    ['EOF after counts', [known], reported, 25],
+    ['provider failure after counts', [known, frame('failed', 'a')], reported, 25],
+    ['counts first reported by failure', [empty, frame('failed', 'a', bill)], reported, 25],
+    ['revised output before EOF', [known, frame('in_progress', 'a', { output_tokens: 0, total_tokens: 18 })],
+      { ...reported, outputTokens: 0 }, 18],
+    ['superseded response before failure', [known, frame('failed', 'b')], {}, 0],
+    ['superseded response before EOF', [known, frame('in_progress', 'b', { output_tokens: 2 })],
+      { outputTokens: 2 }, 0],
+    ['failure without counts', [empty, frame('failed', 'a')], {}, 0],
+    ['EOF without counts', [empty], {}, 0],
+  ]) await t.test(name, async () => {
+    const frames = await send(name, rows);
+    const finish = frames.at(-1);
+    assert.equal(finish.terminal, 'provider_error');
+    assert.equal(finish.complete, false);
+    assert.notEqual(finish.dispatched, false);
+    assert.equal(frames.some(event => event.type === 'message'), false);
+    assert.equal(finish.usage.output_tokens, null);
+    const [usage] = finish.usage.runtime_normalized_usage;
+    assert.deepEqual(usage.reported, expected);
+    assert.deepEqual([usage.inputTokens, usage.cacheReadTokens ?? 0, usage.outputTokens, usage.totalTokens],
+      [expected.inputTokens ?? 0, expected.cacheReadTokens ?? 0, expected.outputTokens ?? 0, total]);
+    const ledger = createUsage(() => Date.parse('2026-12-07T12:00:00Z'));
+    ledger.pull(true);
+    ledger.observe({ type: 'assistant/attempt', data: { usage } });
+    const { values } = ledger.pull(true).days['2026-12-07'];
+    assert.deepEqual([values[0], values[1], values[8], values[9]],
+      [0, 0, (expected.inputTokens ?? 0) + (expected.cacheReadTokens ?? 0), expected.outputTokens ?? 0]);
+  });
+});
