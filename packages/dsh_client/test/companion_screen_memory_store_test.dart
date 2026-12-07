@@ -697,6 +697,37 @@ void main() {
     expect(store.requests().singleWhere((r) => r['id'] == id)['output_tokens'], 3);
   });
 
+  test('retired damaged journal retains conflicting legacy bytes without blocking a new write', () {
+    final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 4, outputTokens: 3)!;
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    const first = {'terminal': 'provider_error', 'revision': 'U1'};
+    const later = {'terminal': 'provider_error', 'revision': 'U2'};
+    bool defer(Map<String, Object?> usage, {bool unsent = false}) => store.deferScreenUsage(
+        archiveId: store.archiveId, requestId: id, provider: 'local', model: 'model', usage: usage, notSent: unsent);
+    expect(defer(first), isTrue);
+    final side = sqlite3.open(path);
+    final bare = side.select('SELECT * FROM receipts').single;
+    side.execute('DELETE FROM receipts');
+    expect(defer(later, unsent: true), isTrue);
+    side.execute('UPDATE receipts SET raw_usage=?, checksum=?', [bare['raw_usage'], bare['checksum']]);
+    side.close();
+    damageUsagePage(path, 'sqlite_autoindex_receipts_1');
+    store.retryDeferredScreenUsage();
+    expect(File(path).existsSync(), isTrue);
+    now += Duration.millisecondsPerDay;
+    store.retryDeferredScreenUsage();
+    expect(File(path).existsSync(), isFalse);
+    expect(store.requests().singleWhere((r) => r['id'] == id)['raw_usage'], isNull);
+    final copy = directory.listSync().singleWhere((f) => f.path.contains('.screen-usage.sqlite.unreadable-'));
+    final saved = sqlite3.open(copy.path, mode: OpenMode.readOnly);
+    try {
+      expect(saved.select('SELECT raw_usage FROM receipts NOT INDEXED').single['raw_usage'], jsonEncode(first));
+      expect(saved.select('SELECT raw_usage FROM unsent_receipts').single['raw_usage'], jsonEncode([false, later]));
+    } finally {
+      saved.close();
+    }
+  });
+
   test('a stale unsent copy cannot hold new usage behind a broken primary table', () {
     final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
         inputTokens: 4, outputTokens: 3)!;
