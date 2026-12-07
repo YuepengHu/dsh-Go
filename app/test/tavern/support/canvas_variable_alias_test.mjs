@@ -163,3 +163,51 @@ test('a numbered floor with a pending edit becomes latest when the next floor is
   await first;
   assert.deepEqual(read(numbered(0)), secondCall.params.value);
 });
+
+for (const newRevision of ['next', 'changed']) {
+  test('a committed update to the former tail survives its write reply, revision: ' + newRevision, async () => {
+    const { w, lastCall, confirm, read, reload } = await page([row(0, 'a', { original: true })]);
+    const first = w.insertOrAssignVariables({ first: true }, latest);
+    const firstCall = lastCall();
+    const tail = row(1, 'b', { fresh: true });
+    await reload([row(0, 'a', { original: true }), tail]);
+    const publish = (seq, before, value) => w.dsh.scripts.deliver({
+      kind: 'cache', seq, delta: {
+        baseRevision: before, newRevision, upsertMessages: [row(0, 'a', value)],
+        variables: [{ target: { scope: 'message', messageRef: tail.ref }, value: tail.data, version: 'b' }],
+      },
+    });
+
+    publish(2, 'next', firstCall.params.value);
+    // Another commit may arrive before the older write reply.
+    const committed = { ...firstCall.params.value, later: true };
+    publish(3, newRevision, committed);
+    assert.deepEqual(read(numbered(0)), firstCall.params.value);
+    confirm(firstCall);
+    assert.deepEqual(structuredClone(await first), firstCall.params.value);
+    assert.deepEqual(read(numbered(0)), committed);
+    assert.deepEqual(read(latest), tail.data);
+
+    const second = w.insertOrAssignVariables({ second: true }, numbered(0));
+    const secondCall = lastCall();
+    assert.deepEqual(secondCall.params.value, { ...committed, second: true });
+    confirm(secondCall);
+    await second;
+  });
+}
+
+test('preset listeners can read variables published by the same delivery', async () => {
+  const { w } = await page([]);
+  const stamp = value => ({ target: { scope: 'chat' }, value: { stamp: value }, version: value });
+  function publish(seq, id) {
+    w.dsh.scripts.deliver({ kind: 'cache', seq, delta: {
+      baseRevision: 'r', newRevision: 'r', variables: [stamp(id)],
+      resourceRefs: { preset: { version: id, source: { loadedPresetId: id } } },
+    } });
+  }
+  publish(1, 'before');
+  const seen = [];
+  w.eventOn('OAI_PRESET_CHANGED_AFTER', () => seen.push(w.getVariables({ type: 'chat' }).stamp));
+  publish(2, 'after');
+  assert.deepEqual(seen, ['after']);
+});

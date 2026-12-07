@@ -583,19 +583,23 @@ ${lowPower ? tavernCalmJs : ''}
     if(typeof d.seq!=='number'||d.seq<=lastSeq)return;
     lastSeq=d.seq;
     var x=d.delta;if(!x)return;
-    (x.variables||[]).forEach(setVar);
-    // The engine's resources (books, presets, regexes…) changed, the path
-    // or not.
-    adoptResources(x.resourceRefs);
-    if(x.baseRevision===x.newRevision)return;
-    var moved=(x.removedRefs||[]).length||Object.keys(x.indexChanges||{}).length||x.baseRevision!==pathRev;
-    var up=x.upsertMessages||[];
-    for(var u=0;!moved&&u<up.length;u++){
-      var found=-1;for(var i=0;i<msgs.length;i++)if(sameRef(msgs[i].ref,up[u].ref))found=i;
-      if(found<0)moved=true;else msgs[found]=up[u];
+    var up=x.upsertMessages||[],moved=false;
+    if(up.length||x.baseRevision!==x.newRevision){
+      moved=(x.removedRefs||[]).length||Object.keys(x.indexChanges||{}).length||x.baseRevision!==pathRev;
+      for(var u=0;!moved&&u<up.length;u++){
+        var found=-1;for(var i=0;i<msgs.length;i++)if(sameRef(msgs[i].ref,up[u].ref))found=i;
+        if(found<0){moved=true;break;}
+        var message=msgs[found]=up[u],entry=vars['message:'+found];
+        // A former tail can still have a pending write. Its unversioned
+        // message data is published underneath that write until it settles.
+        if(entry){entry.value=message.data||{};entry.version=null;}
+      }
+      if(!moved)pathRev=x.newRevision;
     }
-    if(moved){reload();return;}
-    pathRev=x.newRevision;
+    (x.variables||[]).forEach(setVar);
+    // Preset listeners can read variables from this same delivery.
+    adoptResources(x.resourceRefs);
+    if(moved)reload();
   }
   dsh.scripts={
     ready:function(){
