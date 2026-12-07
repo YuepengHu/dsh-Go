@@ -25,7 +25,7 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
     });
   }
 
-  void _replayHostReply(Database journal, MemoryRow current, Row row, bool deferLockedCleanup) {
+  _ReplayedReceipt? _replayHostReply(MemoryRow current, Row row) {
     final reply = _journalReply(row, host: true);
     if (reply != null) {
       final (:input, :request, :rev, :control, :words, :at, :offset) = reply;
@@ -48,8 +48,8 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
           if (error.code != 'companion/conflict' && error.code != 'companion/deleted-source') rethrow;
         }
       }
-      _deleteReplayedReceipt(journal, deferLockedCleanup,
-          (table: 'confirmed_host_replies', id: input, hostRequest: request, checksum: row['checksum']! as String));
+      return (table: 'confirmed_host_replies', id: input, hostRequest: request, checksum: row['checksum']! as String);
     }
+    return null;
   }
 }

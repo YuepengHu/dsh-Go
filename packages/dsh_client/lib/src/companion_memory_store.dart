@@ -625,6 +625,7 @@ class CompanionMemoryStore {
       final current = archive;
       final tables = journal.select("SELECT name FROM sqlite_master WHERE type='table'").map((r) => r['name']).toSet();
       final tracked = tables.contains('original_receipt_order');
+      SqliteException? unreadable;
       final legacy = <bool Function()>[];
       final pending = <({int sequence, bool Function() replay})>[];
       for (final (table, apply) in [
@@ -635,10 +636,19 @@ class CompanionMemoryStore {
         if (!tables.contains(table)) continue;
         final order = tracked ? 'o.rowid' : 'NULL';
         final join = tracked ? "LEFT JOIN original_receipt_order o ON o.receipt_table='$table' AND o.slot=r.rowid" : '';
-        for (final row in journal.select(
-          'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
-          [current['id']],
-        )) {
+        final ResultSet rows;
+        try {
+          rows = journal.select(
+            'SELECT r.*,$order AS receipt_sequence FROM $table r $join WHERE r.archive_id=? ORDER BY r.rowid',
+            [current['id']],
+          );
+        } on SqliteException catch (error) {
+          if (!_damagedUsagePage(error)) rethrow;
+          // Keep collecting the other tables under this same read snapshot.
+          unreadable ??= error;
+          continue;
+        }
+        for (final row in rows) {
           if (table == 'shown_screen_lines' && row['source_id'] != throughId &&
               pendingEarlierScreenIds.contains(row['source_id'])) {
             continue;
@@ -647,7 +657,10 @@ class CompanionMemoryStore {
             _replayingTranscript = true;
             try {
               // A completed main write stays visible even if its receipt copy cannot be removed yet.
-              apply(journal, current, row, true);
+              final settled = apply(current, row);
+              if (settled != null && unreadable == null) {
+                _deleteReplayedReceipt(journal, true, settled);
+              }
             } finally {
               _replayingTranscript = false;
             }
@@ -669,6 +682,7 @@ class CompanionMemoryStore {
         if (replay()) break;
       }
       journal.execute('COMMIT');
+      if (unreadable != null) throw unreadable;
     });
   }
 
