@@ -640,6 +640,7 @@ class CompanionMemoryStore {
           invalidReplyKeys: invalidReplyKeys);
       journal.execute('COMMIT');
     });
+    _retrySettledReceiptCleanup();
     if (!replayed || invalidReplyKeys.isEmpty) {
       return;
     }
@@ -657,7 +658,6 @@ class CompanionMemoryStore {
       }
       journal.execute('COMMIT');
     });
-    _retrySettledReceiptCleanup();
   }
 
   // A damaged file stays intact under the isolation lock while readable
