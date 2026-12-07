@@ -369,8 +369,16 @@ class CompanionScreenPace {
 
   // A direct label or clickability claim can change by a single character.
   // Compare only claims about the same control and the same property.
+  // An unquoted Chinese caption starts with a familiar UI action. Other prose
+  // before 按钮 keeps the ordinary text comparison.
+  static const _controlCaption =
+      r'(?:(?:保存|发送|付款|支付|提交|确认|取消|撤销|重试|刷新|返回|收藏|导入|导出|上传|下载|连接|继续|重新|上一|下一)'
+      r'[\p{Script=Han}A-Za-z0-9]{0,22}|[A-Za-z][A-Za-z0-9]{0,23})';
   static const _controlReference =
-      r'(?:(?:页面|屏幕|标题|列表|窗口|这个|那个|左|右|上|下|该)[\p{Script=Han}0-9、]{0,24})?';
+      r'(?:(?:页面|屏幕|标题|列表|窗口|这个|那个|左|右|上|下|该)[\p{Script=Han}0-9、]{0,24}'
+      '|$_controlCaption)?';
+  static final _namedControl = RegExp('^$_controlCaption(?:按钮|状态标签)\$', unicode: true);
+  static final _controlIntro = RegExp(r'^(?:目前|现在|可以看到|能看到)+');
   static final _labelState = RegExp(
     '^($_controlReference(?:按钮|状态标签))(?:上)?(?:写着|显示(?:为)?)'
     r'\s*(“|「|『|")(已经|已|尚未|未)([\p{Script=Han}]+)(”|」|』|")$',
@@ -381,9 +389,10 @@ class CompanionScreenPace {
     r'(不?)(?:可以|能)点(?:击)?(?:了)?(?:呀|啊)?$',
     unicode: true,
   );
+  // Keep a quoted message together, even if it describes another button after a comma.
   // A confirmation tag questions the preceding claim. A dot before a digit stays in the number.
   static final _controlClauses = RegExp(
-    r'((?:[^，,。！？!?；;\n.]|\.(?=[0-9]))+)'
+    r'((?:“[^”]*”?|「[^」]*」?|『[^』]*』?|"[^"]*"?|[^“「『"，,。！？!?；;\n.]|\.(?=[0-9]))+)'
     r'([，,]\s*(?:对|是)(?:吗|吧)\s*[？?]|[，,。！？!?；;\n.]|$)',
   );
   static final _indirectControl = RegExp(r'(?:说|问)(?:道|过)?$|假设|假如|如果|例如|比如');
@@ -403,14 +412,15 @@ class CompanionScreenPace {
         wording.add(clause);
         continue;
       }
-      final label = _labelState.firstMatch(clause);
+      final claim = clause.replaceFirst(_controlIntro, '');
+      final label = _labelState.firstMatch(claim);
       final (String, String?) key;
       final bool positive;
       if (label != null && _closingQuote[label[2]] == label[5]) {
         key = (label[1]!, label[4]!);
         positive = label[3]!.startsWith('已');
       } else {
-        final button = _buttonState.firstMatch(clause);
+        final button = _buttonState.firstMatch(claim);
         if (button == null) {
           wording.add(clause);
           continue;
@@ -448,6 +458,7 @@ class CompanionScreenPace {
     final current = _withoutClockTimes(line);
     final words = _words(current);
     final controls = _controlStates(current);
+    late final subjects = controls.states.keys.map((key) => key.$1).toSet();
     for (final old in earlier.toList().reversed) {
       if (!_hasQuipWords(old)) continue;
       final previous = _withoutClockTimes(old);
@@ -456,6 +467,14 @@ class CompanionScreenPace {
       var alike = _alike(_words(oldScore), newScore == current ? words : _words(newScore));
       if (controls.states.isNotEmpty) {
         final past = _controlStates(oldScore);
+        // A different named button can share the entire description of the page.
+        // Keep looking for the last statement about this control.
+        late final previousSubjects = past.states.keys.map((key) => key.$1).toSet();
+        if (past.states.isNotEmpty && subjects.every(_namedControl.hasMatch) && previousSubjects.every(_namedControl.hasMatch) &&
+            subjects.any((name) => !previousSubjects.contains(name)) &&
+            previousSubjects.any((name) => !subjects.contains(name))) {
+          continue;
+        }
         final opposite = past.states.entries.any((state) {
           final now = controls.states[state.key];
           return now != null && state.value != null && now != state.value;
