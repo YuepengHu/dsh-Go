@@ -627,8 +627,8 @@
     "ohos-attachment-diagnostic.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "12bcca1d1ccb23a4b23b95ef614de1d34787319cae5c86e4a15b26ca3166019c",
-          "before": "e283a61435c44508a94a4d32c361d2d4e2873dc39c20978732d045ae87dddb3a"
+          "after": "995f14fa8226db3929cf32ca221246a96642d7c54ee0456bbf9910e0e7e231c4",
+          "before": "69db8918a82cdc6886345febc44f92fc0149437df968da0d3c546cc652fe1969"
         }
       }
     },
@@ -775,8 +775,8 @@
     "ohos-piai-text-preabort.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
-          "after": "ce94488172bfcf7f3a9429c362bc1cf904fd3735373852251a104ae688810057",
-          "before": "12bcca1d1ccb23a4b23b95ef614de1d34787319cae5c86e4a15b26ca3166019c"
+          "after": "56111c4ac06e843bfa6c0922c4e7a0589c24baeb192b62d0646cfbaa4a0efd93",
+          "before": "995f14fa8226db3929cf32ca221246a96642d7c54ee0456bbf9910e0e7e231c4"
         }
       }
     },
@@ -831,8 +831,8 @@
     "ohos-provider-body-timeout.diff": {
       "0.2.2-rc.1": {
         "node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js": {
-          "after": "d922719f670a4ffaa6ad9f9f7828d5335c0b7000f3dbbc204f7083631406f015",
-          "before": "2459aefc98f686b2f6692842a5b85d2071abcae165f6f6e09d0affc552d329a3"
+          "after": "53c79909f120ce753d1d2d3e449bf5e1a07289381add057ddab7eda3bdf7d00a",
+          "before": "697a3678773531259d0d8086caa810b4d94777fc1c97a2ee90b1280c738d6a8b"
         }
       }
     },
@@ -1121,6 +1121,18 @@
         "node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js": {
           "after": "0f90990333c18d9470b3bb02148159cbcbe754e0e7238cba577da0c012d7ba8f",
           "before": "f10502eab12993c68c1f886e5de5d3aa707604f504660cb861fc1b45faffecaf"
+        }
+      }
+    },
+    "piai-openai-reported-usage.diff": {
+      "0.2.2-rc.1": {
+        "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
+          "after": "69db8918a82cdc6886345febc44f92fc0149437df968da0d3c546cc652fe1969",
+          "before": "e283a61435c44508a94a4d32c361d2d4e2873dc39c20978732d045ae87dddb3a"
+        },
+        "node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js": {
+          "after": "697a3678773531259d0d8086caa810b4d94777fc1c97a2ee90b1280c738d6a8b",
+          "before": "2459aefc98f686b2f6692842a5b85d2071abcae165f6f6e09d0affc552d329a3"
         }
       }
     },
@@ -3467,6 +3479,7 @@
       "piai-partial-openai-usage.diff",
       "piai-anthropic-initial-rejection.diff",
       "piai-gemini-usage-snapshots.diff",
+      "piai-openai-reported-usage.diff",
       "piai-responses-completed-disconnect.diff"
     ],
     "ohos": [
@@ -3715,6 +3728,7 @@
       "piai-partial-openai-usage.diff",
       "piai-anthropic-initial-rejection.diff",
       "piai-gemini-usage-snapshots.diff",
+      "piai-openai-reported-usage.diff",
       "piai-responses-completed-disconnect.diff",
       "ohos-attachment-publication.diff",
       "ohos-attachment-diagnostic.diff",
