@@ -101,3 +101,21 @@ test("toastr is the app's notice, its text only", () => {
     { type: 'toastClear', id: null },
   ]);
 });
+
+test('overlapping event emissions invoke a one-time island listener only once', async () => {
+  const { window } = island();
+  const once = [];
+  const every = [];
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  window.eventOn('paint', value => value === 'first' ? waiting : undefined);
+  window.eventOnce('paint', value => once.push(value));
+  window.eventOn('paint', value => every.push(value));
+  const first = window.eventEmit('paint', 'first');
+  await window.eventEmit('paint', 'second');
+  release();
+  await first;
+  await window.eventEmit('paint', 'third');
+  assert.deepEqual(once, ['second']);
+  assert.deepEqual(every, ['second', 'first', 'third']);
+});
