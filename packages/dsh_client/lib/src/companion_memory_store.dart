@@ -657,6 +657,7 @@ class CompanionMemoryStore {
       }
       journal.execute('COMMIT');
     });
+    _retrySettledReceiptCleanup();
   }
 
   // A damaged file stays intact under the isolation lock while readable
