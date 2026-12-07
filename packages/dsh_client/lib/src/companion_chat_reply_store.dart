@@ -46,7 +46,7 @@ extension CompanionChatReplyStore on CompanionMemoryStore {
         AND NOT EXISTS(SELECT 1 FROM memory_messages WHERE id=?)
         AND NOT EXISTS(SELECT 1 FROM memory_deleted_messages WHERE id=?)''',
         [request, source, rev, id, id]);
-      if (input.isNotEmpty && current['control_revision'] == revision) {
+      if (input.isNotEmpty && current['control_revision'] == revision && _recoverableReply(reply)) {
         // An unresolved request can still acquire dispatch evidence after the original stream completes.
         if (input.single['sent_at_ms'] == null) return;
         try {

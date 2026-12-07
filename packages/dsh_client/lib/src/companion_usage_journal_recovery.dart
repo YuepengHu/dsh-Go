@@ -113,6 +113,9 @@ _JournalReply? _journalReply(Row row, {required bool host}) {
   return null;
 }
 
+bool _recoverableReply(_JournalReply reply) =>
+    reply.at >= 0 && reply.at <= 8640000000000000 && _recoverableOriginalText(reply.words);
+
 ({CompanionShownScreenLine line, int grant})? _journalShownLine(Row row) {
   final fields = [row['archive_id'], row['source_id'], row['cutoff'], row['session_id'], row['character_id'],
     row['host_key'], row['words'], row['said_at'], row['offset_minutes'], row['saw'], row['app_label']];
@@ -135,8 +138,7 @@ _JournalReply? _journalReply(Row row, {required bool host}) {
 bool _hasVerifiedOriginal(Database journal, String table) => _readableUsageRows(journal, table).any((row) {
   if (table != 'shown_screen_lines') {
     final reply = _journalReply(row, host: table == 'confirmed_host_replies');
-    if (reply == null || reply.at < 0 || reply.at > 8640000000000000) return false;
-    return _recoverableOriginalText(reply.words);
+    return reply != null && _recoverableReply(reply);
   }
   final receipt = _journalShownLine(row);
   if (receipt == null) return false;

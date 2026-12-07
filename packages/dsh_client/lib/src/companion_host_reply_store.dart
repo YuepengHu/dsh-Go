@@ -36,7 +36,7 @@ extension CompanionHostReplyStore on CompanionMemoryStore {
         AND NOT EXISTS(SELECT 1 FROM memory_messages WHERE id=?)
         AND NOT EXISTS(SELECT 1 FROM memory_deleted_messages WHERE id=?)''',
         [input, rev, id, id]).firstOrNull;
-      if (source != null && current['control_revision'] == control) {
+      if (source != null && current['control_revision'] == control && _recoverableReply(reply)) {
         try {
           submitMessage(
             id: id, sessionId: source['session_id']! as String, role: 'assistant', text: words,
