@@ -153,7 +153,8 @@ class CompanionScreenPace {
   static final _tenPoints = RegExp('($_tallyVerb)十分');
   static final _explicitTenPoints = RegExp('($_tallyVerb)${_scoreSpace}10$_scoreSpace分', unicode: true);
   static final _team = RegExp('主队|客队');
-  static const _matchPeriod = '(?:全场|整场|全程)';
+  static const _matchPeriod = '(?:全场|整场|全程|本场|这场)(?:比赛)?';
+  static final _wholeMatch = RegExp(_matchPeriod);
   static const _periodWords = '(?:$_matchPeriod|(?:[上下前后本这首末]|第[一二三四五六七八九十0-9]+)(?:半场|轮|场|节|局|盘))';
   static final _period = RegExp(_periodWords);
   static final _scoringTeam = RegExp('($_periodWords)?(主队|客队)($_periodWords)?(?:最终|最后)?以\$');
@@ -175,12 +176,9 @@ class CompanionScreenPace {
     final before = text.substring(0, score.start);
     final clause = before.split(_clauseBreak).last;
     final scoring = _scoringTeam.firstMatch(clause);
-    if (scoring == null) return null;
+    if (scoring == null || !_teamIntro.hasMatch(clause.substring(0, scoring.start).trim())) return null;
     final scoringTeam = scoring[2];
-    String? period(String? name) => switch (name) {
-      '全场' || '整场' || '全程' || '本场' || '这场' => null,
-      _ => name,
-    };
+    String? period(String? name) => name != null && _wholeMatch.hasMatch(name) ? null : name;
     final scoringPeriod = period(scoring[3] ?? scoring[1]);
     final sentence = before.split(_sentenceEnd).last + text.substring(score.start).split(_sentenceEnd).first;
     final shorter = _scoreValue(score[2]!);
@@ -198,9 +196,9 @@ class CompanionScreenPace {
       if (teams.isNotEmpty || (_actual.matchAsPrefix(words) == null && !continuedTotal)) {
         // A reported or hypothetical team total cannot settle the score.
         side = team != null && _teamIntro.hasMatch(words.substring(0, team.start).trim()) ? team[0] : null;
-        tallyPeriod = period(explicitPeriod?[0]);
+        tallyPeriod = explicitPeriod?[0];
       } else if (explicitPeriod != null) {
-        tallyPeriod = period(explicitPeriod[0]);
+        tallyPeriod = explicitPeriod[0];
       }
       // 上半场落后的客队 describes the opponent. Its goals have their
       // own period only when the clause actually assigns one to the tally.
@@ -216,10 +214,10 @@ class CompanionScreenPace {
         final tail = words.substring(found.end).trim();
         if (tail.isNotEmpty && tail != '了') continue;
         final intro = words.substring(start, found.start).split(_actual).last.replaceFirst(_period, '');
-        if (tallyPeriod != scoringPeriod) {
+        if (period(tallyPeriod) != scoringPeriod) {
           // A running count in one half followed by a whole-match tally does
           // not establish the final score for the half.
-          if (tallyPeriod == null && explicitPeriod != null && _totalWords.hasMatch(intro)) {
+          if (tallyPeriod != null && _wholeMatch.hasMatch(tallyPeriod)) {
             hasMatchTotal = true;
           }
           continue;
