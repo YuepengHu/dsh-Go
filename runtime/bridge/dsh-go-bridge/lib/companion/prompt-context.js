@@ -148,10 +148,27 @@ const expressionMark = /[\[【]\s*(?:表情|动作|emotion|action)\s*[:：]\s*[^
 // Dart trims NEXT LINE as well as ECMAScript whitespace. Match each edge run once.
 const screenPadding = /^[\s\u0085]+|(?<![\s\u0085])[\s\u0085]+$/g;
 
+const screenTextContent = /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u;
+const screenGraphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+// A receipt already fits the wire's 20-scalar limit. Retain its original
+// substring between visible clusters, including any internal formatting.
+function screenObservation(text) {
+  if (typeof text !== 'string') return '';
+  let start;
+  let end = 0;
+  for (const { segment, index } of screenGraphemes.segment(text)) {
+    if (!screenTextContent.test(segment)) continue;
+    start ??= index;
+    end = index + segment.length;
+  }
+  return end ? text.slice(start, end) : '';
+}
+
 function screenWords(text) {
   for (;;) {
     const words = text.replace(expressionMark, '').replace(screenPadding, '').replaceAll('\0', '');
-    if (words === text) return /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(words) ? words : '';
+    if (words === text) return screenTextContent.test(words) ? words : '';
     text = words;
   }
 }
@@ -202,8 +219,9 @@ function withScreenDetails(session, options) {
       const words = screenWords(first.text);
       if (words && words !== first.text) content = [Object.freeze({ ...first, text: words }), ...content.slice(1)];
     }
-    if (typeof receipt.saw === 'string' && receipt.saw.trim()) {
-      const note = `<companion_context>${contextJson({ type: 'screen_utterance', saw: receipt.saw,
+    const saw = screenObservation(receipt.saw);
+    if (saw) {
+      const note = `<companion_context>${contextJson({ type: 'screen_utterance', saw,
         said_at_utc: receipt.saidAtUtc })}</companion_context>`;
       if (!content.some(part => part.type === 'text' && part.text === note)) {
         content = [...content, Object.freeze({ type: 'text', text: note })];
