@@ -5664,6 +5664,11 @@ void main() {
         seriousUsed: failure == 'hourly quota' ? 1 : 0,
         observedAt: _now,
       );
+      // Each case is about one observation. Further polls have no new capture.
+      native.sampleId = (number) {
+        native.sampleStatus = 'capture_unavailable';
+        return 'screen-sample-$number';
+      };
       native.releaseNote.complete();
       native.install();
       final observer = CompanionScreenObserver(agent: visit.agent);
@@ -5671,13 +5676,17 @@ void main() {
         await resident.openMemory();
         await visit.container.read(companionPersonaProvider.notifier).ready;
         observer.start();
-        await _until(() => native.samples == 1);
+        await _until(() => native.samples >= 1);
         if (failure == 'hourly quota') {
           await _until(() => native.seriousPermitCalls == 1);
         } else if (failure != 'no model') {
           final count = failure == 'aside error' ? 2 : 1;
           await _until(() => visit.memory.store.requests().length == count &&
               visit.memory.store.requests().every((row) => row['terminal'] != null));
+        }
+        // The model-error snapshot must still describe the one observation after a later poll.
+        if (failure == 'model error') {
+          await _until(() => native.samples >= 2);
         }
         // Memory/persona were opened before the real timer fired. Drain the
         // completed local callbacks, never wait for the new diagnostic itself.
