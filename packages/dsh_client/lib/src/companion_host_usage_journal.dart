@@ -64,6 +64,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
 
   ({bool changed, bool ready}) _restoreHostChatUsage() {
     var changed = false, ready = true;
+    final imported = <(String, Object?)>{};
     void replay(Database journal) {
       final completed = <({String table, Object? checksum})>[];
       final tables = journal
@@ -96,6 +97,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         for (final saved in savedRows) {
           try {
             if (_importSavedHostUsage(archiveId, saved, timed: table == 'observed_host_usage')) changed = true;
+            imported.add((table, saved['checksum']));
           } on SqliteException {
             // The main transaction did not finish. Keep this observation available for replay.
             return;
@@ -141,7 +143,8 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         }
       }
       ready = false;
-      _withHostUsageJournal(replay, create: false, path: path, onIsolated: () => ready = true);
+      imported.clear();
+      _withHostUsageJournal(replay, create: false, path: path, imported: imported, onIsolated: () => ready = true);
     }
     return (changed: changed, ready: ready);
   }
@@ -156,6 +159,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     required bool create,
     String? path,
     void Function()? onIsolated,
+    Set<(String, Object?)> imported = const {},
   }) {
     if (_mainFile.isEmpty) return false;
     final file = path ?? '$_mainFile.host-usage.sqlite';
@@ -177,7 +181,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
         journal = null;
         guard?.close();
         guard = null;
-        if (_isolateUnreadableUsageJournal(file, error.resultCode)) onIsolated?.call();
+        if (_isolateUnreadableUsageJournal(file, error.resultCode, imported: imported)) onIsolated?.call();
       } else {
         log('Host usage journal failed with SQLite code ${error.extendedResultCode}', name: 'companion.usage');
       }
@@ -190,7 +194,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
     }
   }
 
-  bool _isolateUnreadableUsageJournal(String path, int code, {bool originals = false}) {
+  bool _isolateUnreadableUsageJournal(String path, int code, {bool originals = false, Set<(String, Object?)> imported = const {}}) {
     // An original replay also writes to the main archive. Verify the side
     // independently, and leave it with a peer that still has a write transaction.
     Database? recovery;
@@ -250,7 +254,7 @@ extension CompanionHostUsageJournal on CompanionMemoryStore {
       if (usageTables != null) {
         for (final row in usageTables) {
           try {
-            if (_hasVerifiedUsageRow(probe!, row['name'] as String)) {
+            if (_hasVerifiedUsageRow(probe!, row['name'] as String, imported)) {
               return false;
             }
           } on SqliteException catch (error) {

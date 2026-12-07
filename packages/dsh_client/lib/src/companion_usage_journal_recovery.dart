@@ -94,9 +94,10 @@ Iterable<Row> _readableUsageRows(Database journal, String table) sync* {
   }
 }
 
-bool _hasVerifiedUsageRow(Database journal, String table) =>
+bool _hasVerifiedUsageRow(Database journal, String table, Set<(String, Object?)> imported) =>
     _readableUsageRows(journal, table).any((row) => table == 'host_chat_snapshots' || table == 'observed_host_usage'
-        ? _journalHostUsage(row, timed: table == 'observed_host_usage') != null
+        // The main transaction can commit even when a damaged index prevents removing its copy.
+        ? !imported.contains((table, row['checksum'])) && _journalHostUsage(row, timed: table == 'observed_host_usage') != null
         : _journalUsage(table, row) != null);
 
 typedef _JournalReply = ({String input, String request, int rev, int control, String words, int at, int offset});
