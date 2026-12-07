@@ -2348,6 +2348,34 @@ void main() {
       );
     }
 
+    test('a first Host write that isolates its journal preserves the observed receipt and its error', () {
+      final row = delivery();
+      final snapshot = hostSnapshot(row, [hostReceipt(id: 'first-attempt')]);
+      final observed = now;
+      final path = store.databasePath;
+      final old = sqlite3.open('$path.screen-usage.sqlite');
+      try {
+        old.execute('CREATE TABLE unrelated(value INTEGER)');
+        old.select('PRAGMA locking_mode=EXCLUSIVE');
+        old.execute('BEGIN EXCLUSIVE');
+        final broken = File('$path.host-usage.sqlite')..writeAsStringSync('an incomplete journal');
+        expect(() => store.retainObservedHostChatUsage(row, snapshot, observed), throwsA(
+          isA<SqliteException>().having((e) => e.resultCode, 'first write still fails', SqlError.SQLITE_NOTADB),
+        ));
+        expect(broken.existsSync(), isFalse);
+        expect(store.requests(), isEmpty);
+        expect(store.hasUnwrittenHostChatUsage, isTrue);
+      } finally {
+        old.close();
+      }
+      now += 60000;
+      expect(store.retryDeferredHostChatUsage(), isTrue);
+      final saved = store.requests().single;
+      expect(saved['receipt_id'], 'first-attempt');
+      expect(saved['observed_at_ms'], observed);
+      expect(store.hasPendingHostChatUsage, isFalse);
+    });
+
     test('an unreadable Host snapshot body does not hold later usage behind it', () {
       final first = delivery(), second = delivery(request: 'rpc-2');
       final large = hostSnapshot(first, [

@@ -27,6 +27,19 @@ class _Store extends CompanionMemoryStore {
   }
 }
 
+class _InspectingUsageOwner extends CompanionMemoryOwner {
+  _InspectingUsageOwner(_Store store, this.inspect)
+      : super(store, CompanionLocal.at(Directory('/unused-usage-owner')), nowMilliseconds: () => _at);
+
+  final void Function() inspect;
+
+  @override
+  void changed() {
+    inspect();
+    super.changed();
+  }
+}
+
 class _Fixture {
   int now = _at;
   _Fixture({this.path, this.host = _host});
@@ -167,6 +180,75 @@ Map<String, Object?> _unknown(MemoryRow delivery, {String instance = 'new-instan
 };
 
 void main() {
+  test('a failed room notification keeps the next Host journal retry scheduled', () async {
+    final dir = Directory.systemTemp.createTempSync('host-usage-notification-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final path = '${dir.path}/archive.sqlite';
+    final first = _Fixture(path: path);
+    final a = first.delivery('first'), b = first.delivery('second');
+    for (final row in [a, b]) {
+      expect(first.store.deferHostChatUsage(
+        archiveId: row['archive_id'] as String, deliveryId: row['id'] as String,
+        snapshot: _snapshot(row), observedAtMs: _at,
+      ), isTrue);
+    }
+    first.store.close();
+    final side = sqlite3.open('$path.host-usage.sqlite');
+    side.select('PRAGMA locking_mode=EXCLUSIVE');
+    side.execute('BEGIN EXCLUSIVE');
+    final cold = _Fixture(path: path);
+    final store = cold.store;
+    cold.database.execute("""
+      CREATE TRIGGER hold_second BEFORE INSERT ON memory_host_chat_receipts
+      WHEN NEW.receipt_id = 'physical-second'
+      BEGIN SELECT RAISE(ABORT,'the second receipt is temporarily unavailable'); END
+    """);
+    final lock = sqlite3.open('${dir.path}/observer.sqlite');
+    lock.execute('CREATE TABLE room_revision(value INTEGER)');
+    final reader = sqlite3.open('${dir.path}/observer.sqlite');
+    lock.execute('BEGIN EXCLUSIVE');
+    final scheduled = <Duration, void Function()>{};
+    var notices = 0;
+    try {
+      await runZoned(() async {
+        final owner = _InspectingUsageOwner(store, () {
+          notices++;
+          reader.select('SELECT * FROM room_revision');
+        });
+        try {
+          side.close();
+          final firstRetry = scheduled.remove(const Duration(seconds: 1));
+          expect(firstRetry, isNotNull);
+          expect(firstRetry!, throwsA(isA<SqliteException>().having((e) => e.resultCode, 'room read', SqlError.SQLITE_BUSY)));
+          expect(store.requests().map((r) => r['receipt_id']), ['physical-first']);
+          expect(store.hasPendingHostChatUsage, isTrue);
+          lock.execute('COMMIT');
+          cold.database.execute('DROP TRIGGER hold_second');
+          final next = scheduled.remove(const Duration(seconds: 15));
+          expect(next, isNotNull);
+          next!();
+          expect(store.requests().map((r) => r['receipt_id']), containsAll(['physical-first', 'physical-second']));
+          expect(notices, 2);
+        } finally {
+          owner.dispose();
+          await store.closed.future;
+        }
+      }, zoneSpecification: ZoneSpecification(createTimer: (self, parent, zone, delay, callback) {
+        final timer = parent.createTimer(zone, delay, callback);
+        if (delay == const Duration(seconds: 1) || delay == const Duration(seconds: 15)) {
+          scheduled[delay] = () {
+            timer.cancel();
+            zone.run(callback);
+          };
+        }
+        return timer;
+      }));
+    } finally {
+      reader.close();
+      lock.close();
+    }
+  });
+
   for (final locked in [false, true]) {
     test('a cold owner imports saved Host usage after its journal unlocks: $locked', () async {
       final dir = Directory.systemTemp.createTempSync('cold-host-usage-');
