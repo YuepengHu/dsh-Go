@@ -1,0 +1,213 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:dsh_app/companion/companion_state.dart' show companionLightClientProvider;
+import 'package:dsh_app/companion/social/social_models.dart';
+import 'package:dsh_app/state/settings_state.dart';
+import 'package:dsh_app/usage/usage_stats.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+const _guest = SocialCard(fishId: 'ac0f12', fishName: '阿杏', ownerAlias: '灯芯');
+const _host = SocialCard(fishId: 'dde013', fishName: '禾禾', ownerAlias: '岑');
+const _draft = {
+  'publicPersona': '出门先收一粒种子。',
+  'tags': ['种子'],
+  'greetingLine': '听见雨没有？',
+};
+const _dialogue = {
+  'guestGift': '麦茶',
+  'hostGift': '竹哨',
+  'rounds': [
+    {'guest': '这杯麦茶还热着。', 'host': '收好这只竹哨。'},
+  ],
+};
+Map<String, Object?> _report(String gift) => {
+  'guestGift': '麦茶',
+  'hostGift': gift,
+  'reportForGuestOwner': ['我带去的麦茶还热着。', '我拿回了$gift。', '檐下晾的手巾还在滴水。'],
+  'reportForHostOwner': ['我听了一阵屋檐的雨。', '走的时候，最后一声刚好落下。'],
+};
+
+typedef _Receipt = ({UsageTokenSource source, Map<String, Object?>? counts, bool partial});
+
+class _Usage extends UsageStatsController {
+  final receipts = <_Receipt>[];
+  @override
+  UsageStatsState build() => const UsageStatsState();
+  @override
+  void tokenUsage(UsageTokenSource source, Map<String, Object?>? rawUsage, {bool partial = false}) {
+    receipts.add((source: source, counts: rawUsage, partial: partial));
+  }
+}
+
+ProviderContainer _phone(_Usage usage, MockClientHandler reply, {String key = 'fixture-key'}) {
+  final phone = ProviderContainer(
+    overrides: [
+      settingsProvider.overrideWithBuild((_, _) => AppSettings(apiKey: key, companionLightModel: 'deepseek-v4-pro')),
+      companionLightClientProvider.overrideWithValue(() => MockClient(reply)),
+      usageStatsProvider.overrideWith(() => usage),
+    ],
+  );
+  addTearDown(phone.dispose);
+  return phone;
+}
+
+http.Response _response(Object json, int n, {bool stopped = true}) {
+  final events = [
+    {
+      'type': 'message_start',
+      'message': {
+        'usage': {'input_tokens': n, 'output_tokens': 0},
+      },
+    },
+    {
+      'type': 'content_block_delta',
+      'delta': {'type': 'text_delta', 'text': jsonEncode(json)},
+    },
+    if (stopped) ...[
+      {
+        'type': 'message_delta',
+        'delta': {'stop_reason': 'end_turn'},
+        'usage': {'output_tokens': n + 1},
+      },
+      {'type': 'message_stop'},
+    ],
+  ];
+  return http.Response.bytes(
+    utf8.encode(events.map((event) => 'data: ${jsonEncode(event)}\n\n').join()),
+    200,
+    headers: {'content-type': 'text/event-stream'},
+  );
+}
+
+Matcher _failure(SocialFailure value) =>
+    throwsA(isA<SocialException>().having((error) => error.failure, 'failure', value));
+
+void main() {
+  test('the configured route sends one user message and settles one receipt per call', () async {
+    final usage = _Usage();
+    final bodies = <Map<String, dynamic>>[];
+    final responses = [_draft, _dialogue, _report('竹哨')].iterator;
+    final phone = _phone(usage, (request) async {
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      bodies.add(body);
+      expect(responses.moveNext(), isTrue);
+      return _response(responses.current, 10 * bodies.length);
+    });
+    final card = await phone.read(socialCardDrafterProvider).draft(base: _guest, persona: '爱听种荚落地。', variant: 0);
+    final visit = await phone.read(visitRunnerProvider).run(guest: card, host: _host, gift: VisitGift.tea);
+    expect(visit.hostGift, '竹哨');
+    expect(bodies, hasLength(3));
+    for (final body in bodies) {
+      expect(body['tools'], isNull);
+      expect(body['tool_choice'], isNull);
+      expect(body['model'], 'deepseek-v4-pro');
+      final message = (body['messages'] as List).single as Map;
+      expect(message['role'], 'user');
+      expect(message['content'], isA<String>());
+    }
+    expect(jsonEncode(bodies.first), contains('爱听种荚落地'));
+    expect(jsonEncode(bodies.skip(1).toList()), isNot(contains('爱听种荚落地')));
+    expect(usage.receipts.map((r) => r.source), everyElement(UsageTokenSource.companion));
+    expect(usage.receipts.map((r) => r.partial), [false, false, false]);
+    expect(usage.receipts.map((r) => r.counts), [
+      for (final n in [10, 20, 30]) {'inputTokens': n, 'outputTokens': n + 1},
+    ]);
+  });
+
+  test('an unset key does not dispatch or create a usage receipt', () async {
+    final usage = _Usage();
+    var requests = 0;
+    final phone = _phone(usage, (_) async {
+      requests++;
+      return _response(_draft, 1);
+    }, key: '  ');
+    await expectLater(
+      phone.read(socialCardDrafterProvider).draft(base: _guest, persona: '', variant: 0),
+      _failure(SocialFailure.noModel),
+    );
+    await expectLater(
+      phone.read(visitRunnerProvider).run(guest: _guest, host: _host, gift: VisitGift.tea),
+      _failure(SocialFailure.noModel),
+    );
+    expect(requests, 0);
+    expect(usage.receipts, isEmpty);
+  });
+
+  test('HTTP 429 maps to rateLimited without another model call', () async {
+    var requests = 0;
+    final usage = _Usage();
+    final phone = _phone(usage, (_) async {
+      requests++;
+      return http.Response('busy', 429);
+    });
+    await expectLater(
+      phone.read(socialCardDrafterProvider).draft(base: _guest, persona: '', variant: 0),
+      _failure(SocialFailure.rateLimited),
+    );
+    expect(requests, 1);
+    expect(usage.receipts.single.partial, isTrue);
+    expect(usage.receipts.single.counts, isEmpty);
+  });
+
+  test('a complete-looking JSON body without message_stop remains partial', () async {
+    final usage = _Usage();
+    final phone = _phone(usage, (_) async => _response(_dialogue, 17, stopped: false));
+    await expectLater(
+      phone.read(visitRunnerProvider).run(guest: _guest, host: _host, gift: VisitGift.tea),
+      _failure(SocialFailure.offline),
+    );
+    expect(usage.receipts.single.partial, isTrue);
+    expect(usage.receipts.single.counts, {'inputTokens': 17});
+  });
+
+  test('two trips finishing in reverse order keep both transcripts and all four receipts', () async {
+    final firstArrived = Completer<void>();
+    final releaseFirst = Completer<void>();
+    final usage = _Usage();
+    final counts = <String, int>{};
+    final phone = _phone(usage, (request) async {
+      final message = ((jsonDecode(request.body) as Map)['messages'] as List).single as Map;
+      final local = jsonDecode((message['content'] as String).split('\n').first) as Map;
+      final name = local['guest']['fishName'] as String;
+      final call = counts.update(name, (n) => n + 1, ifAbsent: () => 1);
+      final first = name == '阿杏';
+      final gift = first ? '竹哨' : '纸舟';
+      if (first && call == 1) {
+        firstArrived.complete();
+        await releaseFirst.future;
+      }
+      return _response(
+        call == 1
+            ? {
+                'guestGift': '麦茶',
+                'hostGift': gift,
+                'rounds': [
+                  {'guest': '麦茶还冒着气。', 'host': '这只$gift给你。'},
+                ],
+              }
+            : _report(gift),
+        (first ? 10 : 20) + call,
+      );
+    });
+    final runner = phone.read(visitRunnerProvider);
+    final tripA = runner.run(guest: _guest, host: _host, gift: VisitGift.tea);
+    await firstArrived.future;
+    final tripB = await runner.run(
+      guest: _guest.copyWith(fishName: '菱角'),
+      host: _host,
+      gift: VisitGift.tea,
+    );
+    releaseFirst.complete();
+    final resultA = await tripA;
+    for (final (result, label) in [(resultA, '竹哨'), (tripB, '纸舟')]) {
+      expect(result.hostGift, label);
+      expect(result.transcript.last.text, contains(label));
+    }
+    expect(usage.receipts.map((r) => r.counts?['inputTokens']), [21, 22, 11, 12]);
+    expect(usage.receipts.map((r) => r.partial), everyElement(false));
+  });
+}
