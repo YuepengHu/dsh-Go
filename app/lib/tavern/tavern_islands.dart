@@ -61,16 +61,45 @@ final _encodedIslandHandler = RegExp(
 );
 final _eventAttribute = RegExp(r'^on[a-z]+$');
 
+// Preserve the old script/import checks, including pages that already load Zod.
 bool _islandUsesZod(String html, String scripts) {
   if (_wantsZod.hasMatch(scripts)) return true;
-  if (!html.contains('&') || !_encodedIslandHandler.hasMatch(html)) return false;
-  for (final element in parse(html).querySelectorAll('*')) {
-    for (final attribute in element.attributes.entries) {
-      final name = attribute.key;
-      if (name is String && _eventAttribute.hasMatch(name) && _wantsZod.hasMatch(attribute.value)) return true;
+  final encoded = html.contains('&') && _encodedIslandHandler.hasMatch(html);
+  if (!encoded && !_islandZ.allMatches(scripts).any((m) => _needsFactory(scripts, m))) return false;
+
+  var used = false, owned = false;
+  void inspect(String code) {
+    for (final name in _islandZ.allMatches(code)) {
+      if (_needsFactory(code, name)) {
+        used = true;
+      } else {
+        owned = true;
+      }
     }
   }
-  return false;
+
+  for (final element in parse(html).querySelectorAll('*')) {
+    if (element.id == 'z' ||
+        (element.attributes['name'] == 'z' && const {'embed', 'form', 'iframe', 'img', 'object'}.contains(element.localName))) {
+      owned = true;
+    }
+    if (element.localName == 'script' && !element.attributes.containsKey('src')) inspect(element.text);
+    for (final attr in element.attributes.entries) {
+      final name = attr.key;
+      if (name is String && _eventAttribute.hasMatch(name)) {
+        if (_wantsZod.hasMatch(attr.value)) return true;
+        inspect(attr.value);
+      }
+    }
+  }
+  return used && !owned;
+}
+
+// An optional member of an explicit global can be a test for an absent library.
+// A call on the parenthesized result still needs the factory to exist.
+bool _needsFactory(String code, Match name) {
+  final call = _schemaCall.matchAsPrefix(code, name.end);
+  return call != null && (name[0] == 'z' || call[1]!.isNotEmpty || _optionalFactory.matchAsPrefix(code, name.end) == null);
 }
 
 /// The page's code: its script elements and its inline handlers (onclick=…).
@@ -84,10 +113,23 @@ const _module = r'''(?<![@.\w$])import\b\s*[\w${*'"(]|\bMvu\b|waitGlobalInitiali
 // Any member of a bare `z` (z.object, z.coerce.number, z.infer…), or the global
 // one by name (window.z); not another object's `x.z.`, nor `$z`.
 final _wantsZod = RegExp(
-  r'''(?<![\w$.])z\s*(?:\??\.\s*[A-Za-z_$]|(?:\?\.\s*)?\[\s*["'][A-Za-z_$])|'''
-  r'\b(?:window|globalThis|self)\s*\.\s*z\b|'
-  r'''(?<![\w$.])(?:window|globalThis|self)\s*(?:\?\.\s*z(?![\p{ID_Continue}$\u200C\u200D\\])|(?:\?\.\s*)?\[\s*(?:"z"|'z')\s*\])|'''
+  r'(?<![\w$.])z\s*\.\s*[A-Za-z_$]|\b(?:window|globalThis|self)\s*\.\s*z\b|'
   '$_module',
+);
+// Computed and optional reads also occur in cards that own a coordinate named z.
+// Extend the old hints only for calls to common factories from the bundled Zod.
+const _schemaFactory = r'(?:any|array|bigint|boolean|date|discriminatedUnion|enum|intersection|literal|map|never|null|number|object|record|set|string|tuple|undefined|union|unknown)';
+final _schemaCall = RegExp(
+  r'\s*\)*\s*(?:\??\.\s*'
+  '$_schemaFactory|'
+  r'''(?:\?\.\s*)?\[\s*["']'''
+  '$_schemaFactory'
+  r'''["']\s*\])\s*(\)*)\s*\(''',
+);
+final _optionalFactory = RegExp(r'\s*\)*\s*\?\.');
+// A separate mention can declare, initialize, or test for the page's own z.
+final _islandZ = RegExp(
+  r'''(?<![\p{ID_Continue}$.\u200C\u200D])(?:(?:window|globalThis|self)\s*(?:\?\.\s*z(?![\p{ID_Continue}$\u200C\u200D\\])|(?:\?\.\s*)?\[\s*(?:"z"|'z')\s*\])|z(?![\p{ID_Continue}$\u200C\u200D\\]|\s*:))''',
   unicode: true,
 );
 final _wantsYaml = RegExp('\\bYAML\\b|$_module');
