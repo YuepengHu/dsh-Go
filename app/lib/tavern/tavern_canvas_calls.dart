@@ -52,6 +52,9 @@ class TavernCanvasCalls {
   /// (it reloads a snapshot when it comes).
   TavernScriptPage? deliver;
 
+  /// An explicit search or bookmark selection. Picking the same row again is a new request.
+  final messageToShow = ValueNotifier<({String node, int request})?>(null);
+
   // A generation's events go to the page as they come, like a delivery.
   late final _wire = TavernScriptWire(_bridge);
   Future<String>? _context;

@@ -303,6 +303,7 @@ html,body{margin:0;padding:0;background:transparent;}
 body{color:var(--dsh-text);font:var(--mainFontSize)/$lineHeight system-ui,-apple-system,"Noto Sans CJK SC",sans-serif;overflow-wrap:anywhere;-webkit-text-size-adjust:100%;}
 #chat{display:flex;flex-direction:column;gap:14px;padding:12px 16px 24px;}
 .mes{display:flex;flex-direction:column;contain-intrinsic-size:auto 160px;}
+.mes.dsh-jump{outline:2px solid var(--dsh-accent);outline-offset:-2px;}
 .mes.dsh-off{content-visibility:auto;}
 .mes.dsh-off *{animation-play-state:paused!important;}
 .mes[data-streaming]{contain:content;}
@@ -425,7 +426,40 @@ ${lowPower ? tavernCalmJs : ''}
     p.then(gone,gone);
     return p;
   }
+  var jumpNode=null,jumpRequest=0,jumpDelivery=0,jumpCount=0,jumpIndex=0,jumpMark=null,jumpY=0,jumpTimer=null;
+  function placeJump(row){
+    row.classList.remove('dsh-off');
+    var rect=row.getBoundingClientRect();
+    var top=Math.max(0,(window.innerHeight-rect.height)/2);
+    var shift=rect.top-top;
+    if(Math.abs(shift)>=0.5)window.scrollTo({top:window.scrollY+shift,behavior:'instant'});
+    jumpY=window.scrollY;
+  }
+  function showRequestedMessage(keep){
+    if(jumpNode===null){
+      if(keep&&jumpMark&&jumpMark.parentNode===chat)placeJump(jumpMark);
+      return;
+    }
+    var row=chat.children[jumpIndex];
+    if(lastList.length!==jumpCount||!row||row.dataset.node!==jumpNode)return;
+    placeJump(row);
+    if(jumpMark)jumpMark.classList.remove('dsh-jump');
+    clearTimeout(jumpTimer);jumpMark=row;row.classList.add('dsh-jump');
+    jumpTimer=setTimeout(function(){row.classList.remove('dsh-jump');jumpMark=null;},1600);
+    var node=jumpNode;jumpNode=null;
+    post({type:'jumped',node:node,request:jumpRequest,delivery:jumpDelivery});
+  }
   window.dsh={
+    showMessage:function(node,request,page,count,index,delivery){
+      if(page!==$page||delivery<=jumpDelivery)return;
+      jumpDelivery=delivery;jumpRequest=request;jumpNode=node;jumpCount=count;jumpIndex=index;
+      if(node===null){
+        clearTimeout(jumpTimer);
+        if(jumpMark)jumpMark.classList.remove('dsh-jump');
+        jumpMark=null;return;
+      }
+      showRequestedMessage(false);
+    },
     call:function(method,params){return track(call(method,params));},
     answer:function(r){
       var c=r&&calls[r.id];if(!c)return;delete calls[r.id];
@@ -435,6 +469,9 @@ ${lowPower ? tavernCalmJs : ''}
       c.no(e);
     },
     render:function(list){
+      // Preserve a freshly selected row across a pending render while the reader stays there.
+      if(jumpMark&&window.scrollY!==jumpY)jumpY=null;
+      var keepJump=jumpMark&&jumpY!==null;
       var stay=nearBottom()||!chat.firstChild;
       if(stream){stream.remove();stream=null;}
       var replied=writing;writing=false;
@@ -472,6 +509,7 @@ ${lowPower ? tavernCalmJs : ''}
       // The chat's scripts start once the story is drawn, its snapshot in.
       drawn=true;startScripts();
       if(stay)toBottom();
+      showRequestedMessage(keepJump);
     },
     stream:function(name,html){
       var stay=nearBottom();

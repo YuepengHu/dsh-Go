@@ -90,6 +90,9 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
   WebViewController? _controller;
   late WebViewGuard _guard = WebViewGuard(onGone: _onGone);
   bool _ready = false;
+  int _jumpDelivery = 0;
+  ({int request, int count, int index})? _sentJump;
+  Future<void>? _drawing;
   Object? _loaded;
 
   /// Which document the page is: one asked by a page since reloaded is not
@@ -108,6 +111,7 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
       _ => null,
     };
     widget.streaming.addListener(_onStream);
+    widget.calls?.messageToShow.addListener(_targetChanged);
     widget.calls?.deliver = _deliver;
     _audioLifecycle = TavernCanvasAudioLifecycle(_suspendAudio);
     if (widget.calls?.chatId case final chat?) {
@@ -141,6 +145,38 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
     await controller.runJavaScript('window.dsh&&dsh.audioControl(${jsonEncode(command)})');
   }
 
+  void _targetChanged() {
+    if (widget.calls?.messageToShow.value != null) {
+      _showRequestedMessage();
+      return;
+    }
+    if (_sentJump == null) return;
+    _sentJump = null;
+    final delivery = ++_jumpDelivery;
+    final controller = _controller;
+    if (_ready && controller != null) {
+      unawaited(controller.runJavaScript('window.dsh&&dsh.showMessage(null,0,$_document,0,0,$delivery)').catchError((_) {}));
+    }
+  }
+
+  void _showRequestedMessage() {
+    final target = widget.calls?.messageToShow.value;
+    final controller = _controller;
+    if (target == null || !_ready || controller == null || _drawing != null) return;
+    final entries = widget.entries;
+    final index = entries.indexWhere((entry) => entry.nodeId == target.node);
+    if (index < 0) return;
+    final sent = (request: target.request, count: entries.length, index: index);
+    if (sent == _sentJump) return;
+    _sentJump = sent;
+    final delivery = ++_jumpDelivery;
+    final call = 'window.dsh&&dsh.showMessage(${jsonEncode(target.node)},${target.request},'
+        '$_document,${sent.count},$index,$delivery)';
+    unawaited(controller.runJavaScript(call).catchError((_) {
+      if (delivery == _jumpDelivery) _sentJump = null;
+    }));
+  }
+
   /// The engine's delivery for this page's script context, into its copy;
   /// not before the page is ready (it takes a snapshot then anyway).
   Future<bool> _deliver(Map<String, Object?> delivery) async {
@@ -160,6 +196,9 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
   void didUpdateWidget(TavernCanvasView old) {
     super.didUpdateWidget(old);
     if (!identical(old.calls, widget.calls)) {
+      old.calls?.messageToShow.removeListener(_targetChanged);
+      widget.calls?.messageToShow.addListener(_targetChanged);
+      _sentJump = null;
       if (old.calls?.deliver == _deliver) old.calls?.deliver = null;
       widget.calls?.deliver = _deliver;
     }
@@ -367,6 +406,7 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
     if (data is! Map || !mounted || data['page'] != _document) return;
     switch (data['type']) {
       case 'ready':
+        _sentJump = null;
         _ready = true;
         _pushed = null;
         _pushColors();
@@ -381,7 +421,23 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
         _pushAudio();
         _pushScripts();
         _render();
+        _showRequestedMessage();
         _onStream();
+      case 'jumped':
+        final pending = widget.calls?.messageToShow;
+        if (!_ready || pending == null) return;
+        final target = pending.value, sent = _sentJump;
+        if (target == null || sent == null || target.request != sent.request ||
+            data['request'] != target.request || data['delivery'] != _jumpDelivery || data['node'] != target.node) {
+          return;
+        }
+        final entries = widget.entries;
+        _sentJump = null;
+        if (_drawing != null || entries.length != sent.count || entries[sent.index].nodeId != target.node) {
+          _showRequestedMessage();
+        } else {
+          pending.value = null;
+        }
       case 'menu':
         if (data['node'] case final String node when node.isNotEmpty) widget.onMenu(node);
       case 'call':
@@ -503,10 +559,23 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
     final controller = _controller;
     if (!_ready || controller == null) return;
     final json = tavernCanvasJson(widget.entries);
-    if (json == _rendered) return;
+    if (json == _rendered) {
+      _showRequestedMessage();
+      return;
+    }
     _rendered = json;
     _streamSent = null;
-    unawaited(controller.runJavaScript('window.dsh&&dsh.render($json)').catchError((_) {}));
+    final draw = _drawing = controller.runJavaScript('window.dsh&&dsh.render($json)');
+    unawaited(draw.then<void>((_) {
+      if (!mounted || !identical(draw, _drawing)) return;
+      _drawing = null;
+      _showRequestedMessage();
+    }, onError: (Object _) {
+      if (identical(draw, _drawing)) {
+        _drawing = null;
+        _rendered = null;
+      }
+    }));
   }
 
   /// The reply being written, at most every 50 ms (as ST reflows it).
@@ -566,7 +635,9 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
 
   @override
   void dispose() {
+    widget.calls?.messageToShow.removeListener(_targetChanged);
     if (widget.calls?.deliver == _deliver) {
+      widget.calls?.messageToShow.value = null;
       widget.calls?.deliver = null;
       _pageGone();
     }
