@@ -64,7 +64,9 @@ List<MemoryRow> _recentScreenRows(
   for (final row in candidates) {
     if (row['role'] != 'assistant') continue;
     final at = bounds[row['id']] ?? row['said_at_utc']! as int;
-    if (at >= since) lines.add({...row, 'screen_history_at': at});
+    if (at < since) continue;
+    final words = companionScreenLineWords(row['text']! as String);
+    if (words.isNotEmpty) lines.add({...row, 'text': words, 'screen_history_at': at});
   }
   return limit != null && lines.length > limit ? lines.sublist(lines.length - limit) : lines;
 }
@@ -73,13 +75,13 @@ List<CompanionScreenLine> companionScreenLinesLately(
   CompanionMemoryOwner owner, String? role, {required int now, int? limit = 8}
 ) => [
   for (final row in _recentScreenRows(owner, role, now: now, limit: limit))
-    (text: companionScreenLineWords(row['text']! as String), at: row['screen_history_at']! as int),
+    (text: row['text']! as String, at: row['screen_history_at']! as int),
 ];
 
 List<Map<String, Object?>> _recentScreenInput(CompanionMemoryOwner owner, String? role, {required int now}) => [
   for (final row in _recentScreenRows(owner, role, now: now))
     {
-      'text': companionScreenLineWords(row['text']! as String),
+      'text': row['text']! as String,
       'minutes_ago': now > (row['screen_history_at']! as int) ? (now - (row['screen_history_at']! as int)) ~/ 60000 : 0,
       'answered': owner.store.screenMessageAnswered(row['id']! as String),
       if (row['screen_saw'] case final String saw when saw.isNotEmpty) 'saw': saw,
@@ -292,17 +294,18 @@ extension CompanionAgentAmbient on CompanionAgent {
       onFailure?.call('no_model');
       return false;
     }
+    final source = ModelSelection(provider: agentRoute.provider, model: agentRoute.model);
     final id = owner.store.reserveRequest(
       category: 'chat',
-      provider: route.provider,
-      model: route.model,
+      provider: source.provider,
+      model: source.model,
       inputTokens: estimateTokens(
         jsonEncode(companionAgentRequestBody(system: system, messages: messages, maxTokens: 800)),
       ).ceil(),
       outputTokens: 800,
     );
     if (id == null) return false;
-    final request = _asideRequest = CompanionAgentModelRequest(id);
+    final request = _asideRequest = CompanionAgentModelRequest(id, lightModel: source.model);
     owner.retainReceipt(request.settled.future);
     int? pendingHostSentAt;
     void recordHostDispatch() {
@@ -320,8 +323,8 @@ extension CompanionAgentAmbient on CompanionAgent {
         journaled = owner.store.deferScreenUsage(
           archiveId: archive['id']! as String,
           requestId: id,
-          provider: agentRoute.provider,
-          model: agentRoute.model,
+          provider: source.provider,
+          model: source.model,
           usage: usage,
           observedSentAtMs: pendingHostSentAt,
         );
@@ -424,7 +427,7 @@ extension CompanionAgentAmbient on CompanionAgent {
             said,
             id: sourceId,
             origin: origin,
-            source: ModelSelection(provider: agentRoute.provider, model: agentRoute.model),
+            source: source,
             app: context['app_label'] as String?,
             // The classifier's detail describes its quip; she can change the subject in an aside.
             saw: said == companionScreenLineWords(quip) ? companionScreenSaw(context['saw']) : null,
