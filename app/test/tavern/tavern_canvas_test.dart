@@ -468,6 +468,22 @@ void main() {
     expect(find.text('复制'), findsOneWidget);
   });
 
+  testWidgets('editing a canvas row strips markers once per version of its text', (tester) async {
+    final (tavern, chat, canvas) = await _chat(tester, lines: 1);
+    final node = canvas.entries.singleWhere((e) => e.isUser).nodeId;
+    Future<String> edit(String text) async {
+      await tester.runAsync(() => tavern.edit(chat, node, text));
+      await tester.pumpAndSettle();
+      return canvas.entries.singleWhere((e) => e.nodeId == node).html;
+    }
+
+    // The first edit forms a new marker across the characters it removes.
+    expect(await edit('[expr[emotion:x]ession:y]'), '<p>[expression:y]</p>');
+    expect(await edit('[expression:y]'), isEmpty);
+    expect(await edit('【表情：开心】\n*正文*'), '<p><em>正文</em></p>');
+    expect(await edit('[emotion:joy]\n*正文*'), '<p><em>正文</em></p>');
+  });
+
   testWidgets('a page of display passes, one a frame, is taken in together: not a canvas build each', (tester) async {
     final (_, _, canvas) = await _chat(tester, lines: 58);
     expect(canvas.entries, hasLength(60));
