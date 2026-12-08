@@ -394,6 +394,9 @@ void main() {
         expect(() => peer.select('SELECT name FROM sqlite_schema'), throwsA(isA<SqliteException>()));
         retry();
         expect(broken.readAsBytesSync(), original, reason: 'the peer still owns a handle');
+        if (legacy && Platform.isLinux) {
+          expect(store.hasPendingHostChatUsage, isTrue, reason: 'retry the unreadable header after its local reader closes');
+        }
       } finally {
         peer.close();
       }
