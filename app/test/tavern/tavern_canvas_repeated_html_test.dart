@@ -7,7 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 TavernCanvasEntry _row(int i, String html) =>
     TavernCanvasEntry(mesid: i + 40, nodeId: 'node-$i', name: i.isEven ? 'A' : 'B', html: html, isUser: i.isOdd);
 
-String _render(List<TavernCanvasEntry> rows) => 'dsh.render(${tavernCanvasJson(rows)})';
+String _render(List<TavernCanvasEntry> rows) => 'dsh.render(${tavernCanvasEntriesJs(rows)})';
 
 void main() {
   test('a full canvas draw sends repeated long HTML once and the receiver sees ordinary rows', () async {

@@ -96,6 +96,37 @@ String _inScript(Object? value) => jsonEncode(value).replaceAll('<', r'\u003c');
 
 String tavernCanvasJson(List<TavernCanvasEntry> entries) => jsonEncode([for (final e in entries) e.toJson()]);
 
+/// A full render argument. Rows can share immutable HTML but remain separate
+/// objects when a card observes or modifies the arguments to dsh.render.
+String tavernCanvasEntriesJs(List<TavernCanvasEntry> entries) {
+  if (entries.length < 2) return tavernCanvasJson(entries);
+  const restore =
+      '(function(a){for(var i=0;i<a.length;i++){var r=a[i];'
+      'if(typeof r.html==="number")r.html=a[r.html].html}return a})(';
+  // One reused string must already pay for the wrapper, closing parenthesis
+  // and index. JSON quotes and escapes can only increase the saving.
+  final minimum = restore.length + 1 + entries.length.toString().length;
+  final byLength = <int, int>{};
+  final rows = <Map<String, Object?>>[];
+  var shared = false;
+  for (var i = 0; i < entries.length; i++) {
+    final entry = entries[i];
+    final row = entry.toJson();
+    if (entry.html.length >= minimum) {
+      final previous = byLength[entry.html.length];
+      if (previous != null && entries[previous].html == entry.html) {
+        row['html'] = previous;
+        shared = true;
+      } else {
+        byLength[entry.html.length] = i;
+      }
+    }
+    rows.add(row);
+  }
+  final json = jsonEncode(rows);
+  return shared ? '$restore$json)' : json;
+}
+
 String _escape(String text) =>
     text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 

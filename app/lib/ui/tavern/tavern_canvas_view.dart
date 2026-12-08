@@ -502,7 +502,7 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
   void _render() {
     final controller = _controller;
     if (!_ready || controller == null) return;
-    final json = tavernCanvasJson(widget.entries);
+    final json = tavernCanvasEntriesJs(widget.entries);
     if (json == _rendered) return;
     _rendered = json;
     _streamSent = null;
