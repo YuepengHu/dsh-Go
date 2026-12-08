@@ -208,4 +208,155 @@ class SafFileOpsTest {
         assertEquals(0x1ed, mode("usr/lib/package/tool"))
         assertEquals(0x1ed, mode("usr/lib/package/lib.so.1"))
     }
+
+    @Test fun resolvedContentRequiresPermissionBeforeCopyOrMaterialization() {
+        val stored = tawc("800", "other tree data")
+        link("root/workspace/secret", "tawcroot:link:800")
+        val indirect = File(root.parentFile, "tawcroot/link/801")
+        Files.createSymbolicLink(indirect.toPath(), Paths.get("../secret"))
+        val alias = link("root/workspace/allowed/link", "tawcroot:link:801")
+        val scoped = SafFileOps(resolver, permissions) { document, _ ->
+            if (document != workspace("allowed") && !document.isDescendantOf(workspace("allowed"))) {
+                throw SecurityException("Not granted")
+            }
+        }
+        try { scoped.prepareWrite(workspace("allowed/link"), SafOpenMode.READ_WRITE); fail() }
+        catch (_: SecurityException) { }
+        assertEquals(SafNodeKind.SYMLINK, posix.lstat(alias)!!.kind)
+        assertEquals("other tree data", stored.readText())
+        try { scoped.copy(workspace("allowed/link"), workspace("allowed"), "copy"); fail() }
+        catch (_: SecurityException) { }
+        assertNull(posix.lstat(File(root, "root/workspace/allowed/copy")))
+        assertEquals(listOf("link"), posix.list(alias.parentFile))
+    }
+
+    @Test fun deletingAnAliasDoesNotInspectAnUngrantedTargetsMode() {
+        file("root/workspace/secret", mode = 0x180)
+        link("root/workspace/allowed/link", "../secret")
+        val scoped = SafFileOps(resolver, permissions) { document, _ ->
+            if (!document.isDescendantOf(workspace("allowed"))) throw SecurityException("Not granted")
+        }
+        scoped.delete(workspace("allowed/link"))
+        assertNull(permissions.mode("/root/workspace/allowed/link"))
+        assertEquals("original", File(root, "root/workspace/secret").readText())
+    }
+
+    @Test fun deniedDestinationParentHasNoMoveSideEffect() {
+        val source = file("root/workspace/from/item")
+        File(root, "root/workspace/to").mkdir()
+        val scoped = SafFileOps(resolver, permissions) { document, write ->
+            if (write && document == workspace("to")) throw SecurityException("Read only target")
+        }
+        try { scoped.move(workspace("from/item"), workspace("to")); fail() } catch (_: SecurityException) { }
+        assertEquals("original", source.readText())
+        assertNull(posix.lstat(File(root, "root/workspace/to/item")))
+    }
+
+    @Test fun anExactFileWriteGrantCanRenameWithoutANewNameOrParentGrant() {
+        file("usr/lib/upload", "library", 0x180)
+        val seen = mutableListOf<Pair<SafDocumentId, Boolean>>()
+        val scoped = SafFileOps(resolver, permissions) { document, write ->
+            seen += document to write
+            if (document != id("usr/lib/upload") || !write) throw SecurityException("Only the old file was granted")
+        }
+        assertEquals(id("usr/lib/libc.so.6"), scoped.rename(id("usr/lib/upload"), "libc.so.6"))
+        assertEquals(listOf(id("usr/lib/upload") to true), seen)
+        assertEquals(0x1ed, mode("usr/lib/libc.so.6"))
+    }
+
+    @Test fun anExactParentWriteGrantCreatesAChildButCannotFollowAChangedParent() {
+        File(root, "root/workspace/allowed").mkdir()
+        File(root, "root/workspace/other").mkdir()
+        val scoped = SafFileOps(resolver, permissions) { document, write ->
+            if (document != workspace("allowed") || !write) throw SecurityException("Only the parent was granted")
+        }
+        assertEquals(workspace("allowed/new"), scoped.create(workspace("allowed"), "new", false))
+        val alias = link("root/workspace/alias", "allowed")
+        val swapping = SafFileOps(resolver, permissions) { document, write ->
+            if (document != workspace("allowed") || !write) throw SecurityException("Only the parent was granted")
+            Files.delete(alias.toPath())
+            Files.createSymbolicLink(alias.toPath(), Paths.get("other"))
+        }
+        assertThrows(SecurityException::class.java) { swapping.create(workspace("alias"), "escape", false) }
+        assertNull(posix.lstat(File(root, "root/workspace/other/escape")))
+    }
+
+    @Test fun exactSourceAndParentGrantsCopyTreesAndCleanFailedNewChildren() {
+        file("root/workspace/from/deep/item", "copied", 0x180)
+        File(root, "root/workspace/to").mkdir()
+        val authorize: (SafDocumentId, Boolean) -> Unit = { document, write ->
+            if (!(document == workspace("from") && !write || document == workspace("to") && write)) {
+                throw SecurityException("New children have no URI grants yet")
+            }
+        }
+        val scoped = SafFileOps(resolver, permissions, authorize)
+        scoped.copy(workspace("from"), workspace("to"))
+        assertEquals("copied", File(root, "root/workspace/to/from/deep/item").readText())
+        val failing = object : SafPosix by posix {
+            override fun input(file: File) = if (file.name == "item") throw IOException("copy failed") else posix.input(file)
+        }
+        val failed = SafFileOps(SafPathResolver(root, failing), permissions, authorize)
+        assertThrows(IOException::class.java) { failed.copy(workspace("from"), workspace("to"), "failed") }
+        assertNull(posix.lstat(File(root, "root/workspace/to/failed")))
+        assertEquals("copied", File(root, "root/workspace/from/deep/item").readText())
+    }
+
+    @Test fun anExactDirectoryWriteGrantDeletesItsRealDescendantsOnly() {
+        file("root/workspace/tree/deep/item")
+        val kept = file("root/workspace/kept/item", "keep")
+        link("root/workspace/tree/alias", "../kept")
+        val scoped = SafFileOps(resolver, permissions) { document, write ->
+            if (document != workspace("tree") || !write) throw SecurityException("Only the directory was granted")
+        }
+        scoped.delete(workspace("tree"))
+        assertNull(posix.lstat(File(root, "root/workspace/tree")))
+        assertEquals("keep", kept.readText())
+    }
+
+    @Test fun recursiveDeletionRejectsAParentAliasMovedOutsideItsAuthorizedDirectory() {
+        val real = file("root/workspace/real/tree/item")
+        val kept = file("root/workspace/other/tree/item", "keep")
+        val alias = link("root/workspace/alias", "real")
+        val swapping = object : SafPosix by posix {
+            override fun list(directory: File): List<String> {
+                val result = posix.list(directory)
+                if (directory == real.parentFile) {
+                    Files.delete(alias.toPath())
+                    Files.createSymbolicLink(alias.toPath(), Paths.get("other"))
+                }
+                return result
+            }
+        }
+        val scoped = SafFileOps(SafPathResolver(root, swapping), permissions) { document, write ->
+            if (document != workspace("real/tree") || !write) throw SecurityException("Only the directory was granted")
+        }
+        assertThrows(SecurityException::class.java) { scoped.delete(workspace("alias/tree")) }
+        assertEquals("keep", kept.readText())
+        assertEquals("original", real.readText())
+    }
+
+    @Test fun bothPooledAndDanglingReplacementsRecheckTheFinalAuthorizedTarget() {
+        val kept = file("root/workspace/secret", "keep")
+        val stored = tawc("999", "shared")
+        for ((name, target) in listOf("pooled" to "tawcroot:link:999", "broken" to "missing")) {
+            val entry = link("root/workspace/allowed/$name", target)
+            val swapping = object : SafPosix by posix {
+                override fun rename(source: File, target: File, replace: Boolean) {
+                    posix.rename(source, target, replace)
+                    if (target == entry) {
+                        Files.delete(target.toPath())
+                        Files.createSymbolicLink(target.toPath(), Paths.get("../secret"))
+                    }
+                }
+            }
+            val scoped = SafFileOps(SafPathResolver(root, swapping), permissions) { document, _ ->
+                if (!document.isDescendantOf(workspace("allowed"))) throw SecurityException("Outside granted tree")
+            }
+            assertThrows(SecurityException::class.java) {
+                scoped.prepareWrite(workspace("allowed/$name"), SafOpenMode.READ_WRITE)
+            }
+        }
+        assertEquals("keep", kept.readText())
+        assertEquals("shared", stored.readText())
+    }
 }

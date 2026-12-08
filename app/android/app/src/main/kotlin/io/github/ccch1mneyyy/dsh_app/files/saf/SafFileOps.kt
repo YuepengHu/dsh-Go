@@ -9,20 +9,23 @@ import java.util.UUID
 class SafFileOps(
     val resolver: SafPathResolver,
     val permissions: SafPermissionStore = SafPermissionStore(),
+    private val authorize: (SafDocumentId, Boolean) -> Unit = { _, _ -> },
 ) {
     private val posix get() = resolver.posix
 
     fun delete(id: SafDocumentId) {
         val entry = resolver.requireMutableEntry(id)
-        deleteEntry(id, entry)
+        checkEntry(entry, write = true)
+        deleteEntry(id, entry, entry.file)
     }
 
-    private fun deleteEntry(id: SafDocumentId, entry: SafEntry) {
+    private fun deleteEntry(id: SafDocumentId, entry: SafEntry, boundary: File) {
+        requireWithin(entry.file, boundary)
         val stat = entry.stat ?: throw FileNotFoundException(id.toString())
         if (stat.kind == SafNodeKind.DIRECTORY) {
             for (name in posix.list(entry.file)) {
                 val child = id.child(name)
-                deleteEntry(child, resolver.requireMutableEntry(child))
+                deleteEntry(child, resolver.requireMutableEntry(child), boundary)
             }
             remember(entry)
             posix.rmdir(entry.file)
@@ -35,8 +38,15 @@ class SafFileOps(
     fun create(parent: SafDocumentId, name: String, directory: Boolean): SafDocumentId {
         val id = parent.child(name)
         val parentNode = resolver.resolve(parent)
+        checkTarget(parentNode, write = true)
         require(parentNode.stat.kind == SafNodeKind.DIRECTORY) { "Parent is not a directory" }
+        createEntry(id, parentNode.file, directory)
+        return id
+    }
+
+    private fun createEntry(id: SafDocumentId, parent: File, directory: Boolean) {
         val entry = resolver.entry(id, allowMissing = true)
+        requireParent(entry.file, parent)
         require(!resolver.isProtected(id)) { "Protected document" }
         if (entry.stat != null) {
             if (directory || entry.stat.kind != SafNodeKind.SYMLINK || !dangling(id)) {
@@ -48,62 +58,85 @@ class SafFileOps(
             val mode = SafPermissionPolicy.mode(path, directory, permissions.mode(path))
             if (directory) posix.mkdir(entry.file, mode) else posix.createFile(entry.file, mode)
         }
-        return id
     }
 
     /** Materialize only the guest name; the shared object is always opened read-only. */
     fun prepareWrite(id: SafDocumentId, mode: SafOpenMode): SafResolved {
         require(mode.writable) { "Read mode does not prepare a write" }
         val entry = resolver.entry(id)
+        checkEntry(entry, write = true)
         val node = try { resolver.resolve(id) } catch (error: FileNotFoundException) {
             if (entry.stat?.kind != SafNodeKind.SYMLINK) throw error
-            resolver.requireMutableEntry(id)
-            replaceLink(entry, null, preserve = false)
-            return resolver.resolve(id)
+            val mutable = resolver.requireMutableEntry(id)
+            if (mutable.file != entry.file || mutable.stat?.sameNode(entry.stat) != true) {
+                throw SecurityException("Document changed")
+            }
+            return publishLink(id, entry, null, preserve = false)
         }
         require(node.stat.kind == SafNodeKind.REGULAR) { "Document is not a regular file" }
+        checkTarget(node, write = true)
         if (node.poolLink != null) {
             val link = node.poolLink.file
             val stat = posix.lstat(link) ?: throw FileNotFoundException(id.toString())
             if (stat.kind != SafNodeKind.SYMLINK) throw FileNotFoundException("Document changed")
-            replaceLink(SafEntry(id, link, stat), node, mode.preserve)
-            return resolver.resolve(id)
+            checkEntry(SafEntry(id, link, stat), write = true)
+            return publishLink(id, SafEntry(id, link, stat), node, mode.preserve)
         }
         return node
     }
 
     fun rename(id: SafDocumentId, name: String): SafDocumentId {
-        val parent = id.parent() ?: throw SecurityException("Cannot rename a document root")
-        return move(id, parent, name)
+        val parentId = id.parent() ?: throw SecurityException("Cannot rename a document root")
+        val source = resolver.requireMutableEntry(id)
+        checkEntry(source, write = true)
+        val destinationId = parentId.child(name)
+        if (id == destinationId) return id
+        val parent = resolver.resolve(parentId)
+        requireParent(source.file, parent.file)
+        return moveEntry(source, parent.file, destinationId, replace = false)
     }
 
     fun move(id: SafDocumentId, targetParent: SafDocumentId, name: String = id.segments.last(), replace: Boolean = false): SafDocumentId {
         require(id.scope == targetParent.scope) { "Cannot move between document scopes" }
         val source = resolver.requireMutableEntry(id)
+        checkEntry(source, write = true)
         val destinationId = targetParent.child(name)
         if (id == destinationId) return id
         val parent = resolver.resolve(targetParent)
+        checkTarget(parent, write = true)
         require(parent.stat.kind == SafNodeKind.DIRECTORY) { "Target is not a directory" }
+        return moveEntry(source, parent.file, destinationId, replace)
+    }
+
+    private fun moveEntry(source: SafEntry, parent: File, destinationId: SafDocumentId, replace: Boolean): SafDocumentId {
         val destination = resolver.entry(destinationId, allowMissing = true)
+        requireParent(destination.file, parent)
         require(!resolver.isProtected(destinationId)) { "Protected document" }
-        checkDestination(source, destination, parent.file, replace)
+        checkDestination(source, destination, parent, replace)
         if (destination.stat != null) remember(destination)
         remember(source)
         posix.rename(source.file, destination.file, replace)
-        applyMode(destinationId)
+        val published = resolver.entry(destinationId)
+        if (published.file != destination.file || source.stat?.let { published.stat?.sameNode(it) } != true) {
+            throw SecurityException("Moved document changed")
+        }
+        applyEntry(destinationId, published, destination.file)
         return destinationId
     }
 
     fun copy(id: SafDocumentId, targetParent: SafDocumentId, name: String = id.segments.last()): SafDocumentId {
         require(id.scope == targetParent.scope) { "Cannot copy between document scopes" }
         val source = resolver.entry(id)
+        checkEntry(source, write = false)
         val destinationId = targetParent.child(name)
         val parent = resolver.resolve(targetParent)
+        checkTarget(parent, write = true)
         require(parent.stat.kind == SafNodeKind.DIRECTORY) { "Target is not a directory" }
         val destination = resolver.entry(destinationId, allowMissing = true)
+        requireParent(destination.file, parent.file)
         require(!resolver.isProtected(destinationId)) { "Protected document" }
         checkDestination(source, destination, parent.file)
-        copyEntry(id, destinationId)
+        copyEntry(id, destinationId, source.file, destination.file)
         return destinationId
     }
 
@@ -115,26 +148,41 @@ class SafFileOps(
         }
     }
 
-    private fun copyEntry(sourceId: SafDocumentId, destinationId: SafDocumentId) {
+    private fun copyEntry(sourceId: SafDocumentId, destinationId: SafDocumentId, sourceRoot: File, destinationFile: File) {
         val source = resolver.entry(sourceId)
+        requireWithin(source.file, sourceRoot)
         val stat = source.stat ?: throw FileNotFoundException(sourceId.toString())
+        val destination = resolver.entry(destinationId, allowMissing = true)
+        if (destination.file != destinationFile) throw SecurityException("Target parent changed")
+        if (destination.stat != null) throw FileAlreadyExistsException(destinationId.toString())
         if (stat.kind == SafNodeKind.DIRECTORY) {
-            create(destinationId.parent()!!, destinationId.segments.last(), directory = true)
+            createEntry(destinationId, destinationFile.parentFile, directory = true)
+            val created = posix.lstat(destinationFile) ?: throw FileNotFoundException(destinationId.toString())
             try {
                 for (name in posix.list(source.file)) {
                     val child = sourceId.child(name)
                     if (resolver.isHidden(child)) throw SecurityException("Protected child document")
-                    copyEntry(child, destinationId.child(name))
+                    copyEntry(child, destinationId.child(name), sourceRoot, File(destinationFile, name))
                 }
-                applyMode(destinationId)
             } catch (error: Exception) {
-                runCatching { delete(destinationId) }.exceptionOrNull()?.let(error::addSuppressed)
+                runCatching {
+                    val cleanup = resolver.requireMutableEntry(destinationId)
+                    if (cleanup.file != destinationFile || cleanup.stat?.sameNode(created) != true) {
+                        throw SecurityException("Copy destination changed")
+                    }
+                    deleteEntry(destinationId, cleanup, destinationFile)
+                }.exceptionOrNull()?.let(error::addSuppressed)
                 throw error
             }
         } else {
             val node = resolver.resolve(sourceId)
+            // The top directory grants copying its ordinary descendants, not outside link targets.
+            if (stat.kind == SafNodeKind.SYMLINK) checkTarget(node, write = false)
+            else {
+                requireWithin(node.file, sourceRoot)
+                if (!node.stat.sameNode(stat)) throw SecurityException("Source document changed")
+            }
             require(node.stat.kind == SafNodeKind.REGULAR) { "Only regular files and real directories can be copied" }
-            val destination = resolver.entry(destinationId, allowMissing = true)
             val path = guestPath(destination.file)
             val mode = SafPermissionPolicy.mode(path, false, permissions.mode(path) ?: node.stat.permissionBits)
             val temp = temporary(destination.file.parentFile)
@@ -150,6 +198,12 @@ class SafFileOps(
     /** Applies only to a newly published ordinary node, never a symlink target. */
     fun applyMode(id: SafDocumentId) {
         val entry = resolver.entry(id)
+        checkEntry(entry, write = true)
+        applyEntry(id, entry, entry.file)
+    }
+
+    private fun applyEntry(id: SafDocumentId, entry: SafEntry, boundary: File) {
+        requireWithin(entry.file, boundary)
         val stat = entry.stat ?: throw FileNotFoundException(id.toString())
         if (stat.kind != SafNodeKind.REGULAR && stat.kind != SafNodeKind.DIRECTORY) return
         val path = guestPath(entry.file)
@@ -157,11 +211,26 @@ class SafFileOps(
             permissions.mode(path) ?: stat.permissionBits, if (stat.kind == SafNodeKind.REGULAR) prefix(entry.file, path) else byteArrayOf())
         if (mode != stat.permissionBits) posix.chmod(entry.file, mode)
         if (stat.kind == SafNodeKind.DIRECTORY && SafPermissionPolicy.appliesToChildren(path)) {
-            for (name in posix.list(entry.file)) applyMode(id.child(name))
+            for (name in posix.list(entry.file)) {
+                val child = id.child(name)
+                applyEntry(child, resolver.entry(child), boundary)
+            }
         }
     }
 
-    private fun replaceLink(entry: SafEntry, source: SafResolved?, preserve: Boolean) {
+    private fun publishLink(id: SafDocumentId, entry: SafEntry, source: SafResolved?, preserve: Boolean): SafResolved {
+        val published = replaceLink(entry, source, preserve)
+        val result = resolver.resolve(id)
+        checkTarget(result, write = true)
+        val current = resolver.entry(id)
+        checkEntry(current, write = true)
+        if (result.file != entry.file || !result.stat.sameNode(published) || result.poolLink != null || result.poolObject) {
+            throw SecurityException("Replaced document changed")
+        }
+        return result
+    }
+
+    private fun replaceLink(entry: SafEntry, source: SafResolved?, preserve: Boolean): SafStat {
         val path = guestPath(entry.file)
         val mode = source?.stat?.permissionBits ?: permissions.mode(path)
         val temp = temporary(entry.file.parentFile)
@@ -173,7 +242,9 @@ class SafFileOps(
             posix.chmod(temp, SafPermissionPolicy.mode(path, false, mode, prefix(temp, path)))
             val current = posix.lstat(entry.file)
             if (current == null || entry.stat?.sameNode(current) != true) throw FileNotFoundException("Document changed")
+            val published = posix.lstat(temp) ?: throw FileNotFoundException("Replacement disappeared")
             posix.rename(temp, entry.file, replace = true)
+            return published
         } finally { removeTemporary(temp) }
     }
 
@@ -182,7 +253,9 @@ class SafFileOps(
         val mode = when (stat.kind) {
             SafNodeKind.REGULAR, SafNodeKind.DIRECTORY -> stat.permissionBits
             SafNodeKind.SYMLINK -> try {
-                resolver.resolve(entry.id).takeIf { it.stat.kind == SafNodeKind.REGULAR }?.stat?.permissionBits
+                val node = resolver.resolve(entry.id)
+                checkTarget(node, write = false)
+                node.takeIf { it.stat.kind == SafNodeKind.REGULAR }?.stat?.permissionBits
             } catch (_: FileNotFoundException) { null } catch (_: SecurityException) { null } catch (_: IllegalArgumentException) { null }
             else -> null
         }
@@ -213,6 +286,24 @@ class SafFileOps(
         val path = file.toPath().toAbsolutePath().normalize()
         if (!path.startsWith(root)) throw SecurityException("Outside document root")
         return "/" + root.relativize(path).joinToString("/")
+    }
+
+    private fun checkEntry(entry: SafEntry, write: Boolean) = checkPath(entry.id.scope, guestPath(entry.file), write)
+
+    private fun requireParent(file: File, parent: File) {
+        if (file.parentFile != parent) throw SecurityException("Parent document changed")
+    }
+
+    private fun requireWithin(file: File, boundary: File) {
+        if (!file.toPath().startsWith(boundary.toPath())) throw SecurityException("Document left the authorized directory")
+    }
+
+    private fun checkTarget(node: SafResolved, write: Boolean) = checkPath(node.id.scope, node.guestPath, write)
+
+    private fun checkPath(scope: SafScope, path: String, write: Boolean) {
+        val root = scope.guestRoot.trimEnd('/')
+        if (path != root && !path.startsWith("$root/")) throw SecurityException("Outside document scope")
+        authorize(SafDocumentId.of(scope, path.removePrefix(root).trimStart('/')), write)
     }
 
     private fun temporary(parent: File): File = File(parent, ".dsh-saf-${UUID.randomUUID()}.tmp")
