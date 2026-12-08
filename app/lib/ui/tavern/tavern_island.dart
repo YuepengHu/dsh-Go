@@ -7,7 +7,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -114,9 +113,9 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
     if (old.html != widget.html) _open();
   }
 
-  /// The theme's colours for the page, and the last set the loaded page was given.
-  Map<String, Color> _colors = const {};
-  Map<String, Color>? _shown;
+  /// The colours and reading size requested and last sent to this document.
+  late (Color, Color, double) _style;
+  (Color, Color, double)? _shown;
   bool _pageLoaded = false;
 
   /// The page's own light / dark (prefers-color-scheme), kept with the app's:
@@ -130,11 +129,13 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
     unawaited(_guard.setDark(_wantDark).catchError((_) {}));
   }
 
-  void _pushColors() {
+  void _pushStyle() {
     final controller = _controller;
-    if (!mounted || !_pageLoaded || controller == null || mapEquals(_shown, _colors)) return;
-    _shown = _colors;
-    unawaited(controller.runJavaScript(tavernPageColorsJs(_colors)).catchError((_) {}));
+    if (!mounted || !_pageLoaded || controller == null || _shown == _style) return;
+    _shown = _style;
+    final (text, accent, size) = _style;
+    final script = tavernPageColorsJs({'text': text, 'accent': accent}, fontSize: size);
+    unawaited(controller.runJavaScript(script).catchError((_) {}));
   }
 
   /// Loads the page, again when what it shows or how it is guarded changes.
@@ -144,16 +145,17 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
     final (noScripts, offline, lowPower) = ref.read(
       tavernSettingsProvider.select((s) => (s.islandNoScripts, s.islandOffline, s.lowPower)),
     );
-    // The colours are set in place on the loaded page (_pushColors), never by
+    // The colours are set in place on the loaded page (_pushStyle), never by
     // loading it again: a theme's cross-fade would run the card's scripts, and
     // what they write, once per step.
     final (text, accent) = (theme.colorScheme.onSurface, theme.colorScheme.primary);
-    _colors = {'text': text, 'accent': accent};
+    final size = theme.textTheme.bodyLarge?.fontSize ?? 15.0;
+    _style = (text, accent, size);
     _wantDark = theme.brightness == Brightness.dark;
     _syncDark();
     final key = (widget.html, noScripts, offline, lowPower, _libraries.length, _storyKey);
     if (key == _loaded) {
-      _pushColors();
+      _pushStyle();
       return;
     }
     // Islands that come at once (a chat opened) load one after another.
@@ -168,7 +170,7 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
       widget.html,
       text: text,
       accent: accent,
-      fontSize: theme.textTheme.bodyLarge?.fontSize ?? 15,
+      fontSize: size,
       nonce: _nonce(),
       noScripts: noScripts,
       offline: offline,
@@ -193,7 +195,7 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
               onPageFinished: (_) {
                 _pageLoaded = true;
                 _shown = null;
-                _pushColors();
+                _pushStyle();
               },
             ),
           ),
