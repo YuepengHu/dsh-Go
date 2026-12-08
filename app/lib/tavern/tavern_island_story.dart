@@ -138,6 +138,12 @@ final tavernIslandStoryProvider = StreamProvider.autoDispose.family<TavernIsland
   Future<String>? context;
   Timer? again;
   var reading = false, stale = false;
+  void closeContext() {
+    final opened = context;
+    context = null;
+    if (opened != null) unawaited(opened.then(scripts.closeContext).catchError((_) {}));
+  }
+
   Future<void> read() async {
     if (reading) {
       stale = true;
@@ -148,12 +154,11 @@ final tavernIslandStoryProvider = StreamProvider.autoDispose.family<TavernIsland
       final id = await (context ??= scripts
           .openContext(TavernScriptContextSpec(instanceId: 'islands', chatId: chatId))
           .then((c) => c.id));
+      if (out.isClosed) return;
       final snapshot = await scripts.snapshot(id);
       if (!out.isClosed) out.add(TavernIslandStory.of(snapshot));
     } on Object catch (e, stack) {
-      final opened = context;
-      context = null;
-      if (opened != null) unawaited(opened.then(scripts.closeContext).catchError((_) {}));
+      closeContext();
       if (!out.isClosed) out.addError(e, stack);
     } finally {
       reading = false;
@@ -174,8 +179,7 @@ final tavernIslandStoryProvider = StreamProvider.autoDispose.family<TavernIsland
     again?.cancel();
     unawaited(events.cancel());
     unawaited(out.close());
-    final opened = context;
-    if (opened != null) unawaited(opened.then(scripts.closeContext).catchError((_) {}));
+    closeContext();
   });
   return out.stream;
 });
