@@ -504,7 +504,9 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
       final (a, b) = (old[i], next[i]);
       if (a.nodeId != b.nodeId) return false;
       if (a.nodeId == streaming) continue;
-      if (a.text != b.text ||
+      if (a.speaker != b.speaker ||
+          a.role != b.role ||
+          a.text != b.text ||
           a.reasoning != b.reasoning ||
           a.hidden != b.hidden ||
           a.siblingIndex != b.siblingIndex ||
