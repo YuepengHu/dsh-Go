@@ -206,10 +206,13 @@ if (page.label !== 'unset') throw Error('coordinate label changed');
       "<script>const axis='z'; const schema=z?.string(); label=schema.parse('ready')</script>",
       "<script>label=(window['z']?.string()).parse('ready')</script>",
       "<script>const makeSchema=() => (window['z']?.string)(); label=makeSchema().parse('ready')</script>",
+      "<script type='module'>const schema=(size=12/3) => (window['z']?.string)(); label=schema().parse('ready')</script>",
+      "<script>const digits=/[0-9]+/; const make=()=> (window['z']?.string)(); label=make().parse('ready')</script>",
     ]) {
       expect(tavernIslandNeeds('zod', html), isTrue, reason: html);
     }
     expect(tavernIslandNeeds('zod', "<script>label=window['z']?.string()?.parse('ready') ?? 'unset'</script>"), isFalse);
+    expect(tavernIslandNeeds('zod', "<script type='text/plain'>const make=() => (window['z']?.string)()</script>"), isFalse);
     expect(tavernIslandNeeds('zod', "<script>const axis='z'; window[axis] ??= {string:()=>3}; label=window['z'].string()</script>"), isFalse);
   });
 
