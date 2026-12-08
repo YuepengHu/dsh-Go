@@ -1164,6 +1164,7 @@ ${lowPower ? tavernCalmJs : ''}
     var at=-1;for(var i=0;i<list.length;i++)if(list[i].fn===fn)at=i;
     if(at>=0&&!where)return {stop:function(){eventRemoveListener(n,fn);}};
     var h=at>=0?list.splice(at,1)[0]:{fn:fn,once:once,owner:listenerOwner()};
+    if(at<0&&h.owner&&h.owner._dshGlobalScope)h.frontScope=h.owner._dshGlobalScope;
     if(where==='first')list.unshift(h);else list.push(h);
     return {stop:function(){eventRemoveListener(n,fn);}};
   }
@@ -1183,6 +1184,7 @@ ${lowPower ? tavernCalmJs : ''}
     var hs=(on[k]||[]).slice();
     on[k]=(on[k]||[]).filter(function(h){return !h.once;});
     return Promise.all(hs.map(function(h){
+      if(h.frontScope&&h.frontScope.closed)return null;
       return new Promise(function(ok){ok(h.fn.apply(null,args));}).then(function(){return null;},function(e){return e||new Error('failed');});
     }));
   }
