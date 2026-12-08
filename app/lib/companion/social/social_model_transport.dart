@@ -41,7 +41,7 @@ SocialModel socialModel(Ref ref) {
           }
         },
       );
-      // A budget stop can still finish a JSON value; callers validate its fields.
+      // A budget stop can still finish a JSON value. Callers validate its fields.
       if (!reply.complete || (reply.terminal != 'complete' && reply.terminal != 'max_tokens')) {
         throw const SocialReplyUnavailable();
       }
