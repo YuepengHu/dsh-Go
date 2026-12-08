@@ -610,6 +610,7 @@ void main() {
 
   test('a withdrawn issuer keeps the request until an approved card can carry its refusal', () async {
     final invite = (await host.actions.createInvite())!;
+    final issuerId = host.id;
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('companion_identity_owner', 'next companion');
     await guest.publish();
@@ -617,13 +618,13 @@ void main() {
     await host.actions.sync();
     expect(host.state.card, isNull);
     expect(host.state.neighbors, isEmpty);
-    expect(worker.mail[host.id], hasLength(1));
+    expect(worker.mail[issuerId], hasLength(1));
     await host.publish();
     await host.actions.sync();
     await guest.actions.sync();
     expect(guest.state.neighbors, isEmpty);
     expect(guest.state.pendingPairs.single.refused, SocialFailure.inviteInvalid);
-    expect(worker.mail[host.id], isEmpty);
+    expect(worker.mail[issuerId], isEmpty);
   });
 
   test('a request that expires while POST is in flight returns no pending result', () async {

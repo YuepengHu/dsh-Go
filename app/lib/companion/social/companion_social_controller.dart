@@ -375,7 +375,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   }, forCurrentCompanion: true);
 
   @override
-  Future<SocialPendingPair?> acceptInvite(String text) => _ordered(() async {
+  Future<SocialPendingPair?> acceptInvite(String text) => _ordered<SocialPendingPair?>(() async {
     final epoch = _rosterEpoch;
     final from = _published();
     final code = SocialInviteCode.fromText(text);
