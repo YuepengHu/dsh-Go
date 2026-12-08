@@ -347,9 +347,14 @@ $preload
   function mark(m){return marks.push(typeof WeakRef==='function'?new WeakRef(m):{deref:function(){return m;}})-1;}
   function runIn(els){
     els.forEach(function(m){
+      var pass=m._dshScriptPass;
       [].slice.call(m.querySelectorAll('script')).forEach(function(old){
         running=running.then(function(){return new Promise(function(done){
-          if(!m.isConnected||!old.parentNode||inert(old)){done();return;}
+          if(!m.isConnected||!old.parentNode||inert(old)||pass!==m._dshScriptPass){done();return;}
+          if(!scriptSelected(m)&&m._dshSwipe){
+            // A later cache delivery can resume the remaining tags in DOM order.
+            m._dshScriptPass={waiting:true};waitingForSwipes=true;done();return;
+          }
           // MagVarUpdate is built in (Mvu): not fetched.
           if(isMvuSrc(old.getAttribute('src'))){old.remove();done();return;}
           var s=document.createElement('script');
@@ -367,6 +372,33 @@ $preload
     });
     // What the scripts drew, calmed too.
     if(lowPower)running.then(function(){dshCalm();});
+  }
+  var waitingForSwipes=false;
+  function scriptSelected(m){
+    var node=m.dataset.node,x=msgs[Number(m.getAttribute('mesid'))];
+    if(x&&x.ref&&x.ref.nodeId===node)return true;
+    // A known alternative has a floor even while the selected data is its sibling's.
+    var floor=floorOf(node);
+    if(floor>=0){
+      if(msgs[floor]&&msgs[floor].ref&&msgs[floor].ref.nodeId===node)return true;
+      m._dshSwipe=true;
+    }
+    return false;
+  }
+  function startMessageScripts(rows){
+    var missing=false;
+    rows.forEach(function(m){if(!scriptSelected(m))missing=true;});
+    if(loaded&&missing)reload();
+    var go=function(){runIn(rows);};return dsh.scripts.ready().then(go,go);
+  }
+  function resumeSwipeScripts(){
+    if(!waitingForSwipes)return;
+    waitingForSwipes=false;
+    for(var m=chat.firstElementChild;m;m=m.nextElementSibling){
+      if(!m._dshScriptPass||!m._dshScriptPass.waiting)continue;
+      if(!loaded||!scriptSelected(m)){waitingForSwipes=true;continue;}
+      m._dshScriptPass.waiting=false;runIn([m]);
+    }
   }
 $tavernOffscreenJs
 $tavernScopeJs
@@ -456,14 +488,14 @@ ${lowPower ? tavernCalmJs : ''}
       if(lowPower)dshCalm();
       lastList=list;
       if(loaded)renumber();
+      resumeSwipeScripts();
       // A newly drawn message's scripts run, once the page has the engine's
       // snapshot for their getters (or has been told it cannot).
       var scripted=fresh.filter(function(m){return m.querySelector('script');});
       if(runScripts&&scripted.length){
         // One the page's copy has not got yet (just written, its delivery
         // still on the way) is read afresh first, so its scripts find it.
-        if(loaded&&scripted.some(function(m){return floorOf(m.dataset.node)<0;}))reload();
-        var go=function(){runIn(scripted);};dsh.scripts.ready().then(go,go);
+        startMessageScripts(scripted);
       }
       // A reply that was being written is in: said once, by who (a screen
       // reader goes to it from there), not read out as it was written.
@@ -593,6 +625,7 @@ ${lowPower ? tavernCalmJs : ''}
         lastSeq=s.lastSeq||0;pathRev=s.pathRevision||null;loaded=true;
         renumber();
         var waiting=held;held=[];waiting.forEach(apply);
+        resumeSwipeScripts();
         // The library's presets, for getPreset by name, on the way.
         preloadPresets();
         // A held delivery that moved the path read the snapshot again: wait
@@ -616,7 +649,12 @@ ${lowPower ? tavernCalmJs : ''}
       if(d.kind==='press'){press(d.id);return;}
       if(d.kind!=='cache')return;
       // Not asked for yet: a snapshot taken later covers what was dropped.
-      if(!loaded){if(!loading&&held.length>=200)held=[];held.push(d);return;}
+      if(!loaded){
+        if(!loading&&held.length>=200)held=[];
+        held.push(d);
+        if(!loading&&waitingForSwipes)reload();
+        return;
+      }
       apply(d);
     },
     getVariables:getVariables,
@@ -763,7 +801,7 @@ ${lowPower ? tavernCalmJs : ''}
       sight.unwatch(m);fresh._dshIn=m._dshIn;sight.watch(fresh,m._dshTail);
       dshScope(fresh);
       if(lowPower)dshCalm(fresh);
-      if(runScripts&&fresh.querySelector('script')){var go=function(){runIn([fresh]);};return dsh.scripts.ready().then(go,go);}
+      if(runScripts&&fresh.querySelector('script'))return startMessageScripts([fresh]);
       return Promise.resolve();
     });
   }
