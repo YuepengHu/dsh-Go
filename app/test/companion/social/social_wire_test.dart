@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:dsh_app/companion/companion_state.dart' show companionLightClientProvider;
 import 'package:dsh_app/companion/social/social_models.dart';
+import 'package:dsh_app/diagnostics/redact.dart' show redactionMark;
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/usage/usage_stats.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -87,6 +88,55 @@ Matcher _failure(SocialFailure value) =>
     throwsA(isA<SocialException>().having((error) => error.failure, 'failure', value));
 
 void main() {
+  test('folding draft whitespace keeps ordinary prose and masks reconstructed contacts', () async {
+    const prose = {
+      'publicPersona': 'She folds paper.\nOne corner is blue.',
+      'tags': ['paper\nboats'],
+      'greetingLine': 'The kettle is warm.\nCome in.',
+      'ownerAlias': 'Tea\nFriend',
+    };
+    var response = <String, Object>{...prose};
+    var requests = 0;
+    final usage = _Usage();
+    final phone = _phone(usage, (_) async => _response(response, 10 * ++requests));
+    Future<SocialCard> draft() => phone
+        .read(socialCardDrafterProvider)
+        .draft(
+          base: _guest.copyWith(ownerAlias: ''),
+          persona: 'Folds paper boats.',
+          variant: 0,
+        );
+    final normal = await draft();
+    expect(normal.publicPersona, 'She folds paper. One corner is blue.');
+    expect(normal.tags.single, 'paper boats');
+    expect(normal.greetingLine, 'The kettle is warm. Come in.');
+    expect(normal.ownerAlias, 'Tea Friend');
+
+    final shown = <String>[];
+    // These are synthetic 555 numbers, separated before the public field is folded.
+    for (final (field, text) in [
+      ('publicPersona', 'Hi 202\n555\n0147'),
+      ('tags', 'Hi 202\t555\t0147'),
+      ('greetingLine', 'Hi 202\u00a0555\u00a00147'),
+      ('ownerAlias', 'Hi 202\n555\n0147'),
+    ]) {
+      response = {
+        ...prose,
+        field: field == 'tags' ? [text] : text,
+      };
+      final card = await draft();
+      shown.add(switch (field) {
+        'publicPersona' => card.publicPersona,
+        'tags' => card.tags.single,
+        'greetingLine' => card.greetingLine,
+        _ => card.ownerAlias,
+      });
+    }
+    expect(requests, 5);
+    expect(usage.receipts.map((r) => r.partial), List.filled(5, false));
+    expect(shown, everyElement('Hi $redactionMark'));
+  });
+
   test('the configured route sends one user message and settles one receipt per call', () async {
     final usage = _Usage();
     final bodies = <Map<String, dynamic>>[];
