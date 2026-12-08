@@ -1,6 +1,11 @@
 // Whale Island DNA derivation, GitHub star verification, and global SQLite DO
 // registry (src/whale-island-dna.ts, src/whale-island.ts).
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { createPublicKey, verify } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -453,6 +458,7 @@ describe('POST /api/island/claim and GET /api/island/stats', () => {
     expect(body1.schemaVersion).toBe(1);
     expect(body1.serialNo).toBe(1);
     expect(body1.githubId).toBe(101);
+    expect(body1).not.toHaveProperty('workerSignature');
     expect(body1.handle).toBe('alice');
     expect(body1.claimedAt).toBe(new Date(T0).toISOString());
     expect(body1.totalClaimed).toBe(1);
@@ -513,6 +519,46 @@ describe('POST /api/island/claim and GET /api/island/stats', () => {
     expect(statsJson).toEqual({ schemaVersion: 1, totalClaimed: 3 });
     expect(JSON.stringify(statsJson)).not.toContain('alice');
     expect(JSON.stringify(statsJson)).not.toContain(saltRow.value);
+  });
+
+  it('serves the generated public key and attests the original island on repeat claims', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'island-attest-'));
+    try {
+      const filename = join(dir, 'private.key');
+      const generator = fileURLToPath(new URL('../scripts/island-attest-key.mjs', import.meta.url));
+      const publicKey = execFileSync(process.execPath, [generator, filename], { encoding: 'utf8' }).trim();
+      const { env } = makeRegistryEnv();
+      const request = () => claimRequest('Bearer gho_owner');
+      vi.stubGlobal('fetch', mockGitHubFetcher({ userBody: { id: 459, login: 'keeper' } }));
+      const claim = async () => {
+        const res = await worker.fetch(request(), env, makeCtx().ctx);
+        expect(res.status).toBe(200);
+        return await res.json() as WhaleIslandClaimResponse;
+      };
+      const keyUrl = `${ORIGIN}/api/island/v1/attest-key`;
+      const unsigned = await claim();
+      expect(unsigned).not.toHaveProperty('workerSignature');
+      const absent = await worker.fetch(new Request(keyUrl), env, makeCtx().ctx);
+      expect(absent.status).toBe(404);
+      expect(await absent.json()).toEqual({ error: 'not_found' });
+
+      env.ISLAND_ATTEST_KEY = readFileSync(filename, 'utf8');
+      const res = await worker.fetch(new Request(keyUrl), env, makeCtx().ctx);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual({ keyId: 'island-v1', publicKey });
+      const { workerSignature, ...island } = await claim();
+      expect(island).toEqual(unsigned);
+      expect(workerSignature).toMatch(/^[A-Za-z0-9_-]{86}$/);
+      const key = createPublicKey({ key: { kty: 'OKP', crv: 'Ed25519', x: publicKey }, format: 'jwk' });
+      const authentic = (hash: string) => verify(null, Buffer.from(
+        `dsh.island.v1\n${island.serialNo}\n${island.githubId}\n${hash}`, 'utf8',
+      ), key, Buffer.from(workerSignature!, 'base64url'));
+      expect(authentic(island.dnaHash)).toBe(true);
+      const flipped = (Number.parseInt(island.dnaHash[0]!, 16) ^ 1).toString(16);
+      expect(authentic(flipped + island.dnaHash.slice(1))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('retries attempt 0..63 on DNA hash collision without skipping serial numbers', async () => {
