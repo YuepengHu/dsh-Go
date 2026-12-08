@@ -343,3 +343,28 @@ for (const movement of ['layout only', 'read earlier', 'return to bottom']) {
     });
   }
 }
+
+for (const returns of [false, true]) {
+  test('a reader may choose a new position between two clamps, then return = ' + returns, () => {
+    const p = setup(410);
+    p.w.scrollY = 3288;
+    p.fire('scroll');
+    p.resize(720);
+    p.w.dsh.stream('', null);
+    p.w.scrollY -= 2;
+    p.fire('scroll');
+    const chosen = p.w.scrollY;
+    p.resize(740);
+    assert.equal(p.w.scrollY, 3260);
+    if (returns) {
+      p.w.scrollY -= 20;
+      p.fire('scroll');
+      p.w.scrollY += p.gap();
+      p.fire('scroll');
+    }
+    p.commit();
+    if (returns) assert.equal(p.gap(), 0);
+    else assert.equal(p.w.scrollY, chosen);
+    assert.equal(p.listeners(), 0);
+  });
+}
