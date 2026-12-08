@@ -84,7 +84,10 @@ Variation $variant is for the writer only. Keep this number off the card.''';
 
 String _field(Object? value, int limit) {
   if (value is! String) throw const FormatException('text');
-  final oneLine = socialOutput(value).replaceAll(RegExp(r'\s+'), ' ').trim();
+  final clean = socialOutput(value);
+  final folded = clean.replaceAll(RegExp(r'\s+'), ' ');
+  // Folding can join contact fragments that were separate in the original text.
+  final oneLine = (folded == clean ? clean : socialOutput(folded)).trim();
   final shown = socialWrittenField(oneLine, limit);
   if (shown.isEmpty) throw const FormatException('empty text');
   return shown;
