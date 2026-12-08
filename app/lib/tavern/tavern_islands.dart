@@ -9,6 +9,8 @@
 import 'dart:convert';
 import 'dart:ui' show Color;
 
+import 'package:html/parser.dart' show parse;
+
 import 'tavern_components.dart';
 import 'tavern_page_perf.dart';
 
@@ -238,7 +240,29 @@ String _htmlOf(String segment) {
 /// Whether [html]'s scripts read the story or use 酒馆助手's interfaces (a
 /// status bar drawing its floor's variables, a notice by toastr): then its
 /// island is told the story and given them (tavern_island_story.dart).
-bool tavernIslandReadsStory(String html) => _readsStory.hasMatch(html);
+bool tavernIslandReadsStory(String html) => _readsStory.hasMatch(html) || _usesEventHelpers(html);
+
+// These names also occur in ordinary card text. Only code needs the story.
+final _eventHelper = RegExp(r'\bevent(?:MakeFirst|MakeLast|RemoveListener|Emit)\b');
+final _jsType = RegExp(
+  r'^(?:module|(?:text|application)/(?:x-)?(?:java|ecma)script|text/(?:javascript1\.[0-5]|jscript|livescript))$',
+  caseSensitive: false,
+);
+
+bool _usesEventHelpers(String html) {
+  if (!_eventHelper.hasMatch(html)) return false;
+  for (final el in parse(html).querySelectorAll('*')) {
+    if (el.localName == 'script' && !el.attributes.containsKey('src') && _eventHelper.hasMatch(el.text)) {
+      final language = el.attributes['language'] ?? '';
+      final type = (el.attributes['type'] ?? (language.isEmpty ? '' : 'text/$language')).trim();
+      if (type.isEmpty || _jsType.hasMatch(type)) return true;
+    }
+    if (el.attributes.entries.any((a) => a.key.toString().startsWith('on') && _eventHelper.hasMatch(a.value))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 final _readsStory = RegExp(
   r'(<script\b|\son[a-z]+\s*=)[\s\S]*\b(getVariables|getAllVariables|Mvu|getChatMessages|getCurrentMessageId|'
