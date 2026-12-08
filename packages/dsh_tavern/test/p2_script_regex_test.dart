@@ -7,6 +7,40 @@ import 'package:test/test.dart';
 import 'p2_script_generation_test_support.dart';
 
 void main() {
+  test('a settings-only update publishes the formatter engine choice to an open chat', () async {
+    final h = await generationFixture(allowModel: false);
+    h.bridge.attachHost(ScriptHost());
+    await h.engine.setSettings({
+      'globalRegexScripts': [_rule('/{{getvar::code}}/g', 'Y', extra: {'substituteRegex': 2})],
+    });
+    final character = await h.card('Decimal display');
+    final chat = await h.emptyChat(character);
+    final context = await h.context(chat, characterId: character);
+    await h.bridge.replaceVariables(context.id, scriptChat, {'code': 1.25});
+
+    Future<void> check(bool legacy) async {
+      final snapshot = await h.bridge.snapshot(context.id);
+      expect(snapshot.resourceRefs['legacyRegexMacros'], legacy);
+      final result = await h.bridge.formatAsTavernRegexedString(
+        context.id, '1.25 1x25', source: RegexPlacement.aiOutput, destination: RegexPhase.display,
+      );
+      expect(result.text, legacy ? 'Y Y' : 'Y 1x25');
+    }
+
+    Future<void> change(ScriptJson patch, bool legacy, {String? scope}) async {
+      final changed = h.bridge.watchEvents(chatId: chat).firstWhere((event) =>
+          event.contextId == context.id && event.dispatch.delta?.resourceRefs['legacyRegexMacros'] == legacy);
+      await h.engine.setSettings(patch, chatId: scope);
+      await changed;
+      await check(legacy);
+    }
+
+    await check(false);
+    await change({'experimental_macro_engine': false}, true);
+    await change({'macroEngine': 'modern'}, false, scope: chat);
+    await change({'macroEngine': 'legacy'}, true, scope: chat);
+  }, timeout: const Timeout(Duration(seconds: 15)));
+
   test('regex query preserves four source identities and source switches without deduplicating ST ids', () async {
     final h = await generationFixture(allowModel: false);
     await h.engine.setSettings({
