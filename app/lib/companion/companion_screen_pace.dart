@@ -178,6 +178,19 @@ class CompanionScreenPace {
     r'(?:(?:这(?:个|一|条)?|该|本场(?:的)?)?(?:比分|赛果|说法|消息)|这)'
     r'(?:(?:并)?不(?:属)?实|有误|(?:是|为|属于)(?:误报|误传))$',
   );
+  // A later question or retraction can refer to the most recently stated
+  // score. Clock readings and counts in the crowd do not change its subject.
+  static bool _statesAnotherScore(String clause) {
+    for (final score in _scoreBoundary.allMatches(clause)) {
+      final lead = clause.substring(0, score.start).trimRight();
+      if (_scoringTeam.hasMatch(lead) || _scoreLabelAtEnd.hasMatch(lead) ||
+          _scoreResult.hasMatch(clause.substring(score.end).trim())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   static final _actual = RegExp('^(?:(?:射门[$_scoreNumerals]+次)?(?:但(?:是)?|却|实际(?:上)?|后来|随后))+');
   static final _totalWords = RegExp(r'^(?:最终|最后|已(?:经)?|一共|总共|共|只|仅|才|合计|总计)*$');
   static final _missed = RegExp(r'^(?:并|还)?(?:没(?:有)?|未(?:能)?|差(?:一)?点|险些)$');
@@ -201,18 +214,20 @@ class CompanionScreenPace {
     final untilStop = afterDegree.split(_sentenceEnd).first;
     final following = untilStop.split(_clauseBreak);
     if (!_scoreResult.hasMatch(following.first.trim())) return null;
+    final nextScore = following.indexWhere(_statesAnotherScore, 1);
+    final currentScore = nextScore < 0 ? following : following.take(nextScore);
     final punctuation = _sentenceEnd.firstMatch(afterDegree)?[0];
-    if ((punctuation == '?' || punctuation == '？') &&
+    if (nextScore < 0 && (punctuation == '?' || punctuation == '？') &&
         (following.length == 1 || _scoreConfirmation.hasMatch(following.last.trim()))) {
       return null;
     }
     final scoringTeam = scoring[2];
     String? period(String? name) => name != null && _wholeMatch.hasMatch(name) ? null : name;
     final scoringPeriod = period(scoring[3] ?? scoring[1]);
-    final sentence = intro + text.substring(score.start).split(_sentenceEnd).first;
+    final sentence = intro + text.substring(score.start, score.end + '十分'.length) + currentScore.join('，');
     final adjacentIntro = clauses.length > 2 ? clauses.sublist(clauses.length - 3).join('，') : intro;
     if (_reportIntro.hasMatch(adjacentIntro) ||
-        following.skip(1).any((clause) => _retractedScore.hasMatch(clause.trim()))) {
+        currentScore.skip(1).any((clause) => _retractedScore.hasMatch(clause.trim()))) {
       return null;
     }
     final shorter = _scoreValue(score[2]!);
@@ -343,8 +358,11 @@ class CompanionScreenPace {
 
   // Only a score label licenses dropping display padding or separator spaces.
   // A clock or duration with the same printed digits keeps its existing meaning.
+  static const _scoreLabelText = '(?:比分|[记计]分牌)(?:仍然|依然|目前|现在|已经|还是|仍|还)?'
+      '(?:显示|写着|上是|上|为|是)?$_scoreSpace[:：]?$_scoreSpace';
+  static final _scoreLabelAtEnd = RegExp('$_scoreLabelText\$', unicode: true);
   static final _labeledScore = RegExp(
-    '((?:比分|[记计]分牌)(?:仍然|依然|目前|现在|已经|还是|仍|还)?(?:显示|写着|上是|上|为|是)?$_scoreSpace[:：]?$_scoreSpace)'
+    '($_scoreLabelText)'
     '([0-9]+)$_scoreSpace[:：]$_scoreSpace([0-9]+)(?![0-9:.：])',
     unicode: true,
   );
