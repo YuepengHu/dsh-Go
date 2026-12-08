@@ -27,7 +27,12 @@ async function open({publishWrites=false}={}) {
   const db = new Map([...ids,'X'].map(k => [k,make(k)]));
   const versions = new Map([...db.keys()].map(k => [k,1]));
   const calls = [], snapshots = [], reads = [];
-  const row = {dataset:{node:'A'},isConnected:true,classList:{contains:k=>k==='mes'}};
+  // The rendered row can still have its old mesid after a native path change.
+  const row = {
+    dataset: {node:'A'}, isConnected: true,
+    getAttribute: name => name === 'mesid' ? '2' : null,
+    classList: {contains: name => name === 'mes'},
+  };
   const event = {target:{parentNode:row}};
   const msgs = () => ids.map((k,i)=>({messageId:i,ref:ref(k),role:'assistant',message:k,
     data:copy(db.get(k)),swipes:[{ref:ref(k),text:k,data:copy(db.get(k))}]}));
@@ -81,7 +86,7 @@ async function open({publishWrites=false}={}) {
     section('  var vars={},msgs=[],loading=null;', '  // getChatMessages(range'),
     section('  var renames={', '  // Events (酒馆助手'),
     section('  function floorOf(', '  function getLastMessageId('),
-    section('  function callerMessage(){', '  function getIframeName('), owner,
+    section('  // The message the caller is in:', '  function getIframeName('), owner,
     'return {api:dsh.scripts, current:{',
     section('    getCurrentMvuData:function()', '    // The engine reads'), '}};',
   ].join('\n');
