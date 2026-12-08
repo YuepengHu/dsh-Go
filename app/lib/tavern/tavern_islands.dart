@@ -63,7 +63,9 @@ const _module = r'''(?<![@.\w$])import\b\s*[\w${*'"(]|\bMvu\b|waitGlobalInitiali
 // Any member of a bare `z` (z.object, z.coerce.number, z.infer…), or the global
 // one by name (window.z); not another object's `x.z.`, nor `$z`.
 final _wantsZod = RegExp(
-  r'(?<![\w$.])z\s*\.\s*[A-Za-z_$]|\b(?:window|globalThis|self)\s*\.\s*z\b|'
+  r'''(?<![\w$.])z\s*(?:\??\.\s*[A-Za-z_$]|(?:\?\.\s*)?\[\s*["'][A-Za-z_$])|'''
+  r'\b(?:window|globalThis|self)\s*\.\s*z\b|'
+  r'''(?<![\w$.])(?:window|globalThis|self)\s*(?:\?\.\s*z\b|(?:\?\.\s*)?\[\s*(?:"z"|'z')\s*\])|'''
   '$_module',
 );
 final _wantsYaml = RegExp('\\bYAML\\b|$_module');
