@@ -45,6 +45,8 @@ void main() {
     ('one damaged source', [a], {first: a, second: 17}, {}, false),
     ('one damaged Host name', [a, null], {first: a, second: b}, {}, true),
     ('missing Host directory', null, {first: a, second: b}, {}, true),
+    ('one listed Host contradicts a proven second Host', [a], {first: a, second: b}, {}, true),
+    ('one listed Host contradicts a persisted source conflict', [a], {first: a, second: ''}, {}, false),
     ('unreadable uncertainty flag', [a], {first: a, second: ''}, {'uncertain': 'unknown'}, false),
   ]) {
     test('cold screen routing preserves independently proven originals: $name', () async {
