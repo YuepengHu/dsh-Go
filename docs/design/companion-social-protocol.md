@@ -4,16 +4,16 @@ App 连接 `https://go.chimneys.ai`。名片是公开数据，信箱存放加密
 
 ## HTTP 接口
 
-下表用 `/fish` 代表 `/api/fish/v1/{fishId}`。成功的写入和确认均返回 204 空响应。
+下表用 `/fish` 代表 `/api/fish/v1/{fishId}`。/fish 下的 PUT、DELETE 和 POST 成功时返回 204 空响应。
 
 | 方法与路径 | 身份 | 请求与成功回包 |
 | --- | --- | --- |
 | PUT /fish/card | 本鱼签名 | 上传整张自签名片 |
 | GET /fish/card | 公开 | 200 名片，或 404 `not_found`。两种响应都带 `public, max-age=60` |
-| DELETE /fish/card | 本鱼签名 | 撤下名片，收件箱继续存在 |
+| DELETE /fish/card | 本鱼签名 | 空正文。撤下名片，收件箱继续存在 |
 | POST /fish/mail | 匿名可投 | 正文为原始非空密文字节，每封至多 8 KiB |
-| GET /fish/mail | 本鱼签名 | `{"frames":[{"id":"…","at":1796630400000,"body":"…"}]}`。按收到时间升序；同毫秒按写入顺序，body 为无填充 base64url |
-| POST /fish/mail/ack | 本鱼签名 | `{"ids":["…"]}`。删除列出的帧，已经删除的 ID 可用新签名再次确认 |
+| GET /fish/mail | 本鱼签名 | `{"frames":[{"id":"…","at":1796630400000,"body":"…"}]}`。请求体为空。按收到时间升序；同毫秒按写入顺序，body 为无填充 base64url |
+| POST /fish/mail/ack | 本鱼签名 | `{"ids":["…"]}`。ACK 请求体至多 4 MiB。删除列出的帧，已经删除的 ID 可用新签名再次确认 |
 | POST /api/ocean/v1/pulse | 匿名 | 空正文。返回 `{"online":n,"today":n,"at":ms}` |
 | GET /api/ocean/v1/pulse | 公开 | 同样的计数，`public, max-age=15` |
 | POST /api/island/claim | GitHub Bearer | 已有认领协议。配置密钥时向原回包加入 `workerSignature`，同一账户可重领补签 |
@@ -61,7 +61,7 @@ App 用发行时固定的公钥验证。handle 及伙伴展示名不在岛屿签
 
 ## 计数、限额与错误
 
-online 计入从当前快照时间向前 5 分钟（含边界）出现过的本日设备，today 计入该日所有去重设备。两项都由同一份快照产生。设备码来自 StatsSalt 的当日随机盐及地址分组和 User-Agent 的 HMAC；盐不可用时只读取人数。共享同一公网地址和 UA 的手机可能合并，跨天的码不能直接比较。
+online 计入从当前快照时间向前 5 分钟（含边界）出现过的本日设备，today 计入该日所有去重设备。两项都由同一份快照产生。权威对象以持久化的最近快照时间为下界；壁钟回拨时，返回的 at 暂停在这个下界，旧日设备码不进入新日账本。当壁钟追上后继续向前。这也适用于对象从存储中重启。客户端可能在午夜后读到仍在 15 秒鲜活期内的上一日 GET 响应，显示“今日”前可用 at 判日。设备码来自 StatsSalt 的当日随机盐及地址分组和 User-Agent 的 HMAC；盐不可用时只读取人数。共享同一公网地址和 UA 的手机可能合并，跨天的码不能直接比较。
 
 | 操作 | 配置 | 范围 |
 | --- | --- | --- |
@@ -89,10 +89,21 @@ online 计入从当前快照时间向前 5 分钟（含边界）出现过的本�
 1. 合并配置时保留 v1–v3，按序应用 v4 OceanPulse 和 v5 BlindMailbox、FishMailQuota 的 SQLite DO 迁移。绑定分别为 OCEAN_PULSE、BLIND_MAILBOX、FISH_MAIL_QUOTA；保留既有 STATS_SALT 与 WHALE_ISLAND_REGISTRY。新限流命名空间是 42005。静态资源的 run_worker_first 包含 /api/* 和 /f。
 2. 在 services/share-worker 中运行下列命令生成签章密钥。参数是仓库外、尚未存在的文件。工具打印公钥，私钥保存为无填充 base64url 编码的 PKCS#8 DER 文件。将公钥交给 App 发行方。
 3. 按现有部署流程使用实际账号和 QUOTA 配置；scripts/cloudflare.sh 的 wrangler_config 会保留新增的 DO 和限流条目。部署后可按现有凭据流程用 wrangler secret put ISLAND_ATTEST_KEY 从私钥文件读取；不配置时，原有认领仍可使用。GET attest-key 的 publicKey 应与工具输出一致。
-4. 本地 Node 依赖按锁安装。先从仓库根运行回放页生成，再进入 Worker 目录运行 build、typecheck、test。启动本地 wrangler dev 后，在 packages/dsh_remote 中准备 Dart 依赖并执行演练脚本。演练通过 HTTP 生成两份独立身份、托管名片、双向 Noise 投递、验签解封、ack 和隐身。
+4. 本地 Node 依赖按锁安装。先从仓库根运行回放页生成，再进入 Worker 目录运行 build、typecheck、test。启动本地 wrangler dev 后，在 packages/dsh_remote 中准备 Dart 依赖并执行演练脚本。演练先在本地生成两份独立身份，通过 HTTP 托管名片、双向投递密文、收信、ack 和隐身。Noise 加解密和验签都在客户端完成。
 
 ```sh
+mkdir -p "$HOME/keys"
 node scripts/island-attest-key.mjs "$HOME/keys/whale-island-v1.pk8"
+```
+
+从 Worker 目录使用部署方既有凭据导入密钥，例如下列命令在 Bash 子 shell 中使用项目生成的临时账号配置。CF_TOKEN_FILE 指向既有部署凭据文件。
+
+```sh
+(
+  source scripts/cloudflare.sh
+  wrangler_config
+  wr secret put ISLAND_ATTEST_KEY < "$HOME/keys/whale-island-v1.pk8"
+)
 ```
 
 ```sh
