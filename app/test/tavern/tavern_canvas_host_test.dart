@@ -36,6 +36,18 @@ void main() {
     expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
   });
 
+  test('the canvas opens a message menu only on a single long press', () async {
+    final dir = Directory.systemTemp.createTempSync('dsh-canvas-menu-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final page = File('${dir.path}/page.html')..writeAsStringSync(_canvas());
+    final result = await Process.run(
+      'node',
+      ['--test', 'test/tavern/support/canvas_menu_test.mjs'],
+      environment: {'DSH_CANVAS_PAGE': page.path},
+    );
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+  });
+
   test("on the canvas: after the helpers, the preset delivered through it, ST's places made by the first script", () {
     final page = _canvas();
     expect(page, contains(tavernCanvasHostJs));
