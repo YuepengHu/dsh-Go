@@ -3,37 +3,40 @@ package io.github.ccch1mneyyy.dsh_app.companion
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.SharedPreferences
-import android.test.AndroidTestCase
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.util.TimeZone
 
-@Suppress("DEPRECATION")
-class NoticeStatisticsTest : AndroidTestCase() {
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], manifest = Config.NONE)
+class NoticeStatisticsTest {
     private lateinit var isolated: Context
     private lateinit var prefs: SharedPreferences
     private lateinit var originalZone: TimeZone
     private val east = TimeZone.getTimeZone("GMT+12:00")
     private val west = TimeZone.getTimeZone("GMT-12:00")
 
-    override fun setUp() {
-        super.setUp()
+    @Before fun setUp() {
         originalZone = TimeZone.getDefault()
-        isolated = object : ContextWrapper(context) {
+        isolated = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
             override fun getSharedPreferences(name: String, mode: Int): SharedPreferences =
                 baseContext.getSharedPreferences("notice_date_test_$name", mode)
         }
         prefs = isolated.getSharedPreferences("companion_notice_counts", Context.MODE_PRIVATE)
     }
 
-    override fun tearDown() {
-        try {
-            TimeZone.setDefault(originalZone)
-            assertTrue(prefs.edit().clear().commit())
-        } finally {
-            super.tearDown()
-        }
+    @After fun tearDown() {
+        TimeZone.setDefault(originalZone)
+        assertTrue(prefs.edit().clear().commit())
     }
 
     private fun startDay(): LocalDate {
@@ -42,7 +45,7 @@ class NoticeStatisticsTest : AndroidTestCase() {
         return LocalDate.now()
     }
 
-    fun testARecentPackageReturnsWhenTheLocalDateIsCorrected() {
+    @Test fun testARecentPackageReturnsWhenTheLocalDateIsCorrected() {
         val older = "example.earlier"
         val latest = "example.today"
         fun read(stats: NoticeStatistics) = stats.recent() to stats.status()
@@ -80,7 +83,7 @@ class NoticeStatisticsTest : AndroidTestCase() {
         fail("The local date changed in both observations")
     }
 
-    fun testReplayingAnActivePostInAnotherZoneDoesNotCountItTwice() {
+    @Test fun testReplayingAnActivePostInAnotherZoneDoesNotCountItTwice() {
         val pkg = "example.calendar"
         repeat(2) {
             val day = startDay()
@@ -107,6 +110,29 @@ class NoticeStatisticsTest : AndroidTestCase() {
             assertEquals(twice, before)
             assertEquals("both original posts, including the one still active", listOf(twice, twice),
                 listOf(restored, reopened))
+            return
+        }
+        fail("The local date changed in both observations")
+    }
+
+    @Test fun anOlderFirstRecoveryAndAnotherPackageAreStillCounted() {
+        repeat(2) {
+            val day = startDay()
+            val posted = System.currentTimeMillis()
+            if (Instant.ofEpochMilli(posted - 1).atZone(ZoneId.systemDefault()).toLocalDate() != day) return@repeat
+            val stats = NoticeStatistics(isolated)
+            stats.observed("example.chat", posted, replay = false)
+
+            TimeZone.setDefault(west)
+            val cold = NoticeStatistics(isolated)
+            cold.observed("example.chat", posted, replay = true)
+            cold.observed("example.chat", posted - 1, replay = true)
+            cold.observed("example.mail", posted, replay = true)
+            TimeZone.setDefault(east)
+            val restored = NoticeStatistics(isolated).recent()
+            if (LocalDate.now() != day) return@repeat
+
+            assertEquals(mapOf("example.chat" to 2, "example.mail" to 1), restored)
             return
         }
         fail("The local date changed in both observations")
