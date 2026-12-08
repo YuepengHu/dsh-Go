@@ -37,6 +37,7 @@ Future<void> _mount(
   Stream<TavernIslandStory> Function() stories, {
   String html = _html,
   bool noScripts = false,
+  ValueNotifier<String>? words,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
@@ -55,12 +56,16 @@ Future<void> _mount(
       ],
       child: MaterialApp(
         home: Scaffold(
-          body: TavernIslandMessage(
-            chatId: 'chat',
-            nodeId: 'reply',
-            text: _text,
-            name: 'Speaker',
-            user: false,
+          body: ValueListenableBuilder<String>(
+            valueListenable: words ?? const AlwaysStoppedAnimation(_text),
+            builder: (context, text, child) => TavernIslandMessage(
+              chatId: 'chat',
+              nodeId: 'reply',
+              text: text,
+              name: 'Speaker',
+              user: false,
+              child: child!,
+            ),
             child: TavernHtmlIsland(html: html),
           ),
         ),
@@ -195,6 +200,59 @@ void main() {
     });
   }
 
+  testWidgets('late height from an earlier island cannot consume a recovered story', (tester) async {
+    final first = _StoryFeed();
+    final next = _StoryFeed();
+    final words = ValueNotifier(_text);
+    final held = Completer<void>();
+    try {
+      final own = _story(current: true);
+      TavernIslandStory withChat(int count) =>
+          TavernIslandStory(floors: own.floors, last: own.last, chat: {'count': count});
+      var reads = 0;
+      first.controller.add(withChat(7));
+      await _mount(tester, () => ++reads == 1 ? first.controller.stream : next.controller.stream, words: words);
+      final controller = platform.controllers.single;
+      final old = controller.documents.single;
+      final recovered = controller.scripts.where((js) => js.contains('dshStoryUpdate(') && js.contains('"chat":{"count":9}'));
+      controller.height(48);
+      controller.holdSetup = held;
+      words.value = 'Corrected narration outside the same HTML block.';
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+      expect(controller.holdSetup, isNull);
+      expect(controller.documents, [old]);
+      controller.height(72);
+      controller.post('72'); // A card can also report a bare size.
+
+      first.controller.addError(StateError('Temporary story read failure'));
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.text(appL10n.commonRetry));
+      await tester.pump();
+      expect(reads, 2);
+      next.controller.add(withChat(9));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(controller.documents, [old]);
+      expect(recovered, isEmpty, reason: 'The old document is still installed.');
+
+      held.complete();
+      await tester.pumpAndSettle();
+      expect(controller.documents, hasLength(2));
+      expect(_loadedStory(controller.documents.last)['chat'], {'count': 7});
+      controller.height(48);
+      await tester.pumpAndSettle();
+      expect(recovered, hasLength(1));
+      expect(platform.controllers.single, same(controller));
+    } finally {
+      if (!held.isCompleted) held.complete();
+      await _unmount(tester, [first, next]);
+      words.dispose();
+    }
+  });
+
   testWidgets('ordinary HTML and the no-scripts choice do not wait for a story', (tester) async {
     for (final noScripts in [false, true]) {
       try {
@@ -275,7 +333,14 @@ class _Controller extends PlatformWebViewController {
   final scripts = <String>[];
   late JavaScriptChannelParams channel;
 
-  void height(int value) => channel.onMessageReceived(JavaScriptMessage(message: '$value'));
+  Completer<void>? holdSetup;
+
+  void post(String text) => channel.onMessageReceived(JavaScriptMessage(message: text));
+
+  void height(int value) {
+    final page = RegExp(r'window\.dshIslandPage=(\d+)').firstMatch(documents.last);
+    post(page == null ? '$value' : jsonEncode({'type': 'height', 'page': int.parse(page[1]!), 'height': value}));
+  }
 
   @override
   Future<void> loadHtmlString(String html, {String? baseUrl}) async {
@@ -284,7 +349,11 @@ class _Controller extends PlatformWebViewController {
   }
 
   @override
-  Future<void> setJavaScriptMode(JavaScriptMode javaScriptMode) async {}
+  Future<void> setJavaScriptMode(JavaScriptMode javaScriptMode) async {
+    final hold = holdSetup;
+    holdSetup = null;
+    if (hold != null) await hold.future;
+  }
 
   @override
   Future<void> setBackgroundColor(Color color) async {}
