@@ -6774,7 +6774,7 @@
   "porchFailRateLimited": "Too many tries — rest a bit",
   "porchFailVisit": "She turned back halfway; try again a little later",
   "porchPairWaiting": "Sent to {fish}",
-  "porchPairWaitingBody": "They'll answer the next time they open DSH Go. You can close this; they'll appear under Neighbors once it's done.",
+  "porchPairWaitingBody": "They'll answer next time they open DSH Go, then show up under Neighbors",
   "porchPairRefused": "That didn't go through",
   "porchPairRefusedInvalid": "They didn't recognize this code — ask your friend for a new one",
   "porchPairScanAgain": "Scan another",

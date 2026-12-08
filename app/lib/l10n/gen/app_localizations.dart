@@ -40761,7 +40761,7 @@ abstract class L10n {
   /// No description provided for @porchPairWaitingBody.
   ///
   /// In zh, this message translates to:
-  /// **'等对方打开 DSH Go 就会回你。可以先关掉这里，结成了会出现在邻居里。'**
+  /// **'对方打开 DSH Go 就会回应，结成了会出现在邻居里'**
   String get porchPairWaitingBody;
 
   /// No description provided for @porchPairRefused.

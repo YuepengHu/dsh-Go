@@ -23399,8 +23399,7 @@ class L10nEn extends L10n {
   }
 
   @override
-  String get porchPairWaitingBody =>
-      'They\'ll answer the next time they open DSH Go. You can close this; they\'ll appear under Neighbors once it\'s done.';
+  String get porchPairWaitingBody => 'They\'ll answer next time they open DSH Go, then show up under Neighbors';
 
   @override
   String get porchPairRefused => 'That didn\'t go through';

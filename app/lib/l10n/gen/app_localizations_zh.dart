@@ -22200,7 +22200,7 @@ class L10nZh extends L10n {
   }
 
   @override
-  String get porchPairWaitingBody => '等对方打开 DSH Go 就会回你。可以先关掉这里，结成了会出现在邻居里。';
+  String get porchPairWaitingBody => '对方打开 DSH Go 就会回应，结成了会出现在邻居里';
 
   @override
   String get porchPairRefused => '没结成';
