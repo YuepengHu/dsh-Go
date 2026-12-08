@@ -1941,8 +1941,10 @@ void main() {
     });
   }
 
-  for (final savedTime in [20, 1000]) {
-    test('an invalid legacy reply leaves later words behind the live callback (stored time: $savedTime)', () {
+  for (final (savedTime, damagedTable) in [
+    (20, null), (1000, null), (20, 'shown_screen_lines'), (1000, 'confirmed_host_replies'),
+  ]) {
+    test('an invalid legacy reply leaves later words behind the live callback (stored time: $savedTime, damaged index: $damagedTable)', () {
       final first = say('user::one', '灯在哪里？', role: 'user');
       final second = say('user::two', '船呢？', role: 'user');
       final rev = store.archive['control_revision'] as int;
@@ -1993,6 +1995,9 @@ void main() {
       side.execute('DROP TABLE original_receipt_order');
       expect(side.select('PRAGMA integrity_check').single.values.single, 'ok');
       side.close();
+      if (damagedTable != null) {
+        damageUsagePage(path, 'sqlite_autoindex_${damagedTable}_1');
+      }
       now = start + 20;
       store.submitMessage(
         id: 'reply:user::two:two',
