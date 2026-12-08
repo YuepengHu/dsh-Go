@@ -21,6 +21,13 @@ void main() {
     });
   }
 
+  test('canvas keeps earlier button attributes when a blank line splits the title', () {
+    const source = 'Pick <button class="choice" title="3 > 2\n\ncontinued">one</button>.';
+    final button = parseFragment(tavernStoryHtml(source)).querySelector('button.choice');
+    expect(button, isNotNull);
+    expect(button!.text, 'one');
+  });
+
   test('canvas keeps quoted prose breaks outside the tag', () {
     const source = '> Pick <button\n> class="choice">one</button>\n> *Next*';
     final p = parseFragment(tavernStoryHtml(source)).querySelector('blockquote p')!;
