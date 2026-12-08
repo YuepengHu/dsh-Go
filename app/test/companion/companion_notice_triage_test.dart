@@ -275,6 +275,9 @@ void main() {
         }
         ledger.close();
         ledger = CompanionNoticeRate.open(folder.path);
+        expect(ledger.reserve(seen, ['waiting']), isFalse);
+        ledger.close();
+        ledger = CompanionNoticeRate.open(folder.path);
         expect(ledger.availableAt(seen), seen.add(wait).millisecondsSinceEpoch);
         expect(ledger.reserve(seen.add(wait).subtract(const Duration(milliseconds: 1)), ['unrelated']), isFalse);
         ledger.close();
@@ -297,8 +300,11 @@ void main() {
       expect(ledger.reserve(old, ['same']), isTrue);
       ledger.close();
       ledger = CompanionNoticeRate.open(folder.path);
-      expect(ledger.cooldowns(seen)['same'], ready.millisecondsSinceEpoch);
-      expect(ledger.reserve(seen, ['same']), isFalse);
+      expect(ledger.reserve(seen, ['new-key', 'same']), isFalse);
+      ledger.close();
+      ledger = CompanionNoticeRate.open(folder.path);
+      expect(ledger.cooldowns(seen.add(const Duration(seconds: 30)))['same'], ready.millisecondsSinceEpoch);
+      expect(ledger.reserve(seen, ['new-key']), isTrue);
       expect(ledger.reserve(seen, ['unrelated']), isTrue);
       ledger.close();
       ledger = CompanionNoticeRate.open(folder.path);
