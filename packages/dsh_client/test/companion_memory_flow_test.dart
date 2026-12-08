@@ -2822,6 +2822,41 @@ void main() {
       }
     }
 
+    test('an idle reader postpones isolation but keeps the later Host journal pending', () async {
+      final row = delivery(), snapshot = hostSnapshot(row, [hostReceipt(id: 'waiting-for-peer')]);
+      expect(store.deferHostChatUsage(archiveId: store.archiveId, deliveryId: row['id']! as String,
+          snapshot: snapshot, observedAtMs: now), isTrue);
+      final legacy = File('${store.databasePath}.screen-usage.sqlite');
+      final side = sqlite3.open(legacy.path);
+      side.execute('CREATE TABLE observed_host_usage(checksum TEXT, archive_id TEXT, delivery_id TEXT, snapshot TEXT, observed_at_ms INTEGER)');
+      side.close();
+      final existing = legacy.readAsBytesSync();
+      final peer = await Process.start(Platform.resolvedExecutable,
+          ['run', 'test/support/idle_journal_reader.dart', legacy.path]);
+      final diagnostics = peer.stderr.transform(utf8.decoder).join();
+      try {
+        expect(await peer.stdout.transform(utf8.decoder).transform(const LineSplitter()).first
+            .timeout(const Duration(seconds: 20)), 'ready');
+        // The peer already completed its SQLite read. Damage the header between owners.
+        existing[0] ^= 0xff;
+        legacy.writeAsBytesSync(existing, flush: true);
+        reopen();
+        expect(store.requests(), isEmpty);
+        expect(store.hasPendingHostChatUsage, isTrue, reason: 'the legacy reader can release a waiting Host receipt');
+      } finally {
+        await peer.stdin.close();
+        final status = await peer.exitCode.timeout(const Duration(seconds: 10), onTimeout: () {
+          peer.kill(ProcessSignal.sigkill);
+          return peer.exitCode;
+        });
+        expect(status, 0, reason: await diagnostics);
+      }
+      expect(store.retryDeferredHostChatUsage(), isTrue);
+      expect(store.requests().map((r) => r['receipt_id']), ['waiting-for-peer']);
+      expect(store.hasPendingHostChatUsage, isFalse);
+    }, skip: Platform.isLinux ? false : 'Uses a visible Linux reader handle');
+
+
     for (final wording in [true, false]) {
       test('a settled background receipt can retire a damaged index (wording: $wording)', () {
         const provider = 'local', model = 'tiny';
