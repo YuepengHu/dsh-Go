@@ -136,7 +136,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     if (!recoverOriginals) return;
     if (usageFailure case final error?) {
       if (const [SqlError.SQLITE_BUSY, SqlError.SQLITE_LOCKED, SqlError.SQLITE_FULL].contains(error.resultCode)) {
-        _originalRecoveryFailure = _hasNewTranscriptOriginal(deferIfLocked: true,
+        _originalRecoveryFailure = _hasNewTranscriptOriginal(verifyReceipts: true,
             throughId: throughId, pendingEarlierScreenIds: pendingEarlierScreenIds) ? error : null;
         return;
       }
