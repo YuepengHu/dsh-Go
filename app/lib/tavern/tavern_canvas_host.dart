@@ -100,14 +100,23 @@ const tavernCanvasHostJs = r'''
   // press there clicks it here. A panel the script opens then is its own,
   // over this page. Made when the first script runs.
   var stHost=null,pressSeq=0,pressSent='[]';
-  var pressable='button,[role=button],.menu_button,.qr--button,.list-group-item,[onclick]';
+  var buttonClasses=['menu_button','qr--button','list-group-item'];
+  var pressable='button,[role=button],.'+buttonClasses.join(',.')+',[onclick]';
+  function hasButtonClass(value){
+    return (value||'').split(/[ \t\n\f\r]+/).some(function(k){return buttonClasses.indexOf(k)>=0;});
+  }
   function hostAnchors(){
     if(stHost)return;
     stHost=document.createElement('div');stHost.id='dsh-st-host';stHost.style.setProperty('display','none','important');
     stHost.innerHTML='<div id="send_form"><div id="qr--bar"><div class="qr--buttons"></div></div></div><div id="extensionsMenu"></div>';
     document.body.appendChild(stHost);
-    new MutationObserver(tellPressable).observe(stHost,{
-      childList:true,subtree:true,characterData:true,
+    new MutationObserver(function(records){
+      // Active and hover classes do not change which buttons the composer shows.
+      if(records.some(function(r){
+        return r.attributeName!=='class'||hasButtonClass(r.oldValue)!==hasButtonClass(r.target.getAttribute('class'));
+      }))tellPressable();
+    }).observe(stHost,{
+      childList:true,subtree:true,characterData:true,attributeOldValue:true,
       attributeFilter:['title','aria-label','role','class','onclick']
     });
   }
