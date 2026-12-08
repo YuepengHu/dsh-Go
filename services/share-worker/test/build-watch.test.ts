@@ -10,13 +10,14 @@ it('preserves generated Worker source mtimes on an unchanged Wrangler rebuild', 
   const copy = mkdtempSync(join(tmpdir(), 'share-build-watch-'));
   try {
     const worker = 'services/share-worker';
+    const generated = join(repo, worker, 'src/generated');
     for (const path of [
       'app/tool/pet-pack.rules.json', 'app/lib/pets/pet_unicode_data.g.dart', 'site/home/dist/index.html',
       ...['src', 'scripts', 'package.json', 'package-lock.json', 'tsconfig.json'].map(p => worker + '/' + p),
     ]) {
       const dest = join(copy, path);
       mkdirSync(dirname(dest), { recursive: true });
-      cpSync(join(repo, path), dest, { recursive: true });
+      cpSync(join(repo, path), dest, { recursive: true, dereference: true, filter: source => source !== generated });
     }
     const build = () => execFileSync(process.execPath, ['scripts/build-site.mjs'], {
       cwd: join(copy, worker),
