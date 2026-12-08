@@ -1,6 +1,7 @@
 // Start wrangler dev in services/share-worker, then from packages/dsh_remote:
 //   dart pub get
 //   dart --packages=.dart_tool/package_config.json ../../services/share-worker/scripts/fish-mail-e2e.dart [origin]
+// Retry an incomplete cleanup with the same command and --cleanup <recovery.json>.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -11,6 +12,7 @@ import 'package:dsh_remote/dsh_remote.dart'
     show NoiseIkSession, NoiseRole, X25519KeyPair;
 
 typedef Json = Map<String, dynamic>;
+typedef _SigningIdentity = ({String id, SimpleKeyPair signing});
 
 final _ed = Ed25519();
 String _b64(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
@@ -111,6 +113,88 @@ class _Fish {
       );
 }
 
+Uri _origin(String value) {
+  final uri = Uri.parse(value);
+  _check(
+    (uri.scheme == 'http' || uri.scheme == 'https') && uri.host.isNotEmpty,
+    'origin must be an HTTP(S) URL',
+  );
+  return uri;
+}
+
+Future<File> _saveRecovery(Uri origin, List<_Fish> fish) async {
+  final directory = await Directory.systemTemp.createTemp('dsh-fish-smoke-');
+  try {
+    // Windows inherits the user's temp directory ACL; use a private per-user
+    // TEMP there. On POSIX restrict both modes before writing any seed bytes.
+    if (!Platform.isWindows) {
+      final result = await Process.run('chmod', ['700', directory.path]);
+      _check(result.exitCode == 0, 'could not restrict recovery directory');
+    }
+    final temporary = File.fromUri(directory.uri.resolve('recovery.tmp'));
+    await temporary.create(exclusive: true);
+    if (!Platform.isWindows) {
+      final result = await Process.run('chmod', ['600', temporary.path]);
+      _check(result.exitCode == 0, 'could not restrict recovery file');
+    }
+    final identities = await Future.wait(
+      fish.map(
+        (f) async => {
+          'fishId': f.id,
+          'signingKey': f.card['signingKey'],
+          'seed': _b64(await f.signing.extractPrivateKeyBytes()),
+        },
+      ),
+    );
+    await temporary.writeAsString(
+      jsonEncode({
+        'version': 1,
+        'origin': origin.toString(),
+        'identities': identities,
+      }),
+      flush: true,
+    );
+    return await temporary.rename(
+      File.fromUri(directory.uri.resolve('recovery.json')).path,
+    );
+  } catch (_) {
+    await directory.delete(recursive: true);
+    rethrow;
+  }
+}
+
+Future<({Uri origin, List<_SigningIdentity> identities})> _loadRecovery(
+  File file,
+) async {
+  final identities = <_SigningIdentity>[];
+  try {
+    final data = jsonDecode(await file.readAsString()) as Json;
+    final origin = _origin(data['origin'] as String);
+    final entries = data['identities'] as List;
+    _check(data['version'] == 1 && entries.length == 2, 'recovery format');
+    for (final entry in entries) {
+      final seed = _bytes(entry['seed'] as String);
+      _check(seed.length == 32, 'recovery seed length');
+      final signing = await _ed.newKeyPairFromSeed(seed);
+      final public = await signing.extractPublicKey();
+      final id = _fishId(public.bytes);
+      identities.add((id: id, signing: signing));
+      _check(
+        entry['fishId'] == id && entry['signingKey'] == _b64(public.bytes),
+        'recovery identity mismatch',
+      );
+    }
+    _check(identities[0].id != identities[1].id, 'recovery identities overlap');
+    return (origin: origin, identities: identities);
+  } catch (_) {
+    for (final identity in identities) {
+      identity.signing.destroy();
+    }
+    // JSON/base64 FormatException includes its source: never echo that source.
+    throw const FormatException('recovery file is invalid or unreadable');
+  }
+}
+
 Future<void> _verifyCard(Json card, String expectedId) async {
   final payload = Map<String, dynamic>.from(card);
   final sig = _bytes(payload.remove('signature') as String);
@@ -143,7 +227,7 @@ class _Mailbox {
     String method,
     String fishId,
     String action, {
-    _Fish? signer,
+    SimpleKeyPair? signer,
     List<int> body = const [],
     int expected = 204,
   }) async {
@@ -159,8 +243,11 @@ class _Mailbox {
       lastTime = time;
       final message =
           'dsh.fish.req.v1\n$method\n${uri.path}\n$time\n${hashes.sha256.convert(body)}';
-      final sig = await _ed.sign(utf8.encode(message), keyPair: signer.signing);
-      req.headers.set('X-Fish-Key', signer.card['signingKey']);
+      final sig = await _ed.sign(utf8.encode(message), keyPair: signer);
+      req.headers.set(
+        'X-Fish-Key',
+        _b64((await signer.extractPublicKey()).bytes),
+      );
       req.headers.set('X-Fish-Time', time);
       req.headers.set('X-Fish-Sig', _b64(sig.bytes));
     }
@@ -182,31 +269,31 @@ class _Mailbox {
     return text.isEmpty ? null : jsonDecode(text);
   }
 
-  Future<List<String>> cleanup(_Fish fish) async {
+  Future<List<String>> cleanup(String fishId, SimpleKeyPair signing) async {
     final failures = <String>[];
     Future<void> attempt(String step, Future<void> Function() action) async {
       try {
         await action();
       } catch (error) {
-        failures.add('${fish.id} $step: $error');
+        failures.add('$fishId $step: $error');
       }
     }
 
     await attempt('acknowledge remaining mail', () async {
       final inbox = await request(
         'GET',
-        fish.id,
+        fishId,
         'mail',
-        signer: fish,
+        signer: signing,
         expected: 200,
       );
       final frames = inbox['frames'] as List;
       if (frames.isNotEmpty) {
         await request(
           'POST',
-          fish.id,
+          fishId,
           'mail/ack',
-          signer: fish,
+          signer: signing,
           body: utf8.encode(
             jsonEncode({'ids': frames.map((frame) => frame['id']).toList()}),
           ),
@@ -216,18 +303,18 @@ class _Mailbox {
     await attempt('verify empty mailbox', () async {
       final inbox = await request(
         'GET',
-        fish.id,
+        fishId,
         'mail',
-        signer: fish,
+        signer: signing,
         expected: 200,
       );
       _check((inbox['frames'] as List).isEmpty, 'mail remains after cleanup');
     });
     await attempt('delete card', () async {
-      await request('DELETE', fish.id, 'card', signer: fish);
+      await request('DELETE', fishId, 'card', signer: signing);
     });
     await attempt('verify missing card', () async {
-      await request('GET', fish.id, 'card', expected: 404);
+      await request('GET', fishId, 'card', expected: 404);
     });
     return failures;
   }
@@ -262,7 +349,7 @@ class _Mailbox {
       'GET',
       recipient.id,
       'mail',
-      signer: recipient,
+      signer: recipient.signing,
       expected: 200,
     );
     final frames = inbox['frames'] as List;
@@ -295,7 +382,7 @@ class _Mailbox {
       'POST',
       recipient.id,
       'mail/ack',
-      signer: recipient,
+      signer: recipient.signing,
       body: utf8.encode(
         jsonEncode({
           'ids': [frame['id']],
@@ -306,7 +393,7 @@ class _Mailbox {
       'GET',
       recipient.id,
       'mail',
-      signer: recipient,
+      signer: recipient.signing,
       expected: 200,
     );
     _check(
@@ -316,21 +403,67 @@ class _Mailbox {
   }
 }
 
+Future<void> _finishCleanup(
+  _Mailbox api,
+  List<_SigningIdentity> identities,
+  File recovery,
+) async {
+  final results = await Future.wait(
+    identities.map((identity) => api.cleanup(identity.id, identity.signing)),
+  );
+  final failures = results.expand((result) => result).toList();
+  if (failures.isEmpty) {
+    try {
+      await recovery.delete();
+    } catch (error) {
+      failures.add('remove recovery file: $error');
+    }
+  }
+  if (failures.isNotEmpty) {
+    stderr.writeln('cleanup incomplete:\n${failures.join('\n')}');
+    stderr.writeln('retry cleanup with --cleanup ${jsonEncode(recovery.path)}');
+    exitCode = 1;
+  }
+}
+
 Future<void> main(List<String> args) async {
-  if (args.length > 1)
-    throw ArgumentError('usage: fish-mail-e2e.dart [origin]');
+  if (args.length == 2 && args.first == '--cleanup') {
+    final file = File(args[1]);
+    final recovered = await _loadRecovery(file);
+    final api = _Mailbox(recovered.origin);
+    try {
+      await _finishCleanup(api, recovered.identities, file);
+    } finally {
+      for (final identity in recovered.identities) {
+        identity.signing.destroy();
+      }
+      api.client.close(force: true);
+    }
+    if (exitCode == 0) {
+      stdout.writeln('ok - 原身份的邮箱已清空，名片均返回 404，恢复文件已删除');
+    }
+    return;
+  }
+  if (args.length > 1 || (args.isNotEmpty && args.first == '--cleanup')) {
+    throw ArgumentError(
+      'usage: fish-mail-e2e.dart [origin] | --cleanup <recovery.json>',
+    );
+  }
   final api = _Mailbox(
-    Uri.parse(args.isEmpty ? 'http://127.0.0.1:8787' : args.single),
+    _origin(args.isEmpty ? 'http://127.0.0.1:8787' : args.single),
   );
   final fish = await Future.wait([_Fish.create('小汐'), _Fish.create('泡泡')]);
+  File? recovery;
   try {
+    recovery = await _saveRecovery(api.origin, fish);
+    stderr.writeln('recovery file: ${recovery.path}');
     final cards = <Json>[];
     for (final f in fish) {
       await api.request(
         'PUT',
         f.id,
         'card',
-        signer: f,
+        signer: f.signing,
         body: utf8.encode(jsonEncode(f.card)),
       );
       final card =
@@ -348,11 +481,12 @@ Future<void> main(List<String> args) async {
     stdout.writeln('ok - 双向 Noise IK 投信、解密、发送者校验、ack 与空箱复读');
   } finally {
     try {
-      final results = await Future.wait(fish.map(api.cleanup));
-      final failures = results.expand((result) => result).toList();
-      if (failures.isNotEmpty) {
-        stderr.writeln('cleanup incomplete:\n${failures.join('\n')}');
-        exitCode = 1;
+      if (recovery != null) {
+        await _finishCleanup(
+          api,
+          fish.map((f) => (id: f.id, signing: f.signing)).toList(),
+          recovery,
+        );
       }
     } finally {
       for (final f in fish) {
