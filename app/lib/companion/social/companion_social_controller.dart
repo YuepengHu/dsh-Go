@@ -52,6 +52,8 @@ class RealCompanionSocialController extends CompanionSocialController {
   int _revision = -1;
   (int, int, int, int)? _day;
   bool _drafting = false;
+  int _draftTicket = 0;
+  Future<void>? _pendingDraft;
   SocialOuting? _outing;
   VisitPostcard? _homecoming;
   SocialFailure? _visitFailure;
@@ -66,8 +68,9 @@ class RealCompanionSocialController extends CompanionSocialController {
       // Invalidate work captured by the previous companion immediately. The
       // hosting queue serializes this withdrawal with an earlier in-flight PUT.
       _outing = null;
+      _cancelDraft();
       unawaited(_local(_applyHosting).catchError((Object _) {}));
-      unawaited(_ordered(_draftRosterIfNeeded).catchError((Object _) {}));
+      unawaited(_local(_draftRosterIfNeeded).catchError((Object _) {}));
     });
     scheduleMicrotask(_backgroundSync);
     return const CompanionSocialState();
@@ -149,16 +152,17 @@ class RealCompanionSocialController extends CompanionSocialController {
     final now = _now.toLocal();
     final day = (now.year, now.month, now.day, now.timeZoneOffset.inMinutes);
     final revision = _db.revision;
+    final pending = _db.pendingHosting != null;
     if (_revision != revision || day != _day) {
       _saved = _db.snapshot(now);
       _revision = revision;
       _day = day;
-    } else if (state.drafting == _drafting && state.outing == _outing &&
+    } else if (state.hostingPending == pending && state.drafting == _drafting && state.outing == _outing &&
         state.homecoming == _homecoming && state.visitFailure == _visitFailure) {
       return;
     }
     final s = _saved!;
-    state = CompanionSocialState(ready: true, card: s.card, draft: s.draft,
+    state = CompanionSocialState(ready: true, card: s.card, hostingPending: pending, draft: s.draft,
       neighbors: s.neighbors, postcards: s.postcards, pace: s.pace, hidden: s.hidden,
       sharePulse: s.sharePulse, drafting: _drafting, outing: _outing,
       homecoming: _homecoming, visitFailure: _visitFailure);
@@ -178,13 +182,26 @@ class RealCompanionSocialController extends CompanionSocialController {
   SignedSocialCard _published() => _own ?? (throw const SocialException(SocialFailure.inviteInvalid));
 
   @override
-  Future<void> draftCard() => _ordered(_draft);
+  Future<void> draftCard() => _local(_startDraft);
 
-  Future<void> _draftRosterIfNeeded() async {
-    if (_rosterKey != null && _db.needsRosterDraft) await _draft();
+  void _cancelDraft() {
+    _draftTicket++;
+    _pendingDraft = null;
+    _drafting = false;
   }
 
-  Future<void> _draft() async {
+  Future<void> _startDraft() {
+    final ticket = ++_draftTicket;
+    return _pendingDraft = _draft(ticket).whenComplete(() {
+      if (_draftTicket == ticket) _pendingDraft = null;
+    });
+  }
+
+  Future<void> _draftRosterIfNeeded() async {
+    if (_rosterKey != null && _db.needsRosterDraft) await (_pendingDraft ?? _startDraft());
+  }
+
+  Future<void> _draft(int ticket) async {
     if (_rosterKey == null && _db.rosterGeneration > 0) throw const SocialException(SocialFailure.inviteInvalid);
     final epoch = _rosterEpoch;
     _drafting = true;
@@ -204,14 +221,17 @@ class RealCompanionSocialController extends CompanionSocialController {
       final persona = socialPublicText(ref.read(companionPersonaProvider).custom);
       final card = await _model(drafter).draft(base: base, persona: persona, variant: _db.nextDraftVariant());
       _checkLive(epoch);
+      if (ticket != _draftTicket) throw const SocialException(SocialFailure.inviteInvalid);
       _db.saveDraft(SocialCard(fishId: base.fishId, fishName: socialPublicText(name.isEmpty ? card.fishName : name),
         ownerAlias: socialPublicText(card.ownerAlias), githubLogin: alias, publicPersona: socialPublicText(card.publicPersona),
         tags: card.tags.map(socialPublicText).toList(), greetingLine: socialPublicText(card.greetingLine)));
     } on UnimplementedError {
       throw const SocialException(SocialFailure.noModel);
     } finally {
-      _drafting = false;
-      _render();
+      if (ticket == _draftTicket) {
+        _drafting = false;
+        _render();
+      }
     }
   }
 
@@ -253,6 +273,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       }
     }
     _db.savePublished(signed.card, signed.json, updates: updates);
+    _cancelDraft();
     _own = signed;
     _render();
     await _applyHosting();
@@ -281,6 +302,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     }
     _checkLive();
     _db.hostingApplied(rev);
+    _render();
   }
 
   @override
@@ -329,7 +351,13 @@ class RealCompanionSocialController extends CompanionSocialController {
       orElse: () => throw const SocialException(SocialFailure.neighborGone));
 
   @override
-  Future<void> sync() => _syncing ??= _ordered(() async {
+  Future<void> sync() async {
+    final poll = _syncing ??= _ordered(_poll).whenComplete(() => _syncing = null);
+    await poll;
+    if (ref.mounted) await _local(_draftRosterIfNeeded);
+  }
+
+  Future<void> _poll() async {
     _render();
     // A full outbound mailbox must not prevent this phone from receiving.
     SocialException? pending;
@@ -337,12 +365,6 @@ class RealCompanionSocialController extends CompanionSocialController {
       await _applyHosting();
     } on SocialException catch (e) {
       pending = e;
-    }
-    // A missing local model does not delay fetching and acknowledging mail.
-    try {
-      await _draftRosterIfNeeded();
-    } on SocialException catch (e) {
-      pending ??= e;
     }
     final first = await _drainOutbox();
     pending ??= first;
@@ -358,7 +380,7 @@ class RealCompanionSocialController extends CompanionSocialController {
         continue;
       }
       _checkLive();
-      if (await _receive(mail)) ack.add(item.id);
+      if (_receive(mail)) ack.add(item.id);
     }
     _render();
     await _client.ackMail(_self, ack);
@@ -369,7 +391,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     }
     if (pending != null) throw pending;
     await _autoVisit();
-  }).whenComplete(() => _syncing = null);
+  }
 
   Future<SocialException?> _drainOutbox() async {
     SocialException? first;
@@ -390,7 +412,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     return first;
   }
 
-  Future<bool> _receive(SocialMail mail) async {
+  bool _receive(SocialMail mail) {
     final from = mail.from;
     final id = from.card.fishId;
     final self = _own;
@@ -403,16 +425,18 @@ class RealCompanionSocialController extends CompanionSocialController {
       _db.redeemInvite(mail.body['token']! as String, from.card, from.json, _now, reply);
       return true;
     }
+    if (mail.kind == 'pair_ok') _db.confirmStagedPair(from.card, from.json);
     if (_db.neighborWire(id) == null) return true;
     _db.updateNeighbor(from.card, from.json);
     if (mail.kind != 'postcard') return true;
-    // Leave this frame on the relay during a change of host. The next
-    // confirmed host card supplies the local journal's host projection.
-    if (self == null) return false;
+    // The relay does not carry a host-card version. While a fresh outfit is
+    // awaiting approval, use only the prior local projection for the journal.
+    final journalHost = self?.card ?? _db.journalHost;
+    if (journalHost == null) return false;
     final body = mail.body;
     final lines = body['transcript']! as List;
     _db.receivePostcard(VisitPostcard(id: body['id']! as String, kind: PostcardKind.received,
-      guest: from.card, host: self.card, at: DateTime.fromMillisecondsSinceEpoch(body['at']! as int),
+      guest: from.card, host: journalHost, at: DateTime.fromMillisecondsSinceEpoch(body['at']! as int),
       report: body['reportForHostOwner']! as String, guestGift: body['guestGift']! as String,
       hostGift: body['hostGift']! as String, transcript: [
         for (final line in lines) VisitLine(VisitSpeaker.values.byName(line['speaker'] as String), line['text'] as String),
