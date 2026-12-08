@@ -46,8 +46,8 @@ function canvas() {
   vm.runInContext(script, w);
   return {
     w, writes, read: () => structuredClone(data),
-    change(notify, nextPreset = preset) {
-      data = { ...data, description: 'Saved elsewhere' };
+    change(notify, nextPreset = preset, description = 'Saved elsewhere') {
+      data = { ...data, description };
       version++;
       preset = nextPreset;
       if (notify) w.dsh.scripts.deliver({ kind: 'cache', seq: ++sequence, delta: {
@@ -97,6 +97,27 @@ test('an updater started by a preset-change listener reads the delivered card', 
   await edit;
   assert.equal(read().creator, 'Saved elsewhere');
   assert.equal(read().description, 'Saved elsewhere');
+});
+
+test('two held resource changes give each listener the card from its own notification', async () => {
+  const { w, read, change } = canvas();
+  const seen = [], edits = [];
+  w.eventOn('OAI_PRESET_CHANGED_AFTER', () => {
+    edits.push(w.updateCharacterWith('keeper', card => {
+      seen.push(card.description);
+      card.creator = card.description;
+    }));
+  });
+  const ready = w.dsh.scripts.ready();
+  change(true, 'B', 'First change');
+  change(true, 'C', 'Second change');
+  await ready;
+  const settled = await Promise.allSettled(edits);
+  assert.deepEqual(seen, ['First change', 'Second change']);
+  assert.deepEqual(settled.map(x => x.status), ['rejected', 'fulfilled']);
+  assert.equal(settled[0].reason.code, 'revisionConflict');
+  assert.equal(read().creator, 'Second change');
+  assert.equal(read().description, 'Second change');
 });
 
 test('an early updater reads the versioned card before its first write', async () => {
