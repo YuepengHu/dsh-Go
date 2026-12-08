@@ -100,3 +100,25 @@ test('an uncontended updater can edit its input in place', async () => {
   assert.equal(lists.A[0].replaceString, 'edited body');
   assert.deepEqual(lists.B, [rule('heading'), rule('status')]);
 });
+
+test('an update started by a preset-change listener never copies the previous preset into the new one', async () => {
+  const { w, lists, select } = await canvas();
+  let result;
+  w.eventOn('OAI_PRESET_CHANGED_AFTER', () => {
+    result = w.updateTavernRegexesWith(list => list, { type: 'preset' }).catch(error => {
+      assert.equal(error.code, 'revisionConflict');
+    });
+  });
+  select('B', true);
+  assert.ok(result);
+  await result;
+  assert.deepEqual(lists.B.map(raw => raw.id), ['heading', 'status']);
+});
+
+test('an explicit replacement still writes the current preset', async () => {
+  const { w, lists, select } = await canvas();
+  select('B', true);
+  await w.replaceTavernRegexes([{ id: 'new', script_name: 'New', find_regex: '/line/g' }], { type: 'preset' });
+  assert.deepEqual(lists.B.map(raw => raw.id), ['new']);
+  assert.deepEqual(lists.A, [rule('body')]);
+});
