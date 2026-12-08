@@ -250,7 +250,7 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
   Future<SocialInvite?>? _invite;
   final _paste = TextEditingController();
   bool _busy = false;
-  SocialNeighbor? _paired;
+  String? _pairedFishId;
 
   @override
   void dispose() {
@@ -266,21 +266,25 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
   Future<void> _accept(String text) async {
     if (_busy || text.trim().isEmpty) return;
     setState(() => _busy = true);
-    final neighbor = await runPorchAction(
+    final pending = await runPorchAction(
       context,
       () => ref.read(companionSocialProvider.notifier).acceptInvite(text.trim()),
     );
     if (!mounted) return;
     setState(() {
       _busy = false;
-      _paired = neighbor;
+      _pairedFishId = pending?.card.fishId;
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final paired = _paired;
+    final paired = ref
+        .watch(companionSocialProvider)
+        .neighbors
+        .where((n) => n.card.fishId == _pairedFishId)
+        .firstOrNull;
     final Widget body;
     if (paired != null) {
       body = _Paired(neighbor: paired);

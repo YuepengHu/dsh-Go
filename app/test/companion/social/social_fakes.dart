@@ -19,6 +19,7 @@ class FakeSocialController extends CompanionSocialController {
     bool clearDraft = false,
     bool? drafting,
     List<SocialNeighbor>? neighbors,
+    List<SocialPendingPair>? pendingPairs,
     List<VisitPostcard>? postcards,
     SocialOuting? outing,
     bool clearOuting = false,
@@ -33,6 +34,7 @@ class FakeSocialController extends CompanionSocialController {
     draft: clearDraft ? null : draft ?? state.draft,
     drafting: drafting ?? state.drafting,
     neighbors: neighbors ?? state.neighbors,
+    pendingPairs: pendingPairs ?? state.pendingPairs,
     postcards: postcards ?? state.postcards,
     outing: clearOuting ? null : outing ?? state.outing,
     homecoming: clearHomecoming ? null : homecoming ?? state.homecoming,
@@ -62,10 +64,15 @@ class FakeSocialController extends CompanionSocialController {
   );
 
   @override
-  Future<SocialNeighbor> acceptInvite(String text) async {
-    final neighbor = sampleNeighbors.first;
-    state = _with(neighbors: [...state.neighbors, neighbor]);
-    return neighbor;
+  Future<SocialPendingPair> acceptInvite(String text) async {
+    final pending = SocialPendingPair(card: sampleNeighbors.first.card, sentAt: DateTime.now());
+    state = _with(pendingPairs: [...state.pendingPairs, pending]);
+    return pending;
+  }
+
+  @override
+  Future<void> dismissPendingPair(String fishId) async {
+    state = _with(pendingPairs: state.pendingPairs.where((p) => p.card.fishId != fishId).toList());
   }
 
   @override

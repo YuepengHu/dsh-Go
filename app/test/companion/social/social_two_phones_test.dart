@@ -290,9 +290,13 @@ void main() {
     expect(invite.expiresAt.difference(worker.now), const Duration(minutes: 30));
     final accepted = (await guest.actions.acceptInvite(invite.link.toString()))!;
     expect(accepted.card.fishId, host.id);
-    expect(guest.state.neighbors.single.card.fishId, host.id);
+    expect(guest.state.neighbors, isEmpty);
+    expect(guest.state.pendingPairs.single.card.fishId, host.id);
     await host.actions.sync();
+    expect(guest.state.neighbors, isEmpty);
     await guest.actions.sync();
+    expect(guest.state.neighbors.single.card.fishId, host.id);
+    expect(guest.state.pendingPairs, isEmpty);
     expect(host.state.neighbors.single.card.fishId, guest.id);
     return invite;
   }
@@ -578,14 +582,121 @@ void main() {
     expect(guest.runner.calls.map((v) => v.host), [other.id, host.id]);
   });
 
-  test('the issuer spends no token delivered at the thirty-minute expiry boundary', () async {
+  test('an expired code is refused and a fresh code pairs both phones after confirmation', () async {
     final invite = (await host.actions.createInvite())!;
     await guest.actions.acceptInvite(invite.link.toString());
     worker.advance(invite.expiresAt.difference(worker.now));
     await host.actions.sync();
     expect(host.state.neighbors, isEmpty);
     expect(worker.mail[host.id], isEmpty);
-    expect(worker.mail[guest.id], isEmpty);
+    expect(worker.mail[guest.id], hasLength(1));
+    await guest.actions.sync();
+    expect(guest.state.neighbors, isEmpty);
+    expect(guest.state.pendingPairs.single.refused, SocialFailure.inviteExpired);
+    guest.restart();
+    await guest.actions.sync();
+    expect(guest.state.pendingPairs.single.refused, SocialFailure.inviteExpired);
+
+    final fresh = (await host.actions.createInvite())!;
+    await guest.actions.acceptInvite(fresh.link.toString());
+    expect(guest.state.pendingPairs.single.refused, isNull);
+    expect(guest.state.neighbors, isEmpty);
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(guest.state.neighbors.single.card.fishId, host.id);
+    expect(host.state.neighbors.single.card.fishId, guest.id);
+    expect(guest.state.pendingPairs, isEmpty);
+  });
+
+  test('an old confirmation cannot complete a replacement request to the same neighbor', () async {
+    final old = (await host.actions.createInvite())!;
+    await guest.actions.acceptInvite(old.link.toString());
+    await host.actions.sync();
+    final fresh = (await host.actions.createInvite())!;
+    await guest.actions.acceptInvite(fresh.link.toString());
+    await guest.actions.sync();
+    expect(guest.state.neighbors, isEmpty);
+    expect(guest.state.pendingPairs.single.refused, isNull);
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(guest.state.neighbors.single.card.fishId, host.id);
+    expect(guest.state.pendingPairs, isEmpty);
+  });
+
+  test('an old refusal cannot reject a replacement request to the same neighbor', () async {
+    final old = (await host.actions.createInvite())!;
+    await guest.actions.acceptInvite(old.link.toString());
+    worker.advance(const Duration(minutes: 30));
+    await host.actions.sync();
+    final fresh = (await host.actions.createInvite())!;
+    await guest.actions.acceptInvite(fresh.link.toString());
+    await guest.actions.sync();
+    expect(guest.state.neighbors, isEmpty);
+    expect(guest.state.pendingPairs.single.refused, isNull);
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(guest.state.neighbors.single.card.fishId, host.id);
+  });
+
+  test('a duplicate accepted request keeps the confirmation outcome after both phones restart', () async {
+    worker.duplicateNextPostFor = host.id;
+    final invite = (await host.actions.createInvite())!;
+    await guest.actions.acceptInvite(invite.link.toString());
+    host.restart();
+    guest.restart();
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(host.state.neighbors.single.card.fishId, guest.id);
+    expect(guest.state.neighbors.single.card.fishId, host.id);
+    expect(guest.state.pendingPairs, isEmpty);
+  });
+
+  test('a token used by another phone is refused and its notice survives until dismissed', () async {
+    final other = _Phone(worker, '先来的邻居');
+    addTearDown(other.dispose);
+    await other.publish();
+    final invite = (await host.actions.createInvite())!;
+    await other.actions.acceptInvite(invite.link.toString());
+    await host.actions.sync();
+    await other.actions.sync();
+    await guest.actions.acceptInvite(invite.link.toString());
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(guest.state.neighbors, isEmpty);
+    expect(guest.state.pendingPairs.single.refused, SocialFailure.inviteUsed);
+    worker.advance(const Duration(days: 2));
+    guest.restart();
+    await guest.actions.sync();
+    expect(guest.state.pendingPairs.single.refused, SocialFailure.inviteUsed);
+    await guest.actions.dismissPendingPair(host.id);
+    expect(guest.state.pendingPairs, isEmpty);
+    guest.restart();
+    await guest.actions.sync();
+    expect(guest.state.pendingPairs, isEmpty);
+  });
+
+  test('a pending request expires at twenty-four hours and ignores its delayed confirmation', () async {
+    final invite = (await host.actions.createInvite())!;
+    await guest.actions.acceptInvite(invite.link.toString());
+    final sentAt = guest.state.pendingPairs.single.sentAt;
+    await host.actions.sync();
+    final delayed = worker.mail[guest.id]!.toList();
+    worker.mail[guest.id]!.clear();
+    worker.advance(const Duration(hours: 23, minutes: 59, seconds: 59));
+    await guest.actions.sync();
+    expect(guest.state.pendingPairs.single.sentAt, sentAt);
+    await guest.actions.acceptInvite(invite.link.toString());
+    expect(guest.state.pendingPairs.single.sentAt, sentAt);
+    expect(worker.mail[host.id], isEmpty);
+    worker.advance(const Duration(seconds: 1));
+    await guest.actions.sync();
+    expect(guest.state.pendingPairs, isEmpty);
+    worker.mail[guest.id]!.addAll(delayed);
+    await guest.actions.sync();
+    expect(guest.state.neighbors, isEmpty);
+    guest.restart();
+    await guest.actions.sync();
+    expect(guest.state.pendingPairs, isEmpty);
   });
 
   test('an accepted pair POST with a lost response recovers after a restart', () async {
