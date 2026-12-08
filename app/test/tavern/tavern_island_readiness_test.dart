@@ -86,6 +86,41 @@ void main() {
     addTearDown(() => WebViewPlatform.instance = previous ?? _UnavailableWebViewPlatform());
   });
 
+  testWidgets('a card rename keeps the current island document', (tester) async {
+    final feed = _StoryFeed();
+    TavernIslandStory story(String? card, {String speaker = 'Speaker'}) => TavernIslandStory(
+      floors: const {'reply': (floor: 2, data: <String, Object?>{})},
+      last: (floor: 2, data: const {}),
+      chat: const {},
+      characterName: speaker,
+      cardName: card,
+    );
+
+    Future<void> publish(TavernIslandStory next) async {
+      feed.controller.add(next);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+    }
+
+    try {
+      feed.controller.add(story(null));
+      await _mount(tester, () => feed.controller.stream);
+      final controller = platform.controllers.single;
+      expect(_loadedStory(controller.documents.single)['name2'], 'Speaker');
+
+      for (final card in ['First', 'Second', 'Speaker', '', null]) {
+        await publish(story(card));
+        expect(controller.documents.length, 1, reason: 'Updating the card name to $card');
+      }
+      await publish(story(null, speaker: 'Other speaker'));
+      expect(controller.documents, hasLength(2));
+      expect(_loadedStory(controller.documents.last)['name2'], 'Other speaker');
+    } finally {
+      await _unmount(tester, [feed]);
+    }
+  });
+
   testWidgets('an old ready story does not load a page before its own floor arrives', (tester) async {
     final stories = _StoryFeed();
     try {
