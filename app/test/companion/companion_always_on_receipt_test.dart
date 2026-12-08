@@ -1332,6 +1332,7 @@ void main() {
       await finished.future.timeout(const Duration(seconds: 5));
       await pumpEventQueue();
       expect(modelCalls, 1);
+      expect(memory.store.requests().where((row) => row['category'] == 'chat'), hasLength(1));
       final completed = bubbles.where((bubble) => bubble.text.contains(answer)).toList();
       expect(completed, isNotEmpty);
       final firstShown = completed.first;
@@ -1361,6 +1362,7 @@ void main() {
 
       // Opening her floating chat again: the screen line is part of the conversation.
       final callsBeforeOpening = modelCalls;
+      final requestIdsBeforeOpening = memory.store.requests().map((row) => row['id']).toSet();
       final opened = Completer<Object?>();
       await messenger.handlePlatformMessage(
         overlayChannel.name,
@@ -1372,7 +1374,7 @@ void main() {
       expect(recent, [('user', '你在吗'), ('assistant', answer), ('assistant', _line)]);
       expect(recent[1].$2, firstShown.text);
       expect(modelCalls, callsBeforeOpening);
-      expect(memory.store.requests().where((row) => row['category'] == 'chat'), hasLength(1));
+      expect(memory.store.requests().map((row) => row['id']).toSet(), requestIdsBeforeOpening);
     } finally {
       agent.removeListener(onFinished);
       owner.close();
