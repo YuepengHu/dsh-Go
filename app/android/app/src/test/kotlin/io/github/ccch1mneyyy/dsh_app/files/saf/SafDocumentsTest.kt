@@ -37,12 +37,17 @@ class SafDocumentsTest {
         })
     }
 
-    private class Handle(private val identity: SafStat, var bytes: ByteArray) : SafFileHandle {
+    private class Handle(
+        private val identity: SafStat,
+        var bytes: ByteArray,
+        override val canReadPrefix: Boolean = true,
+    ) : SafFileHandle {
         var mode = identity.permissionBits
         var truncations = 0
         var closed = 0
         override fun stat() = identity.copy(mode = 0x8000 or mode, size = bytes.size.toLong())
         override fun readAt(offset: Long, data: ByteArray, size: Int): Int {
+            check(canReadPrefix) { "This handle has no prefix reader" }
             if (offset >= bytes.size) return 0
             val count = minOf(size, bytes.size - offset.toInt())
             bytes.copyInto(data, 0, offset.toInt(), offset.toInt() + count)
@@ -61,9 +66,9 @@ class SafDocumentsTest {
         override fun close() { closed++ }
     }
 
-    private fun handle(file: File, expected: SafStat) = Handle(posix.lstat(file)!!.also {
+    private fun handle(file: File, expected: SafStat, canReadPrefix: Boolean = true) = Handle(posix.lstat(file)!!.also {
         assertTrue(expected.sameNode(it))
-    }, file.readBytes())
+    }, file.readBytes(), canReadPrefix)
 
     @Test fun rootsFollowIndependentGatesAndCreateWorkspaceAfterRootInstallation() {
         val absent = File(temp.root, "new/runtime/rootfs")
@@ -245,6 +250,48 @@ class SafDocumentsTest {
         }
         assertEquals(0, revoked.truncations)
         assertEquals(1, revoked.closed)
+    }
+
+    @Test fun writableExecutablePathsRequirePrefixCapabilityBeforeAnyTruncation() {
+        val source = file("usr/bin/tool", "existing header")
+        maintenance(true)
+        for (mode in SafOpenMode.entries.filter { it.writable }) {
+            lateinit var opened: Handle
+            assertThrows(FileNotFoundException::class.java) {
+                documents.open("rootfs:/usr/bin/tool", mode.wire, all) { target, actualMode, expected ->
+                    assertEquals(source, target)
+                    assertEquals(mode, actualMode)
+                    handle(target, expected, canReadPrefix = false).also { opened = it }
+                }
+            }
+            assertEquals("mode ${mode.wire}", 0, opened.truncations)
+            assertEquals("mode ${mode.wire}", 1, opened.closed)
+            assertEquals("existing header", String(opened.bytes))
+        }
+        assertEquals("existing header", source.readText())
+    }
+
+    @Test fun nameBasedLibrariesAndOrdinaryWorkspaceWritesNeedNoPrefixCapability() {
+        maintenance(true)
+        for ((document, path, expectedMode) in listOf(
+            Triple("rootfs:/usr/lib/library.so", "usr/lib/library.so", 0x1ed),
+            Triple("rootfs:/usr/lib/library.so.6", "usr/lib/library.so.6", 0x1ed),
+            Triple(id("plain"), "root/workspace/plain", 0x1a4),
+        )) {
+            file(path)
+            for (mode in listOf("w", "wa")) {
+                lateinit var opened: Handle
+                documents.open(document, mode, all) { target, _, expected ->
+                    handle(target, expected, canReadPrefix = false).also { opened = it }
+                }.use { stream ->
+                    assertEquals(3, stream.write(0, 3, "new".toByteArray()))
+                }
+                assertEquals(if (mode == "w") "new" else "originalnew", String(opened.bytes))
+                assertEquals(if (mode == "w") 1 else 0, opened.truncations)
+                assertEquals(expectedMode, opened.mode)
+                assertEquals(1, opened.closed)
+            }
+        }
     }
 
     @Test fun rootReplacementDuringOpenAndOnAnExistingStreamCannotWriteRetiredFiles() {

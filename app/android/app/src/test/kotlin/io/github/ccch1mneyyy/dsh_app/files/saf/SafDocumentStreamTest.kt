@@ -9,6 +9,7 @@ class SafDocumentStreamTest {
         var closed = 0
         var changes = 0
         var readablePrefix = true
+        override val canReadPrefix: Boolean get() = readablePrefix
         var readLimit = Int.MAX_VALUE
         val readOffsets = mutableListOf<Long>()
         override fun stat() = SafStat(0x8000 or mode, data.size.toLong(), 0, 1, 2)
@@ -156,15 +157,26 @@ class SafDocumentStreamTest {
         stream.close()
     }
 
-    @Test fun aWriteOnlyHeaderCanBeRecognizedFromTheBytesJustWritten() {
+    @Test fun readableHeadersAreRecognizedAcrossWritesAndDuringAppend() {
         val state = SafShareState()
         maintenance(state, true)
         for (header in listOf(byteArrayOf(0x7f, 0x45, 0x4c, 0x46), "#!".toByteArray())) {
-            val handle = MemoryHandle().apply { readablePrefix = false; mode = 0x80 }
+            val handle = MemoryHandle()
             val stream = stream(state, handle, SafOpenMode.WRITE, "/usr/bin/tool", scope = SafScope.ROOTFS)
-            assertEquals(header.size, stream.write(0, header.size, header))
+            val split = header.size / 2
+            stream.write(0, split, header.copyOfRange(0, split))
+            assertEquals(0x1a4, handle.mode)
+            stream.write(split.toLong(), header.size - split, header.copyOfRange(split, header.size))
             assertEquals(0x1ed, handle.mode)
             stream.close()
+
+            val existing = MemoryHandle(header)
+            val append = stream(state, existing, SafOpenMode.APPEND, "/usr/bin/tool", scope = SafScope.ROOTFS)
+            append.write(0, 1, byteArrayOf(10))
+            assertEquals(0x1ed, existing.mode)
+            assertArrayEquals(header + byteArrayOf(10), existing.data)
+            append.close()
         }
     }
+
 }

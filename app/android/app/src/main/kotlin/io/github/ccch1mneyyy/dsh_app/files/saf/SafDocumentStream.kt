@@ -37,20 +37,16 @@ class SafDocumentStream(
         require(mode.writable) { "Document was not opened for writing" }
         checkRange(offset, size, data)
         val count = if (mode.append) handle.append(data, size) else handle.writeAt(offset, data, size)
-        val writtenPrefix = if (!mode.append && offset == 0L && count > 0) data.copyOf(minOf(count, 4)) else byteArrayOf()
-        applyMode(writtenPrefix)
+        applyMode()
         count
     }
 
     @Synchronized fun flush() = access { handle.flush() }
 
-    private fun applyMode(writtenPrefix: ByteArray = byteArrayOf()) {
-        val stat = handle.stat()
-        val current = stat.permissionBits
+    private fun applyMode() {
+        val current = handle.stat().permissionBits
         val prefix = if (SafPermissionPolicy.needsContent(guestPath)) {
-            handle.prefix(4).let { bytes ->
-                if (bytes.isNotEmpty()) bytes else writtenPrefix.copyOf(minOf(writtenPrefix.size, stat.size.coerceAtMost(4).toInt()))
-            }
+            handle.prefix(4)
         } else byteArrayOf()
         val next = SafPermissionPolicy.mode(guestPath, false, current, prefix)
         if (next != current) handle.chmod(next)

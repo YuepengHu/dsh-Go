@@ -121,6 +121,9 @@ class SafDocuments(
                 if (!rootUnchanged(root)) throw SecurityException("The runtime root has changed")
                 if (!handle.stat().sameNode(node.stat)) throw SecurityException("Document changed while opening")
                 checkGrant()
+                if (mode.writable && SafPermissionPolicy.needsContent(node.guestPath) && !handle.canReadPrefix) {
+                    throw FileNotFoundException("Document header cannot be read for executable permission repair")
+                }
                 if (mode.writable && !mode.preserve) handle.truncate(0)
                 SafDocumentStream(state, document.scope, state.generation(document.scope.id), rootSafe,
                     checkGrant, { rootUnchanged(root) }, handle, mode, node.guestPath)

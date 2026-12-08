@@ -234,6 +234,7 @@ class SafDescriptor internal constructor(
     private val appendMode: Boolean,
 ) : SafFileHandle {
     private var closed = false
+    override val canReadPrefix: Boolean get() = readable || reader != null
 
     @Synchronized override fun stat(): SafStat = use { Os.fstat(descriptor.fileDescriptor).toSafStat() }
 
