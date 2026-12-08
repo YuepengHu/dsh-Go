@@ -118,9 +118,10 @@ final _credentialMarks = RegExp(
   '(?:${diagnosticCredentialPrefixes.map(RegExp.escape).join('|')}|(?:Bearer|Basic)\\s+)?$redactionMark',
   caseSensitive: false,
 );
-final _writtenCharacter = RegExp(r'[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]', unicode: true);
+// The blank braille pattern has no raised dots, though Unicode classifies it as a symbol.
+final _writtenCharacter = RegExp(r'[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]', unicode: true);
 final _visibleCharacter = RegExp(
-  r'[^\p{P}\p{C}\s\p{Default_Ignorable_Code_Point}]|\p{Extended_Pictographic}',
+  r'[^\p{P}\p{C}\s\p{Default_Ignorable_Code_Point}\u2800]|\p{Extended_Pictographic}',
   unicode: true,
 );
 
