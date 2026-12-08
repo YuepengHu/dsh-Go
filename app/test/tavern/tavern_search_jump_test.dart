@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
+import 'package:dsh_app/tavern/tavern_settings.dart';
 import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/tavern/tavern_chat_page.dart';
 import 'package:dsh_app/ui/tavern/tavern_search_page.dart';
@@ -11,9 +12,11 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
 
 import '../support/haptics.dart';
 import '../support/test_fonts.dart';
+import 'support/search_canvas_platform.dart';
 
 /// The preview, its selectSibling calls noted.
 class _Noting extends PreviewTavern {
@@ -36,48 +39,60 @@ Future<void> _settle(WidgetTester tester) async {
   await tester.pumpAndSettle();
 }
 
+Future<(_Noting, String)> _story(WidgetTester tester, {bool canvas = false}) async {
+  SharedPreferences.setMockInitialValues({
+    if (canvas) TavernSettingsController.canvasKey: true,
+    if (canvas) TavernSettingsController.islandNoScriptsKey: true,
+  });
+  final tavern = _Noting();
+  final chat = (await tester.runAsync(() => tavern.createChat('sample-innkeeper')))!;
+  // 80 lines of yours: more than the first page of 60 the chat reads.
+  await tester.runAsync(() async {
+    for (var i = 1; i <= 80; i++) {
+      await tavern.sendOnly(chat, '第$i句话，这是一段足够长的话，好让每一行都占些地方。');
+    }
+  });
+  tester.view.physicalSize = const Size(390, 844) * 2;
+  tester.view.devicePixelRatio = 2;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [tavernProvider.overrideWith((ref) => tavern)],
+      child: MaterialApp(
+        theme: withTestFonts(buildLightTheme()),
+        locale: const Locale('zh', 'CN'),
+        supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        home: TavernChatPage(chatId: chat),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+  return (tavern, chat);
+}
+
+Future<void> _pickHit(WidgetTester tester, String chat, int n) async {
+  unawaited(Navigator.of(tester.element(find.byType(TavernChatPage))).push(TavernSearchPage.route(chat)));
+  await tester.pumpAndSettle();
+  await tester.enterText(find.byType(TextField), '第$n句话，');
+  await tester.pump(const Duration(milliseconds: 300));
+  await _settle(tester);
+  final hit = find.byWidgetPredicate(
+    (w) => w is InkWell && (w.key as ValueKey<String>?)?.value.startsWith('tavern-chat-search-hit-') == true,
+  );
+  expect(hit, findsOneWidget);
+  await tester.tap(hit);
+  await tester.pumpAndSettle();
+}
+
 void main() {
   for (final (n, paged) in [(3, true), (30, false)]) {
     testWidgets('a search hit is gone to: line $n (${paged ? 'paged back to' : 'already loaded'})', (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final tavern = _Noting();
-      final chat = (await tester.runAsync(() => tavern.createChat('sample-innkeeper')))!;
-      // 80 lines of yours: more than the first page of 60 the chat reads.
-      await tester.runAsync(() async {
-        for (var i = 1; i <= 80; i++) {
-          await tavern.sendOnly(chat, '第$i句话，这是一段足够长的话，好让每一行都占些地方。');
-        }
-      });
-      tester.view.physicalSize = const Size(390, 844) * 2;
-      tester.view.devicePixelRatio = 2;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [tavernProvider.overrideWith((ref) => tavern)],
-          child: MaterialApp(
-            theme: withTestFonts(buildLightTheme()),
-            locale: const Locale('zh', 'CN'),
-            supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
-            localizationsDelegates: GlobalMaterialLocalizations.delegates,
-            home: TavernChatPage(chatId: chat),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
+      final (tavern, chat) = await _story(tester);
       final target = find.byWidgetPredicate((w) => w is MarkdownBody && w.text.startsWith('第$n句话'));
       expect(target, findsNothing); // not built: paged back to, or off screen
 
-      unawaited(Navigator.of(tester.element(find.byType(TavernChatPage))).push(TavernSearchPage.route(chat)));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '第$n句话，');
-      await tester.pump(const Duration(milliseconds: 300));
-      await _settle(tester);
-      final hit = find.byWidgetPredicate(
-        (w) => w is InkWell && (w.key as ValueKey<String>?)?.value.startsWith('tavern-chat-search-hit-') == true,
-      );
-      expect(hit, findsOneWidget);
-      await tester.tap(hit);
-      await tester.pumpAndSettle();
+      await _pickHit(tester, chat, n);
       final felt = recordHaptics(tester);
       await tester.tap(find.byKey(const ValueKey('tavern-chat-search-go')));
       // Less than the mark's moment: loaded, scrolled, still marked.
@@ -103,6 +118,57 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
       await tester.pumpAndSettle();
       expect(find.byWidgetPredicate((w) => w.runtimeType.toString() == '_JumpMark'), findsNothing);
+    });
+  }
+
+  for (final (n, delayedReady) in [(30, false), (3, true)]) {
+    testWidgets('the canvas brings search hit $n into view, including a second visit', (tester) async {
+      final previous = WebViewPlatform.instance;
+      final platform = SearchCanvasPlatform();
+      WebViewPlatform.instance = platform;
+      addTearDown(() => WebViewPlatform.instance = previous ?? UnavailableSearchPlatform());
+      final (tavern, chat) = await _story(tester, canvas: true);
+      await _settle(tester);
+      expect(find.byKey(const ValueKey('tavern-canvas')), findsOneWidget);
+      final page = platform.controller;
+      expect(page.document, isNotEmpty);
+
+      Future<Map<String, dynamic>> replay({String? target, bool beforeDraw = false}) async =>
+          (await tester.runAsync(() => page.replay(target: target, beforeDraw: beforeDraw)))!;
+
+      Future<void> ready() async {
+        final boot = await replay();
+        expect(boot['ready'], isA<Map>());
+        page.receive(boot['ready']);
+        await _settle(tester);
+      }
+
+      if (!delayedReady) await ready();
+      for (var visit = 0; visit < 2; visit++) {
+        if (visit > 0) {
+          page.operations.add(null); // The reader scrolled back to the newest reply.
+          expect((await replay(target: tavern.selected.last.$1))['visible'], isFalse);
+        }
+        await _pickHit(tester, chat, n);
+        await tester.tap(find.byKey(const ValueKey('tavern-chat-search-go')));
+        await _settle(tester);
+        expect(find.byType(TavernSearchPage), findsNothing);
+        expect(tavern.selected, hasLength(visit + 1));
+        if (delayedReady && visit == 0) await ready();
+        final target = tavern.selected.last.$1;
+        final result = await replay(target: target);
+        expect(result['rows'], n == 3 ? 81 : 60);
+        expect(result['visible'], isTrue, reason: 'Search chose $target, but its rectangle was $result');
+        if (n == 30) expect((result['top'] as num) + 36, inInclusiveRange(250, 600));
+        final jumps = result['jumps'] as List<dynamic>;
+        expect(jumps, hasLength(visit + 1));
+        expect(jumps.last['node'], target);
+        page.receive(jumps.last);
+        if (visit == 0) {
+          final early = await replay(target: target, beforeDraw: true);
+          expect(early['visible'], isTrue, reason: 'The row was added after the request');
+        }
+      }
     });
   }
 }
