@@ -7,6 +7,7 @@
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'diplomatic_runner.dart';
 import '../../whale_island/whale_island_dna.dart';
 
 /// The published half of a `dsh.fish.card.v2`: exactly what a neighbor sees.
@@ -302,7 +303,7 @@ abstract interface class VisitRunner {
 }
 
 final socialCardDrafterProvider = Provider<SocialCardDrafter>((ref) => throw UnimplementedError());
-final visitRunnerProvider = Provider<VisitRunner>((ref) => throw UnimplementedError());
+final visitRunnerProvider = Provider<VisitRunner>((ref) => DiplomaticRunner(socialModel(ref), socialLanguage));
 
 /// Overridden by the real controller once it is wired; until then the room
 /// shows no social entry at all.
