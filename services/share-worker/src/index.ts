@@ -44,6 +44,7 @@ import { isPetMarketPath, petMarket, publishPetMarket } from './pet-market';
 import type { Ctx } from './files';
 import { isWorkshopPath, workshop } from './workshop';
 import { notFound, redirect, viewer } from './site';
+import { fishPairPage } from './fish-pair-page';
 
 const VIEWER_PATH = /^\/c\/([0-9A-Za-z]{6,32})\/?$/;
 const BLOB_PATH = /^\/api\/v1\/c\/([^/]+)$/;
@@ -83,6 +84,7 @@ async function route(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   if (isDownloadPath(path) && accessMode(env) === 'public') return download(request, env, ctx);
   if (RETIRED.test(path) || path.startsWith('/__edge/')) return notFound();
   if (method !== 'GET' && method !== 'HEAD') return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
+  if (path === '/f') return fishPairPage(request);
   if (VIEWER_PATH.test(path)) return viewer(request, env);
   if (path === '/share') return redirect('/share/', 301);
   // The site's files never get here (wrangler.jsonc assets): no such file, or a hidden one.
