@@ -80,7 +80,10 @@ class _AppearingUsageJournal implements File {
 
 Future<int> _finishIdleJournalReader(Process reader, {Duration grace = const Duration(seconds: 10)}) async {
   await reader.stdin.close();
-  return reader.exitCode.timeout(grace);
+  return reader.exitCode.timeout(grace, onTimeout: () {
+    reader.kill(ProcessSignal.sigkill);
+    return reader.exitCode;
+  });
 }
 
 void main() {
