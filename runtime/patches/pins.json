@@ -1100,6 +1100,14 @@
         }
       }
     },
+    "piai-gemini-completed-disconnect.diff": {
+      "0.2.2-rc.1": {
+        "node_modules/@google/genai/dist/node/index.mjs": {
+          "after": "405e910dd4fdb60447bc7ae73235275d55818b64221eeb9eb9008cb6f2269068",
+          "before": "a5775355f9271057cd1e089dd2bce71c5996a88d49da9cd0ed6f183e5905cdb8"
+        }
+      }
+    },
     "piai-gemini-usage-snapshots.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
@@ -3475,6 +3483,7 @@
       "piai-anthropic-initial-rejection.diff",
       "piai-anthropic-optional-opening-usage.diff",
       "piai-gemini-usage-snapshots.diff",
+      "piai-gemini-completed-disconnect.diff",
       "piai-responses-completed-disconnect.diff",
       "piai-anthropic-delta-input.diff"
     ],
@@ -3724,6 +3733,7 @@
       "piai-anthropic-initial-rejection.diff",
       "piai-anthropic-optional-opening-usage.diff",
       "piai-gemini-usage-snapshots.diff",
+      "piai-gemini-completed-disconnect.diff",
       "piai-responses-completed-disconnect.diff",
       "piai-anthropic-delta-input.diff",
       "ohos-attachment-publication.diff",

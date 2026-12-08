@@ -1,0 +1,100 @@
+--- a/node_modules/@google/genai/dist/node/index.mjs
++++ b/node_modules/@google/genai/dist/node/index.mjs
+@@ -13510,6 +13510,8 @@
+  * WARNING: This is an internal API and may change without notice. Direct usage
+  * is not supported and may break your application.
+  */
++// Only the SSE reader can establish that no bytes of another event were pending.
++const socketDisconnectsBetweenEvents = new WeakSet();
+ class ApiClient {
+     constructor(opts) {
+         var _a, _b, _c;
+@@ -13787,10 +13789,22 @@
+             }
+             try {
+                 let buffer = '';
++                let unrecognizedEvent = false;
+                 const dataPrefix = 'data:';
+                 const delimiters = ['\n\n', '\r\r', '\r\n\r\n'];
+                 while (true) {
+-                    const { done, value } = yield __await(reader.read());
++                    let read;
++                    try {
++                        read = yield __await(reader.read());
++                    } catch (error) {
++                        if (error instanceof TypeError && error.cause?.code === 'UND_ERR_SOCKET' && !unrecognizedEvent &&
++                            response.status === 200 && /^text\/event-stream(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '') &&
++                            buffer === '' && decoder.decode() === '') {
++                            socketDisconnectsBetweenEvents.add(error);
++                        }
++                        throw error;
++                    }
++                    const { done, value } = read;
+                     if (done) {
+                         if (buffer.trim().length > 0) {
+                             throw new Error('Incomplete JSON segment at the end');
+@@ -13856,6 +13870,8 @@
+                             catch (e) {
+                                 throw new Error(`exception parsing stream chunk ${processedChunkString}. ${e}`);
+                             }
++                        } else if (trimmedEvent && !trimmedEvent.split(/\r\n|\r|\n/).every(line => line.startsWith(':'))) {
++                            unrecognizedEvent = true;
+                         }
+                     }
+                 }
+@@ -15126,6 +15142,46 @@
+  * Copyright 2025 Google LLC
+  * SPDX-License-Identifier: Apache-2.0
+  */
++// A candidate STOP ends its tokens. A later usage-only packet may still revise
++// the bill, so keep reading until EOF or a confirmed between-event socket loss.
++async function* completedTextGeneration(stream, signal) {
++    let id, hasText = false, stopped = false, plain = true;
++    try {
++        for await (const chunk of stream) {
++            if (plain) {
++                if (chunk.responseId != null) {
++                    plain = id === undefined || id === chunk.responseId;
++                    id = chunk.responseId;
++                }
++                const candidates = chunk.candidates ?? [];
++                if (chunk.promptFeedback?.blockReason) plain = false;
++                if (!Array.isArray(candidates)) plain = false;
++                else if (candidates.length === 0) {
++                    if (!chunk.usageMetadata) plain = false;
++                } else {
++                    const candidate = candidates[0];
++                    const content = candidate?.content;
++                    if (candidates.length !== 1 || stopped || candidate?.index != null && candidate.index !== 0 ||
++                        content?.role != null && content.role !== 'model' || candidate?.safetyRatings != null &&
++                        (!Array.isArray(candidate.safetyRatings) || candidate.safetyRatings.some(rating => rating?.blocked))) plain = false;
++                    const parts = content?.parts ?? [];
++                    if (!Array.isArray(parts)) plain = false;
++                    else for (const part of parts) {
++                        if (typeof part?.text !== 'string' || Object.keys(part).some(key => key !== 'text')) plain = false;
++                        else if (part.text.trim()) hasText = true;
++                    }
++                    if (candidate?.finishReason) {
++                        stopped = candidate.finishReason === 'STOP';
++                        if (!stopped) plain = false;
++                    }
++                }
++            }
++            yield chunk;
++        }
++    } catch (error) {
++        if (!plain || !stopped || !hasText || signal?.aborted || !socketDisconnectsBetweenEvents.has(error)) throw error;
++    }
++}
+ class Models extends BaseModule {
+     constructor(apiClient) {
+         super();
+@@ -15311,7 +15367,7 @@
+             this.maybeMoveToResponseJsonSchema(params);
+             if (shouldDisableAfc(params.config)) {
+                 const transformedParams = await this.processParamsMaybeAddMcpUsage(params);
+-                return await this.generateContentStreamInternal(transformedParams);
++                return completedTextGeneration(await this.generateContentStreamInternal(transformedParams), transformedParams.config?.abortSignal);
+             }
+             const incompatibleToolIndexes = findAfcIncompatibleToolIndexes(params);
+             if (incompatibleToolIndexes.length > 0) {
