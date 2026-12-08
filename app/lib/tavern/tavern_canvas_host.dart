@@ -61,17 +61,23 @@ const tavernCanvasHostJs = r'''
     if(stSaving){if(stAgain)stBusy--;stAgain=true;return;}
     var target=stTarget;stTarget=null;
     if(presetIdentity(res.preset)!==target||stCopyOf!==target){dropEdit();return;}
-    var changed={},n=0;
+    var changed={},removed=[],n=0;
     for(var k in stCopy||{})if(k!=='preset_settings_openai'&&JSON.stringify(stCopy[k])!==JSON.stringify(stBase[k])){changed[k]=clone(stCopy[k]);n++;}
-    if(!n){stBusy--;return;}
+    for(var k in stBase)if(k!=='preset_settings_openai'&&!Object.prototype.hasOwnProperty.call(stCopy,k))removed.push(k);
+    if(!n&&!removed.length){stBusy--;return;}
+    function applyChanges(raw){
+      Object.assign(raw,changed);
+      removed.forEach(function(key){delete raw[key];});
+      return raw;
+    }
     // The library's preset the chat uses, unless a working copy of it is what
     // generation reads: then that.
     var src=res.preset.source||{},id=src.loadedPresetId;
     stSaving=true;
     (id&&!src.working?call('readPreset',{ref:{kind:'stored',presetId:id}}):Promise.resolve(res.preset)).then(function(s){
-      return call('replacePreset',{ref:s.ref,raw:Object.assign(clone(s.raw),changed),expectedVersion:s.version});
+      return call('replacePreset',{ref:s.ref,raw:applyChanges(clone(s.raw)),expectedVersion:s.version});
     }).then(function(r){
-      if(stCopyOf===target)stBase=Object.assign({},stBase,changed);
+      if(stCopyOf===target)stBase=applyChanges(Object.assign({},stBase));
       if(r.ref.kind==='current'&&presetIdentity(res.preset)===target)res.preset=r;
       stSaving=false;stBusy--;
       saveQueued();
