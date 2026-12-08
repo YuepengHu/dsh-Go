@@ -1,3 +1,7 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/ui/bots/bot_chat_kit.dart';
@@ -6,6 +10,7 @@ import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:dsh_tavern/dsh_tavern.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +29,67 @@ class _Counted extends PreviewTavern {
     if (event is TavernTextDelta) pieces++;
     return event;
   });
+}
+
+class _MvuSetting implements TavernScriptBridge, TavernHelperGenerationControl {
+  final ready = Completer<void>();
+  var settings = 0;
+  var helperStops = 0;
+  late String chat;
+
+  @override
+  Future<TavernScriptContext> openContext(TavernScriptContextSpec spec) async {
+    chat = spec.chatId!;
+    return const TavernScriptContext(id: 'mvu', engineEpoch: 'preview', instanceId: 'canvas');
+  }
+
+  @override
+  Future<TavernMvuInitialization> setMvuEnabled(String contextId, bool enabled) async {
+    expect([contextId, enabled], ['mvu', true]);
+    settings++;
+    await ready.future;
+    return TavernMvuInitialization(chatId: chat, enabled: enabled);
+  }
+
+  @override
+  Stream<TavernHelperGenerationControlState> watchHelperGenerations() => const Stream.empty();
+
+  @override
+  Future<int> stopNonSilentHelperGenerations() async => ++helperStops;
+
+  @override
+  void attachHost(TavernScriptHost? host) {}
+
+  @override
+  Future<void> closeContext(String contextId) async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _MvuChat extends _Counted {
+  final setting = _MvuSetting();
+  final sent = <String>[];
+  var stops = 0;
+
+  @override
+  TavernScriptBridge get scripts => setting;
+
+  @override
+  Future<Uint8List> exportCard(String characterId, {TavernCardFormat format = TavernCardFormat.png}) async =>
+      Uint8List.fromList(utf8.encode('{"data":{"extensions":{"dshgo":{"mvu":{"enabled":true}}}}}'));
+
+  @override
+  Stream<TavernEvent> send(String chatId, String text) {
+    sent.add(text);
+    return super.send(chatId, text);
+  }
+
+  @override
+  void stop(String chatId) {
+    stops++;
+    super.stop(chatId);
+  }
 }
 
 Future<void> _open(
@@ -72,6 +138,99 @@ Future<int> _sendCountingRows(WidgetTester tester) async {
 }
 
 void main() {
+  for (final failSetting in [false, true]) {
+    testWidgets('stopping an unsent turn restores the draft when MVU completes (failure: $failSetting)', (tester) async {
+      final tavern = _MvuChat();
+      await _open(tester, tavern);
+      expect(tavern.setting.settings, 1);
+      final input = find.byType(TextField);
+      await tester.enterText(input, 'First question');
+      await tester.pump();
+      await tester.tap(find.byIcon(AppIcons.send));
+      await tester.pump();
+      expect(tavern.sent, isEmpty);
+      await tester.tap(find.byIcon(AppIcons.stopGenerating));
+      await tester.pump();
+      expect([tavern.stops, tavern.setting.helperStops], [1, 1]);
+      expect(tester.widget<TextField>(input).controller!.text, 'First question');
+      expect(find.byIcon(AppIcons.send), findsOneWidget);
+
+      if (failSetting) {
+        tavern.setting.ready.completeError(StateError('Setting unavailable'));
+      } else {
+        tavern.setting.ready.complete();
+      }
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(tavern.sent, isEmpty);
+      expect((await tavern.path(tavern.setting.chat)).where((m) => m.role == TavernRole.user), isEmpty);
+    });
+  }
+
+  testWidgets('a second send may wait for the same setting; stopping an active turn keeps its partial', (tester) async {
+    final tavern = _MvuChat();
+    await _open(tester, tavern);
+    expect(tavern.setting.settings, 1);
+    final input = find.byType(TextField);
+    await tester.enterText(input, 'Do not send this');
+    await tester.pump();
+    await tester.tap(find.byIcon(AppIcons.send));
+    await tester.pump();
+    await tester.tap(find.byIcon(AppIcons.stopGenerating));
+    await tester.pump();
+    expect(tester.widget<TextField>(input).controller!.text, 'Do not send this');
+    expect([tavern.stops, tavern.setting.helperStops], [1, 1]);
+
+    await tester.enterText(input, 'Second question');
+    await tester.pump();
+    await tester.tap(find.byIcon(AppIcons.send));
+    await tester.pump();
+    expect(tavern.sent, isEmpty);
+    tavern.setting.ready.complete();
+    await tester.pump();
+    for (var i = 0; i < 10 && tavern.pieces < 2; i++) {
+      await tester.pump(const Duration(milliseconds: 25));
+    }
+    expect(tavern.sent, ['Second question']);
+    expect(tavern.setting.settings, 1);
+    expect(tavern.pieces, greaterThanOrEqualTo(2));
+    await tester.tap(find.byIcon(AppIcons.stopGenerating));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect([tavern.stops, tavern.setting.helperStops], [2, 2]);
+    expect(tester.widget<TextField>(input).controller!.text, isEmpty);
+    final path = await tavern.path(tavern.setting.chat);
+    expect(path.where((m) => m.role == TavernRole.user).map((m) => m.text), ['Second question']);
+    expect(path.last.text, isNotEmpty);
+    final partial = path.last.text;
+    await tester.pump(const Duration(milliseconds: 150));
+    expect((await tavern.path(tavern.setting.chat)).last.text, partial);
+  });
+
+  testWidgets('stopping with double Escape preserves newer text in the composer', (tester) async {
+    final tavern = _MvuChat();
+    await _open(tester, tavern);
+    final input = find.byType(TextField);
+    await tester.enterText(input, 'Pending question');
+    await tester.pump();
+    await tester.tap(find.byIcon(AppIcons.send));
+    await tester.pump();
+    expect(find.byIcon(AppIcons.stopGenerating), findsOneWidget);
+
+    await tester.enterText(input, 'An unsent new draft');
+    await tester.pump();
+    expect(find.byIcon(AppIcons.stopGenerating), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pump();
+    expect([tavern.stops, tavern.setting.helperStops], [1, 1]);
+    expect(tester.widget<TextField>(input).controller!.text, 'An unsent new draft');
+    tavern.setting.ready.complete();
+    await tester.pump();
+    expect(tavern.sent, isEmpty);
+  });
+
   testWidgets('a reply that grows past the top shades the header, though nothing was scrolled', (tester) async {
     // Short enough that the reply outgrows it; the list stays at its newest end.
     await _open(tester, _Counted(), size: const Size(390, 420));
