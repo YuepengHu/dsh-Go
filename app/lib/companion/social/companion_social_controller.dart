@@ -59,7 +59,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   Future<void> _hosting = Future.value();
   CompanionSocialState? _saved;
   int _revision = -1;
-  (int, int, int, int)? _day;
+  (int, int)? _day;
   bool _drafting = false;
   int _draftTicket = 0;
   Future<void>? _pendingDraft;
@@ -165,7 +165,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   void _render() {
     if (!ref.mounted) return;
     final now = _now.toLocal();
-    final day = (now.year, now.month, now.day, now.timeZoneOffset.inMinutes);
+    final day = SocialStore.localDay(now);
     final revision = _db.revision;
     final pending = _db.pendingHosting != null;
     if (_revision != revision || day != _day) {

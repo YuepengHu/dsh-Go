@@ -96,6 +96,17 @@ class SocialStore {
   static const recentPostcards = 100;
   static const inviteLifetime = Duration(minutes: 30);
   static const pulseInterval = Duration(seconds: 180);
+
+  /// The same local date and current UTC offset can have different midnight
+  /// instants after a time-zone change. These bounds also identify quota state.
+  static (int, int) localDay(DateTime at) {
+    final local = at.toLocal();
+    return (
+      DateTime(local.year, local.month, local.day).millisecondsSinceEpoch,
+      DateTime(local.year, local.month, local.day + 1).millisecondsSinceEpoch,
+    );
+  }
+
   final Database _db;
   String? _draftJson;
   SocialCard? _draft;
@@ -126,7 +137,7 @@ class SocialStore {
 
   CompanionSocialState snapshot(DateTime now) => _transaction(() {
     final prefs = _db.select('SELECT * FROM settings').single;
-    final (start, end) = _localDay(now);
+    final (start, end) = localDay(now);
     final peers = _db.select(
       '''
       SELECT n.card, n.paired,
@@ -464,7 +475,7 @@ class SocialStore {
     if (_db.select('SELECT 1 FROM receipts WHERE id=?', [postcard.id]).isNotEmpty) return;
     final cap = _db.select('SELECT cap FROM settings').single['cap'] as int?;
     if (cap != null) {
-      final (start, end) = _localDay(postcard.at);
+      final (start, end) = localDay(postcard.at);
       final visits =
           _db.select('SELECT COUNT(*) AS n FROM receipts WHERE peer=? AND sent_at>=? AND sent_at<?', [
                 peer,
@@ -518,14 +529,6 @@ class SocialStore {
 String _digest(String token) => sha256.convert(utf8.encode(token)).toString();
 Map<String, dynamic> _map(String raw) => jsonDecode(raw) as Map<String, dynamic>;
 DateTime _date(int ms) => DateTime.fromMillisecondsSinceEpoch(ms);
-(int, int) _localDay(DateTime at) {
-  final local = at.toLocal();
-  return (
-    DateTime(local.year, local.month, local.day).millisecondsSinceEpoch,
-    DateTime(local.year, local.month, local.day + 1).millisecondsSinceEpoch,
-  );
-}
-
 Map<String, Object?> _cardJson(SocialCard card) {
   final island = card.island;
   return {
