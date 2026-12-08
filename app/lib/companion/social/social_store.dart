@@ -104,7 +104,7 @@ class SocialStore {
   SocialCard? _snapshotDraft(String? json) {
     if (_draftJson != json) {
       final card = _optionalCard(json);
-      _draft = card == null ? null : card.copyWith(tags: List.unmodifiable(card.tags));
+      _draft = card?.copyWith(tags: List.unmodifiable(card.tags));
       _draftJson = json;
     }
     return _draft;
