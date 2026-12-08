@@ -1,3 +1,8 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/ui/bots/bot_chat_kit.dart';
@@ -71,6 +76,80 @@ Future<int> _sendCountingRows(WidgetTester tester) async {
   return rows;
 }
 
+class _ReplySetting implements TavernScriptBridge {
+  final gate = Completer<TavernMvuInitialization>();
+  var entered = 0;
+
+  @override
+  Future<TavernScriptContext> openContext(TavernScriptContextSpec spec) async =>
+      TavernScriptContext(id: 'reply', engineEpoch: 'preview', instanceId: spec.instanceId, chatId: spec.chatId);
+
+  @override
+  Future<TavernMvuInitialization> setMvuEnabled(String contextId, bool enabled) {
+    entered++;
+    return gate.future;
+  }
+
+  @override
+  void attachHost(TavernScriptHost? host) {}
+
+  @override
+  Future<void> closeContext(String contextId) async {}
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _ReplyHistory extends PreviewTavern {
+  _ReplyHistory({this.usesMvu = true}) : super(tick: const Duration(milliseconds: 2));
+
+  final bool usesMvu;
+  final setting = _ReplySetting();
+  final calls = <(String, String)>[];
+  late String chat;
+  late String reply;
+  var stops = 0;
+
+  @override
+  TavernScriptBridge get scripts => setting;
+
+  @override
+  Future<Uint8List> exportCard(String characterId, {TavernCardFormat format = TavernCardFormat.png}) async =>
+      Uint8List.fromList(utf8.encode(usesMvu ? '{"data":{"description":"Uses MagVarUpdate"}}' : '{"data":{}}'));
+
+  @override
+  Future<String> createChat(String characterId, {int greeting = 0}) async {
+    chat = await super.createChat(characterId, greeting: greeting);
+    await super.send(chat, 'An earlier question').drain<void>();
+    reply = (await path(chat)).last.nodeId;
+    return chat;
+  }
+
+  @override
+  Stream<TavernEvent> continueReply(String chatId, String nodeId) {
+    calls.add(('continue', nodeId));
+    return super.continueReply(chatId, nodeId);
+  }
+
+  @override
+  Stream<TavernEvent> regenerate(String chatId, String nodeId) {
+    calls.add(('regenerate', nodeId));
+    return super.regenerate(chatId, nodeId);
+  }
+
+  @override
+  void stop(String chatId) {
+    stops++;
+    super.stop(chatId);
+  }
+}
+
+Finder _replyAction(WidgetTester tester, {required bool stop}) {
+  final l10n = tester.element(find.byType(TextField)).l10n;
+  final label = stop ? l10n.chatStopGenerating : l10n.commonSend;
+  return find.byWidgetPredicate((w) => w is Semantics && w.properties.button == true && w.properties.label == label);
+}
+
 void main() {
   testWidgets('a reply that grows past the top shades the header, though nothing was scrolled', (tester) async {
     // Short enough that the reply outgrows it; the list stays at its newest end.
@@ -116,5 +195,64 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(find.textContaining('地下室', findRichText: true), findsWidgets);
+  });
+
+  for (final action in ['continue', 'regenerate']) {
+    for (final stop in [false, true]) {
+      testWidgets('a history $action waits for pending MVU initialization (stop: $stop)', (tester) async {
+        final tavern = _ReplyHistory();
+        await _open(tester, tavern);
+        expect(tavern.setting.entered, 1);
+        final old = (await tavern.path(tavern.chat)).last;
+        if (action == 'continue') {
+          await tester.tap(find.byKey(const ValueKey('tavern-continue')));
+        } else {
+          await tester.enterText(find.byType(TextField), '/regen');
+          await tester.pump();
+          await tester.tap(_replyAction(tester, stop: false));
+        }
+        await tester.pump();
+        expect(tavern.calls, isEmpty);
+        if (stop) {
+          await tester.tap(_replyAction(tester, stop: true));
+          await tester.pump();
+          expect(tavern.stops, 1);
+          expect(find.byKey(const ValueKey('tavern-continue')), findsOneWidget);
+        }
+        tavern.setting.gate.complete(TavernMvuInitialization(chatId: tavern.chat, enabled: true));
+        await tester.pump();
+        for (var i = 0; i < 100; i++) {
+          await tester.pump(const Duration(milliseconds: 5));
+        }
+        final last = (await tavern.path(tavern.chat)).last;
+        if (stop) {
+          expect(tavern.calls, isEmpty);
+          expect([last.nodeId, last.text], [old.nodeId, old.text]);
+        } else {
+          expect(tavern.calls, [(action, old.nodeId)]);
+          if (action == 'continue') {
+            expect(last.nodeId, old.nodeId);
+            expect(last.text.length, greaterThan(old.text.length));
+          } else {
+            expect(last.nodeId, isNot(old.nodeId));
+            expect(last.text, isNotEmpty);
+          }
+        }
+      });
+    }
+  }
+
+  testWidgets('a regular history action starts without an MVU card', (tester) async {
+    final tavern = _ReplyHistory(usesMvu: false);
+    await _open(tester, tavern);
+    final button = find.byKey(const ValueKey('tavern-continue'));
+    await tester.tap(button);
+    expect(tavern.setting.entered, 0);
+    expect(tavern.calls, [('continue', tavern.reply)]);
+    await tester.pump();
+    await tester.tap(_replyAction(tester, stop: true));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 5));
+    expect(tavern.stops, 1);
   });
 }
