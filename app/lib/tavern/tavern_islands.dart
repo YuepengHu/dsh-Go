@@ -9,6 +9,8 @@
 import 'dart:convert';
 import 'dart:ui' show Color;
 
+import 'package:html/parser.dart' show parse;
+
 import 'tavern_components.dart';
 import 'tavern_page_perf.dart';
 
@@ -238,7 +240,34 @@ String _htmlOf(String segment) {
 /// Whether [html]'s scripts read the story or use 酒馆助手's interfaces (a
 /// status bar drawing its floor's variables, a notice by toastr): then its
 /// island is told the story and given them (tavern_island_story.dart).
-bool tavernIslandReadsStory(String html) => _readsStory.hasMatch(html);
+bool tavernIslandReadsStory(String html) => _readsStory.hasMatch(html) || _usesEventHelpers(html);
+
+// The local helper can occur in card text too. Only code needs the story.
+final _eventHelper = RegExp(r'\beventEmitAndWait\b');
+// Numeric character references can spell a helper name inside a handler.
+final _encodedHandler = RegExp(
+  r'''\son[a-z]+\s*=\s*(?:"[^"]*&#|'[^']*&#|(?!["'])[^\t\n\f\r >]*&#)''',
+  caseSensitive: false,
+);
+final _jsType = RegExp(
+  r'^(?:module|(?:text|application)/(?:x-)?(?:java|ecma)script|text/(?:javascript1\.[0-5]|jscript|livescript))$',
+  caseSensitive: false,
+);
+
+bool _usesEventHelpers(String html) {
+  if (!_eventHelper.hasMatch(html) && !(html.contains('&#') && _encodedHandler.hasMatch(html))) return false;
+  for (final el in parse(html).querySelectorAll('*')) {
+    if (el.localName == 'script' && !el.attributes.containsKey('src') && _eventHelper.hasMatch(el.text)) {
+      final language = el.attributes['language'] ?? '';
+      final type = (el.attributes['type'] ?? (language.isEmpty ? '' : 'text/$language')).trim();
+      if (type.isEmpty || _jsType.hasMatch(type)) return true;
+    }
+    if (el.attributes.entries.any((a) => a.key.toString().startsWith('on') && _eventHelper.hasMatch(a.value))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 final _readsStory = RegExp(
   r'(<script\b|\son[a-z]+\s*=)[\s\S]*\b(getVariables|getAllVariables|Mvu|getChatMessages|getCurrentMessageId|'
@@ -455,6 +484,14 @@ const _storyJs = r'''
       return p.then(function(){return fn.apply(null,args);});
     },Promise.resolve()).then(function(){});
   }
+  // Like the canvas, this void API starts every local listener immediately.
+  // Listener results are not awaited; a failure does not block the next one.
+  function eventEmitAndWait(name){
+    var args=[].slice.call(arguments,1);
+    (listeners[name]||[]).slice().forEach(function(fn){
+      new Promise(function(ok){ok(fn.apply(null,args));}).catch(function(){});
+    });
+  }
   // The app's newer story (its own floor unchanged): read from now on, and
   // MVU's update told when the variables moved.
   window.dshStoryUpdate=function(next){
@@ -508,7 +545,7 @@ const _storyJs = r'''
     getChatMessages:getChatMessages,SillyTavern:context,toastr:toastr,
     waitGlobalInitialized:waitGlobalInitialized,initializeGlobal:initializeGlobal,
     eventOn:eventOn,eventOnce:eventOnce,eventMakeFirst:eventMakeFirst,eventMakeLast:eventOn,
-    eventRemoveListener:eventRemoveListener,eventEmit:eventEmit,
+    eventRemoveListener:eventRemoveListener,eventEmit:eventEmit,eventEmitAndWait:eventEmitAndWait,
     tavern_events:{},replaceVariables:readOnly,insertOrAssignVariables:readOnly,insertVariables:readOnly,
     updateVariablesWith:readOnly,deleteVariable:readOnly};
   for(var k in api)if(window[k]===undefined)window[k]=api[k];
