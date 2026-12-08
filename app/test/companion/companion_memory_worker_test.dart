@@ -849,6 +849,10 @@ void main() {
       expectedSaw: '长笛演奏', expectedApp: null),
     (card: forgottenScreenDetail, name: 'observation detail after an unrelated speech edit', saw: forgottenScreenDetail,
       app: '星河视频', edit: true, expectedSaw: null, expectedApp: '星河视频'),
+    (card: '$forgottenScreenDetail。', name: 'word joiner inside a forgotten observation',
+      saw: '灯\u2060塔又亮了！', app: '星河视频', edit: false, expectedSaw: null, expectedApp: '星河视频'),
+    (card: forgottenScreenDetail, name: 'zero-width break inside a forgotten application label',
+      saw: '长笛演奏', app: '灯塔又\u200b亮了', edit: true, expectedSaw: '长笛演奏', expectedApp: null),
     (card: forgottenScreenDetail, name: 'independent observation', saw: '长笛演奏', app: '星河视频', edit: false,
       expectedSaw: '长笛演奏', expectedApp: '星河视频'),
   ]) {
