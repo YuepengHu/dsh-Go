@@ -36,13 +36,21 @@ Future<void> main() async {
     }
     final self = await providers.read(socialIdentityProvider.future);
     final challenge = utf8.encode('dsh.social.restart.probe.v1');
+    const token = 'AAAAAAAAAAAAAAAAAAAAAA'; // Synthetic, used only in this isolated DB.
     const codec = SocialCardCodec();
     if (!pins.existsSync() && phase == 1) {
       final peer = await SocialIdentity.load(MemorySecretStore());
       Future<SignedSocialCard> card(SocialIdentity id) =>
           codec.sign(SocialCard(fishId: id.fishId, fishName: 'probe', ownerAlias: ''), id, updatedAtMs: 1);
       final to = await card(peer);
-      final reply = sealSocialMail(self: self, from: await card(self), to: to, kind: 'pair_ok', at: 1, body: {});
+      final reply = sealSocialMail(
+        self: self,
+        from: await card(self),
+        to: to,
+        kind: 'pair_ok',
+        at: 1,
+        body: {'token': token},
+      );
       _write(pins, {
         'fish': self.fishId,
         'ed': self.signingKey,
@@ -70,33 +78,42 @@ Future<void> main() async {
     final reply = base64Url.decode(base64Url.normalize(encoded));
     // The probe exercises restart, independent of how long the operator takes.
     final now = DateTime.utc(2026, 1, 1);
-    const token = 'AAAAAAAAAAAAAAAAAAAAAA'; // Synthetic, used only in this isolated DB.
     if (phase == 1 && sql.select('SELECT 1 FROM invites LIMIT 1').isEmpty) {
       db.issueInvite(token, now.add(SocialStore.inviteLifetime));
     }
-    bool redeem() => db.redeemInvite(token, peer.card, peer.json, now, reply);
-    final before = db.pendingMail().length;
+    bool redeem() => db.redeemInvite(
+      token,
+      peer.card,
+      peer.json,
+      now,
+      reply,
+      rejection: (_) => throw StateError('Unexpected probe invitation rejection'),
+    );
+    final wasUsed = sql.select('SELECT used FROM invites').single['used'] == 1;
     final first = phase > 1 && redeem();
     final repeat = phase > 1 && redeem();
     final pending = db.pendingMail();
     final peerPresent = db.neighborWire(peer.card.fishId) != null;
-    final consumedOnce = before == 0 ? first : before == 1 && !first;
+    final invites = sql.select('SELECT used,accepted_by FROM invites');
+    final consumedOnce =
+        invites.length == 1 && invites.single['used'] == 1 && invites.single['accepted_by'] == peer.card.fishId;
     final transactionMatches = phase == 1
         ? !peerPresent && pending.isEmpty
         : peerPresent &&
-              !repeat &&
+              first &&
+              repeat &&
               pending.length == 1 &&
               pending.single.fishId == peer.card.fishId &&
               encodeSocialBase64(pending.single.frame) == encoded &&
               consumedOnce &&
-              (phase != 3 || !first);
+              (phase != 3 || wasUsed);
     _write(result, {
       'phase': phase,
       'ok': transactionMatches,
       'keysMatch': keysMatch,
       'signatureMatches': signatureMatches,
       'transactionMatches': transactionMatches,
-      if (phase > 1) 'redeemedNow': first,
+      if (phase > 1) 'redeemedNow': first && !wasUsed,
       if (phase > 1) 'duplicateRejected': !repeat,
     });
   } catch (error) {

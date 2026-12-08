@@ -250,7 +250,7 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
   Future<SocialInvite?>? _invite;
   final _paste = TextEditingController();
   bool _busy = false;
-  SocialNeighbor? _paired;
+  String? _pairedFishId;
 
   late final Timer _answer;
 
@@ -260,7 +260,7 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
     // While her code is on screen a friend is likely scanning it right now:
     // answer their pairing within seconds instead of on the next pulse.
     _answer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (_scan || widget.incoming != null || _paired != null) return;
+      if (_scan || widget.incoming != null || _pairedFishId != null) return;
       unawaited(ref.read(companionSocialProvider.notifier).sync().catchError((Object _) {}));
     });
   }
@@ -280,21 +280,25 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
   Future<void> _accept(String text) async {
     if (_busy || text.trim().isEmpty) return;
     setState(() => _busy = true);
-    final neighbor = await runPorchAction(
+    final pending = await runPorchAction(
       context,
       () => ref.read(companionSocialProvider.notifier).acceptInvite(text.trim()),
     );
     if (!mounted) return;
     setState(() {
       _busy = false;
-      _paired = neighbor;
+      _pairedFishId = pending?.card.fishId;
     });
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final paired = _paired;
+    final paired = ref
+        .watch(companionSocialProvider)
+        .neighbors
+        .where((n) => n.card.fishId == _pairedFishId)
+        .firstOrNull;
     final Widget body;
     if (paired != null) {
       body = _Paired(neighbor: paired);

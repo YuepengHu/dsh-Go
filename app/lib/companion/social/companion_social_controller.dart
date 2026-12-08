@@ -167,6 +167,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   void _render() {
     if (!ref.mounted) return;
     final now = _now.toLocal();
+    _db.expirePendingPairs(now);
     final day = SocialStore.localDay(now);
     final revision = _db.revision;
     final pending = _db.pendingHosting != null;
@@ -188,6 +189,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       hostingPending: pending,
       draft: s.draft,
       neighbors: s.neighbors,
+      pendingPairs: s.pendingPairs,
       postcards: s.postcards,
       pace: s.pace,
       hidden: s.hidden,
@@ -375,7 +377,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   }, forCurrentCompanion: true);
 
   @override
-  Future<SocialNeighbor?> acceptInvite(String text) => _ordered(() async {
+  Future<SocialPendingPair?> acceptInvite(String text) => _ordered<SocialPendingPair?>(() async {
     final epoch = _rosterEpoch;
     final from = _published();
     final code = SocialInviteCode.fromText(text);
@@ -400,12 +402,16 @@ class RealCompanionSocialController extends CompanionSocialController {
       body: {'token': code.token},
     );
     final id = _db.stagePair(to.card, to.json, now, frame, token: code.token);
-    final pending = _db.pendingMail().firstWhere((entry) => entry.id == id);
-    await _client.postMail(pending.fishId, pending.frame);
-    _checkLive(epoch);
-    _db.mailSent(id);
     _render();
-    return _neighbor(code.fishId);
+    if (id != null) {
+      final pending = _db.pendingMail().where((entry) => entry.id == id).firstOrNull;
+      if (pending == null) return null;
+      await _client.postMail(pending.fishId, pending.frame);
+      _checkLive(epoch);
+      _db.mailSent(id);
+    }
+    _render();
+    return state.pendingPairs.where((pair) => pair.card.fishId == code.fishId).firstOrNull;
   }, forCurrentCompanion: true);
 
   SocialNeighbor _neighbor(String fishId) => state.neighbors.firstWhere(
@@ -461,6 +467,8 @@ class RealCompanionSocialController extends CompanionSocialController {
     final delayed = <String>{};
     for (final item in _db.pendingMail()) {
       _checkLive();
+      // A preceding hosting or mail request may have crossed this deadline.
+      _db.expirePendingPairs(_now);
       if (delayed.contains(item.fishId) || !_db.hasPendingMail(item.id)) continue;
       try {
         await _client.postMail(item.fishId, item.frame);
@@ -481,20 +489,59 @@ class RealCompanionSocialController extends CompanionSocialController {
     final self = _own;
     if (id == _self.fishId || _db.isBlocked(id)) return true;
     if (mail.kind == 'pair') {
-      // Old invitations are revoked on a character switch.
-      if (self == null) return true;
+      // A switched companion needs an approved card before signing the
+      // refusal of a revoked code. Keep the frame available until then.
+      if (self == null) return false;
       final reply = sealSocialMail(
         self: _self,
         from: self,
         to: from,
         kind: 'pair_ok',
         at: _now.millisecondsSinceEpoch,
-        body: const {},
+        body: {'token': mail.body['token']},
       );
-      _db.redeemInvite(mail.body['token']! as String, from.card, from.json, _now, reply);
+      _db.redeemInvite(
+        mail.body['token']! as String,
+        from.card,
+        from.json,
+        _now,
+        reply,
+        rejection: (failure) => sealSocialMail(
+          self: _self,
+          from: self,
+          to: from,
+          kind: 'pair_no',
+          at: _now.millisecondsSinceEpoch,
+          body: {
+            'token': mail.body['token'],
+            'reason': switch (failure) {
+              SocialFailure.inviteExpired => 'expired',
+              SocialFailure.inviteUsed => 'used',
+              _ => 'invalid',
+            },
+          },
+        ),
+      );
       return true;
     }
-    if (mail.kind == 'pair_ok') _db.confirmStagedPair(from.card, from.json);
+    if (mail.kind == 'pair_ok') {
+      _db.confirmStagedPair(from.card, from.json, token: mail.body['token']! as String, now: _now);
+      return true;
+    }
+    if (mail.kind == 'pair_no') {
+      _db.refuseStagedPair(
+        from.card,
+        from.json,
+        token: mail.body['token']! as String,
+        reason: switch (mail.body['reason']) {
+          'expired' => SocialFailure.inviteExpired,
+          'used' => SocialFailure.inviteUsed,
+          _ => SocialFailure.inviteInvalid,
+        },
+        now: _now,
+      );
+      return true;
+    }
     if (_db.neighborWire(id) == null) return true;
     _db.updateNeighbor(from.card, from.json);
     if (mail.kind != 'postcard') return true;
@@ -709,6 +756,12 @@ class RealCompanionSocialController extends CompanionSocialController {
     _db.setHidden(on);
     _render();
     await _applyHosting();
+  });
+
+  @override
+  Future<void> dismissPendingPair(String fishId) => _ordered(() async {
+    _db.dismissPendingPair(fishId);
+    _render();
   });
 
   @override
