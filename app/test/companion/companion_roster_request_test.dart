@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dsh_app/companion/companion_keeper.dart';
+import 'package:dsh_app/companion/companion_memory.dart';
 import 'package:dsh_app/companion/companion_pack.dart';
 import 'package:dsh_app/companion/companion_state.dart';
 import 'package:dsh_app/l10n/gen/app_localizations.dart';
@@ -12,6 +13,7 @@ import 'package:dsh_app/ui/companion/companion_page.dart';
 import 'package:dsh_app/ui/companion/companion_stage.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/theme/app_theme.dart';
+import 'package:dsh_client/dsh_client.dart' show CompanionMemoryScopeStore;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,6 +36,7 @@ class _Preferences extends InMemorySharedPreferencesStore {
 
   String? denyOwner;
   int denied = 0;
+  String? acceptedOwner;
 
   @override
   Future<bool> setValue(String type, String key, Object value) {
@@ -41,6 +44,7 @@ class _Preferences extends InMemorySharedPreferencesStore {
       denied++;
       return Future.value(false);
     }
+    if (key == 'flutter.companion_identity_owner') acceptedOwner = value as String;
     return super.setValue(type, key, value);
   }
 }
@@ -55,10 +59,9 @@ Future<void> _until(WidgetTester tester, bool Function() ready) async {
 }
 
 void main() {
-  for (final refuse in [false, true]) {
-    testWidgets('the first ordinary question after a roster selection uses the selected character (refused: $refuse)', (
-      tester,
-    ) async {
+  testWidgets('ordinary questions use the selected role after a successful or refused settings switch', (tester) async {
+    final observed = <({bool refused, String? role, String system})>[];
+    for (final refuse in [false, true]) {
       final previous = SharedPreferencesStorePlatform.instance;
       final platform = _Preferences();
       SharedPreferences.resetStatic();
@@ -125,6 +128,8 @@ void main() {
       );
       await _until(tester, () => stage != null);
       stage!.onReady();
+      final container = ProviderScope.containerOf(tester.element(find.byType(CompanionPage)));
+      final owner = await settleMixed(tester, container.read(companionMemoryOwnerProvider(root.absolute.path).future));
       await tester.pump(const Duration(seconds: 8));
       await tester.tap(find.byIcon(AppIcons.more));
       final harbor = find.byWidgetPredicate((w) => w is CompanionRosterRow && w.name == 'Harbor' && !w.active);
@@ -133,7 +138,7 @@ void main() {
       await tester.pumpAndSettle();
       stage = null;
       await tester.tap(harbor);
-      await _until(tester, () => stage != null && (!refuse || platform.denied > 0));
+      await _until(tester, () => stage != null && (refuse ? platform.denied > 0 : platform.acceptedOwner == second));
       stage!.onReady();
       expect((await settleMixed(tester, store.characterIdentity())).key, second);
       await tester.pump(const Duration(seconds: 8));
@@ -141,14 +146,19 @@ void main() {
       await tester.pump();
       await tester.tap(find.byIcon(AppIcons.send).last);
       await _until(tester, () => systems.isNotEmpty);
-      final system = systems.single;
-      expect(system, contains(secondPersona));
-      expect(system, contains('Silver'));
-      expect(system, contains('Navigator'));
-      expect(system, isNot(contains(firstPersona)));
-      expect(system, isNot(contains('Amber')));
+      final source = owner.store.messages().singleWhere((row) => row['text'] == incomingText && row['role'] == 'user');
+      final role = owner.store.companionCharacter(source['character_id']! as String)?['source_key'] as String?;
+      expect(role, second);
+      observed.add((refused: refuse, role: role, system: systems.single));
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 20));
-    });
-  }
+    }
+    for (final row in observed) {
+      expect(row.system, contains('Read the silver sails.'), reason: 'refused: ${row.refused}');
+      expect(row.system, contains('Silver'));
+      expect(row.system, contains('Navigator'));
+      expect(row.system, isNot(contains('Count the amber lamps.')));
+      expect(row.system, isNot(contains('Amber')));
+    }
+  });
 }
