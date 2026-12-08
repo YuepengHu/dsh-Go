@@ -490,7 +490,12 @@ ${lowPower ? tavernCalmJs : ''}
   // write reads back at once, then settles to what the engine kept, or back
   // to that if it was refused; only the latest write to a scope counts.
   var vars={},msgs=[],loading=null;
-  function clone(v){return v===undefined?undefined:JSON.parse(JSON.stringify(v));}
+  function clone(v){
+    if(v===null||v===undefined||typeof v==='string'||typeof v==='boolean')return v;
+    // JSON turns negative zero into zero and non-finite numbers into null.
+    if(typeof v==='number')return Number.isFinite(v)?v||0:null;
+    return JSON.parse(JSON.stringify(v));
+  }
   function slot(o){
     var type=(o&&o.type)||'chat';
     if(type==='message'){
