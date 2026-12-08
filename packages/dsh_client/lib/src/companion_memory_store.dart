@@ -794,9 +794,11 @@ class CompanionMemoryStore {
       // A readable key can still locate the live callback when its payload is invalid.
       candidates.removeWhere((receipt) => !receipt.valid() && (tracked || receipt.message != throughId));
     }
-    // The collection visits each table contiguously. Readable legacy tables
-    // also need a cross-table merge when more than one can append to history.
-    final legacyAcrossTables = !tracked && candidates.isNotEmpty && candidates.first.table != candidates.last.table;
+    final recorded = candidates.where((receipt) => receipt.sequence != null).toList();
+    // The first upgraded writer numbers new inserts only. All older receipts
+    // precede those inserts and still need the legacy merge across tables.
+    if (unreadable == null) candidates.removeWhere((receipt) => receipt.sequence != null);
+    final legacyAcrossTables = candidates.isNotEmpty && candidates.first.table != candidates.last.table;
     if (unreadable != null || legacyAcrossTables) {
       // On a healthy read, keep invalid copies available for ordinary cleanup.
       // Only valid, still-unarchived receipts can affect transcript order.
@@ -807,7 +809,7 @@ class CompanionMemoryStore {
       if (unsettled.any((receipt) => receipt.sequence == null)) {
         // Both the ordinary and fallback queries visit one table in rowid order.
         // That order has no meaning across two different receipt tables.
-        final liveCopies = !tracked && throughTime != null && throughId != null
+        final liveCopies = (!tracked || unreadable == null) && throughTime != null && throughId != null
             ? candidates.where((receipt) => receipt.message == throughId).toList() : null;
         if (unsettled.any((receipt) => receipt.table != unsettled.first.table) || (liveCopies?.isNotEmpty ?? false)) {
           if (tracked && unreadable != null) {
@@ -850,9 +852,9 @@ class CompanionMemoryStore {
         useTableOrder = true;
       }
     }
-    final recorded = candidates.where((receipt) => receipt.sequence != null).toList();
-    if (!useTableOrder) recorded.sort((a, b) => a.sequence!.compareTo(b.sequence!));
-    final ordered = (useTableOrder ? candidates :
+    final keepSlots = useTableOrder && unreadable != null;
+    if (!keepSlots) recorded.sort((a, b) => a.sequence!.compareTo(b.sequence!));
+    final ordered = (keepSlots ? candidates :
         candidates.where((receipt) => receipt.sequence == null).followedBy(recorded)).iterator;
     while (ordered.moveNext()) {
       if (ordered.current.replay()) {
