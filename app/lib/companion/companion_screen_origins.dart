@@ -79,6 +79,9 @@ class CompanionScreenOrigins {
           final host = entry.value;
           if (host is String) {
             origins.sources[entry.key] = host;
+            if (host.isEmpty || !origins.hosts.contains(host)) {
+              origins.uncertain = true;
+            }
           } else {
             origins.uncertain = true;
           }
