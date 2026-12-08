@@ -2457,9 +2457,17 @@ class CompanionMemoryStore {
   // cannot open a new one (for example, the inch mark in a 15" display).
   static final _straightScreenQuotes = RegExp(r'(?<![0-9０-９])"[^"\r\n]*"');
 
+  // Layout may add or suppress a line break between Han characters without
+  // changing the observed words. Only the comparison uses this spelling.
+  static final _hanLayoutBreak = RegExp(r'(?<=\p{Script=Han})[\u200b\u2060]+(?=\p{Script=Han})', unicode: true);
+
   bool _screenDetailHas(String detail, MemoryRow fact, {bool stored = false}) {
+    detail = detail.replaceAll(_hanLayoutBreak, '');
+    final original = fact['text'] as String;
+    final words = original.replaceAll(_hanLayoutBreak, '');
+    if (words != original) fact = {...fact, 'text': words};
     Iterable<({int start, int end})> spans(String input) =>
-        stored ? _recordedFactSpans(input, fact) : _excludedFactSpans(input, fact['text'] as String);
+        stored ? _recordedFactSpans(input, fact) : _excludedFactSpans(input, words);
     if (spans(detail).isNotEmpty) return true;
     Set<int>? straightOpeners;
     for (final match in _quotedScreenSentence.allMatches(detail)) {
