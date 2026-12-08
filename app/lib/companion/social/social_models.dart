@@ -15,6 +15,7 @@ import 'social_card_drafter.dart';
 import 'social_identity.dart';
 import 'social_model_transport.dart';
 import 'social_pulse.dart';
+import 'social_store.dart' show SocialStore;
 import 'social_types.dart';
 
 export 'social_types.dart';
@@ -47,6 +48,12 @@ final oceanPulseProvider = StreamProvider.autoDispose<OceanPulse?>((ref) {
   final controller = ref.read(companionSocialProvider.notifier);
   void sync() => unawaited(controller.sync().catchError((Object _) {}));
   ref.onResume(sync);
-  scheduleMicrotask(() { if (ref.mounted) sync(); });
+  scheduleMicrotask(() {
+    if (ref.mounted) sync();
+  });
+  // While the porch is open, mail and due trips are checked on the pulse's
+  // cadence whether or not the count itself is shared.
+  final mail = Timer.periodic(SocialStore.pulseInterval, (_) => sync());
+  ref.onDispose(mail.cancel);
   return enabled ? watchSocialPulse(ref, enabled: () => ref.read(sharing)) : Stream.value(null);
 });
