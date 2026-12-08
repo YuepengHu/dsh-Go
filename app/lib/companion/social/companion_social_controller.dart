@@ -298,7 +298,7 @@ class RealCompanionSocialController extends CompanionSocialController {
         record.hasClaimedIsland &&
         account.id == record.githubId &&
         card.githubLogin == account.login) {
-      final claim = await ref.read(whaleIslandClientProvider).claim(account.credential!.token);
+      final claim = await ref.read(whaleIslandClientProvider).claim(account.credential!.token, fishId: _self.fishId);
       _checkLive(epoch);
       if (claim.githubId == record.githubId &&
           claim.workerSignature != null &&

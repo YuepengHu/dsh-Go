@@ -65,7 +65,8 @@ class SocialCardCodec {
       'whaleIsland': whaleIsland == null
           ? null
           : {
-              for (final key in ['serialNo', 'githubId', 'handle', 'dnaHash', 'workerSignature']) key: whaleIsland[key],
+              for (final key in ['serialNo', 'githubId', 'handle', 'dnaHash', 'fishId', 'workerSignature'])
+                key: whaleIsland[key],
               'dna': WhaleIslandDna.fromJson(whaleIsland['dna'])?.toJson(),
             },
       'updatedAtMs': updatedAtMs,
@@ -121,13 +122,13 @@ class SocialCardCodec {
       greetingLine: greeting,
       tags: interests,
       githubLogin: githubLogin as String?,
-      island: island == null ? null : await _island(island),
+      island: island == null ? null : await _island(island, fishId),
     );
     return SignedSocialCard._(canonical, card, publicKey, signingKey, updatedAt);
   }
 
-  Future<SocialIsland> _island(Object? wire) async {
-    if (wire is! Map) throw const FormatException('Invalid island');
+  Future<SocialIsland?> _island(Object? wire, String fishId) async {
+    if (wire is! Map || wire['fishId'] != fishId) return null;
     final serial = wire['serialNo'];
     final githubId = wire['githubId'];
     final handle = wire['handle'];
@@ -141,11 +142,14 @@ class SocialCardCodec {
         dna == null ||
         dna.dnaHash != wire['dnaHash'] ||
         signature is! String) {
-      throw const FormatException('Invalid island attestation');
+      return null;
     }
-    final claim = utf8.encode('dsh.island.v1\n$serial\n$githubId\n${dna.dnaHash}');
-    if (!await SocialIdentity.verify(claim, signature: signature, signingKey: islandPublicKey)) {
-      throw const FormatException('Invalid island signature');
+    final claim = utf8.encode('dsh.island.v2\n$serial\n$githubId\n${dna.dnaHash}\n$fishId');
+    try {
+      if (!await SocialIdentity.verify(claim, signature: signature, signingKey: islandPublicKey)) return null;
+    } on FormatException {
+      // A bad optional stamp does not invalidate the separately signed card.
+      return null;
     }
     return SocialIsland(serialNo: serial, dna: dna, handle: handle);
   }
