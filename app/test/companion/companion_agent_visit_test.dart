@@ -327,6 +327,28 @@ class _HeldOrigins extends CompanionScreenOrigins {
   }
 }
 
+class _ContendedOrigins extends CompanionScreenOrigins {
+  bool lockNext = false;
+  int completed = 0;
+
+  @override
+  void prune(CompanionMemoryStore store) {
+    if (lockNext) {
+      lockNext = false;
+      final writer = sqlite3.open(store.databasePath);
+      try {
+        writer.execute('BEGIN EXCLUSIVE');
+        super.prune(store);
+      } finally {
+        writer.close();
+      }
+    } else {
+      super.prune(store);
+    }
+    completed++;
+  }
+}
+
 class _HeldScreenRoutes extends _FirstScreenBinding {
   @override
   // ignore: overridden_fields
@@ -1444,6 +1466,41 @@ class _ScreenSendVisit {
 }
 
 void main() {
+  test('a committed deletion clears the room while its screen source directory is locked', () async {
+    final directory = Directory.systemTemp.createTempSync('room-source-cleanup-');
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final origins = _ContendedOrigins();
+    final visit = await _Visit.open([], memoryPath: '${directory.path}/memory.sqlite',
+      extra: [companionScreenOriginsProvider.overrideWithValue(origins)]);
+    await origins.ready;
+    final store = visit.memory.store;
+    const id = '00000000-0000-4000-8000-000000000001';
+    store.submitMessage(id: id, sessionId: store.lightSessionId, text: 'Forget this line.',
+      saidAtUtc: _now, offsetMinutes: 0);
+    final controls = visit.ui.controlChanges.length;
+    final completed = origins.completed;
+    final previous = FlutterError.onError;
+    final reported = <FlutterErrorDetails>[];
+    origins.lockNext = true;
+    try {
+      FlutterError.onError = reported.add;
+      store.deleteMessage(id: id, expectedSourceRev: 1);
+      visit.memory.changed();
+    } finally {
+      FlutterError.onError = previous;
+    }
+    expect(store.messages().where((row) => row['id'] == id), isEmpty);
+    expect(reported.map((detail) => detail.exception),
+      [isA<SqliteException>().having((e) => e.resultCode, 'resultCode', SqlError.SQLITE_BUSY)]);
+    expect(visit.ui.controlChanges.skip(controls), [false]);
+    expect(origins.completed, completed);
+    visit.memory.changed();
+    expect(origins.completed, completed + 1);
+    expect(visit.ui.controlChanges.skip(controls), [false]);
+    visit.memory.changed();
+    expect(origins.completed, completed + 1);
+  });
+
   for (final action in ['confirmed chat', 'rejected chat', 'text classifier', 'screen aside']) {
     test('a foreground $action retains its returned usage when the archive becomes read-only', () async {
       final directory = Directory.systemTemp.createTempSync('foreground-readonly-');
@@ -2623,6 +2680,139 @@ void main() {
         expect(attempts().length, first == 'journal' ? 1 : 0);
       }, _Loopback()));
     }
+  }
+
+  for (final (pressure, sourceChange) in [
+    ('usage', 'keep'), ('reply', 'keep'), ('both', 'keep'),
+    ('both', 'correct'), ('both', 'delete'), ('both and journal', 'keep'),
+    ('both and journal', 'recover both'), ('both and journal', 'recover journal'), ('both and journal', 'recover archive'),
+    ('read-only and journal', 'recover archive'), ('read-only and journal', 'recover journal'),
+  ]) {
+    final readOnly = pressure == 'read-only and journal';
+    final status = readOnly ? 'becomes read-only' : 'fills';
+    test('a displayed chat reopens after the archive $status ($pressure, $sourceChange)', () async {
+      final room = Directory.systemTemp.createTempSync('full-displayed-chat-');
+      addTearDown(() => room.deleteSync(recursive: true));
+      final path = '${room.path}/memory.sqlite';
+      const question = '是鲸吗？';
+      const reply = '我看见灰鲸从水面露出尾巴。';
+      final nextTurn = sourceChange == 'recover both';
+      final archiveOnly = sourceChange == 'recover archive';
+      Database? lockedJournal;
+      addTearDown(() => lockedJournal?.close());
+      late _Visit visit;
+      visit = await _Visit.open([_message(words: reply), if (nextTurn) _message(words: '我听到了。')],
+          memoryPath: path, beforeReply: (_) async {
+        if (visit.requests.length > 1) return;
+        final db = visit.database;
+        if (readOnly) {
+          db.execute('PRAGMA query_only=ON');
+          expect(() => db.execute('UPDATE memory_requests SET state=state'),
+              throwsA(isA<SqliteException>().having((e) => e.resultCode, 'code', SqlError.SQLITE_READONLY)));
+          lockedJournal = sqlite3.open('$path.screen-usage.sqlite')..execute('BEGIN EXCLUSIVE');
+          return;
+        }
+        db.execute('CREATE TABLE pressure(data BLOB)');
+        if (pressure != 'reply') {
+          db.execute('CREATE TEMP TRIGGER full_usage BEFORE UPDATE OF raw_usage ON memory_requests '
+              'BEGIN INSERT INTO pressure VALUES(zeroblob(4194304)); END');
+        }
+        if (pressure != 'usage') {
+          db.execute('CREATE TEMP TRIGGER full_reply BEFORE INSERT ON memory_messages '
+              "WHEN NEW.role='assistant' BEGIN INSERT INTO pressure VALUES(zeroblob(4194304)); END");
+        }
+        final pages = db.select('PRAGMA page_count').single.values.single as int;
+        db.execute('PRAGMA max_page_count=${pages + 8}');
+        expect(() => db.execute('INSERT INTO pressure VALUES(zeroblob(4194304))'),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'code', SqlError.SQLITE_FULL)));
+        if (pressure == 'both and journal') {
+          lockedJournal = sqlite3.open('$path.screen-usage.sqlite')..execute('BEGIN EXCLUSIVE');
+        }
+      });
+      final visible = <String>[];
+      visit.agent.addListener(() => visible.add(visit.attachment.text));
+      await visit.attachment.submit(question);
+      expect(visible, contains(reply));
+      expect(visit.requests, hasLength(1));
+      final sent = visit.memory.store.requests().single;
+      final source = visit.userSource;
+      final id = source['id']! as String;
+      final rev = source['source_rev']! as int;
+      if (sourceChange == 'correct') visit.memory.store.editMessage(id: id, expectedSourceRev: rev, text: '其实是海鸥。');
+      if (sourceChange == 'delete') visit.memory.store.deleteMessage(id: id, expectedSourceRev: rev);
+      if (sourceChange.startsWith('recover ')) {
+        if (!archiveOnly) {
+          lockedJournal?.close();
+          lockedJournal = null;
+        }
+        if (readOnly && archiveOnly) visit.database.execute('PRAGMA query_only=OFF');
+        if (!readOnly && (nextTurn || archiveOnly)) visit.database.execute('PRAGMA max_page_count=20000');
+        if (!readOnly && archiveOnly) {
+          visit.database.execute('DROP TRIGGER full_usage');
+          visit.database.execute('DROP TRIGGER full_reply');
+        }
+        await visit.attachment.openMemory();
+        if (archiveOnly) {
+          visit.memory.retryChatWrites();
+          final settled = visit.memory.store.requests().single;
+          expect([settled['id'], settled['sent_at_ms'], settled['terminal'], settled['input_uncached'], settled['output_tokens']],
+              [sent['id'], sent['sent_at_ms'], 'complete', 12, 8]);
+          expect(settled['raw_usage'], isNotNull);
+        }
+        if (readOnly && !archiveOnly) {
+          // Inspect the original receipt before restoring write access to the main archive.
+          final side = sqlite3.open('$path.screen-usage.sqlite', mode: OpenMode.readOnly);
+          try {
+            final present = side.select("SELECT 1 FROM sqlite_schema WHERE name='completed_chat_replies'").isNotEmpty;
+            final words = present ? side.select('SELECT words FROM completed_chat_replies WHERE request_id=?',
+                [sent['id']]).map((row) => row['words']).toList() : [];
+            expect(words, [reply]);
+          } finally {
+            side.close();
+            visit.database.execute('PRAGMA query_only=OFF');
+          }
+        }
+        if (nextTurn) {
+          await visit.attachment.submit('换个话题。');
+          expect(visible, contains('我听到了。'));
+          expect(visit.requests, hasLength(2));
+        }
+      }
+      await visit.close();
+      lockedJournal?.close();
+      lockedJournal = null;
+      for (var i = 0; i < 2; i++) {
+        final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+        try {
+          final requests = cold.requests();
+          expect(requests, hasLength(nextTurn ? 2 : 1));
+          final receipt = requests.singleWhere((row) => row['id'] == sent['id']);
+          expect([receipt['id'], receipt['sent_at_ms']], [sent['id'], sent['sent_at_ms']]);
+          final messages = cold.messages();
+          if (pressure == 'both and journal' && sourceChange == 'keep') {
+            expect(receipt['terminal'], isNot('complete'));
+            expect([receipt['raw_usage'], receipt['input_uncached'], receipt['output_tokens']], [null, null, null]);
+            expect(messages.map((row) => row['text']), [question]);
+          } else {
+            expect([receipt['terminal'], receipt['input_uncached'], receipt['output_tokens']], ['complete', 12, 8]);
+            if (archiveOnly) {
+              // The usage can settle without taking a sequence number through the locked journal.
+              expect(messages.first['text'], question);
+              expect(messages.skip(1).map((row) => [row['id'], row['text']]),
+                  anyOf(isEmpty, equals([['reply:$id:${sent['id']}', reply]])));
+              continue;
+            }
+            expect(messages.map((row) => row['text']), [
+              if (sourceChange == 'keep' || sourceChange.startsWith('recover ')) ...[question, reply],
+              if (sourceChange == 'correct') '其实是海鸥。', if (nextTurn) ...['换个话题。', '我听到了。'],
+            ]);
+            if (sourceChange == 'keep' || sourceChange.startsWith('recover ')) expect(messages[1]['id'], 'reply:$id:${sent['id']}');
+          }
+        } finally {
+          cold.close();
+        }
+      }
+    });
   }
 
   for (final change in ['keep', 'correct', 'delete', 'account after words', 'lock after billing']) {
