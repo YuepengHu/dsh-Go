@@ -823,9 +823,19 @@ const _js = r'''
     });
   });}
   function updateCharacterWith(name,updater){return attempt(function(){
-    return getCharacter(name).then(function(c){
-      return Promise.resolve(updater(c)).then(function(n){n=n===undefined?c:n;return replaceCharacter(name,n).then(function(){return n;});});
-    });
+    function update(){
+      var version=(res.characterData||{}).version;
+      return getCharacter(name).then(function(c){
+        if(!version)throw refused('revisionConflict','The character version is unavailable.');
+        return Promise.resolve(updater(c)).then(function(n){
+          if((res.characterData||{}).version!==version)throw refused('revisionConflict','The character changed while it was being edited.');
+          n=n===undefined?c:n;
+          return replaceCharacter(name,n).then(function(){return n;});
+        });
+      });
+    }
+    // The open-time card, or a resource event still installing its card, has no matching read version yet.
+    return card&&(!res.characterData||card!==res.characterData.data)?dsh.scripts.ready().then(update):update();
   });}
   share('replaceCharacter',watched(replaceCharacter));share('updateCharacterWith',watched(updateCharacterWith));
 ''';
