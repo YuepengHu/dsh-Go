@@ -19,10 +19,14 @@ class _PendingChoices extends PreviewTavern {
   _PendingChoices() : super(tick: Duration.zero);
 
   final gates = <String, Completer<void>>{};
+  String? failNext;
 
   @override
   Future<void> selectSibling(String chatId, String nodeId, [int? index]) async {
+    final fail = failNext == nodeId;
+    if (fail) failNext = null;
     await gates[nodeId]!.future;
+    if (fail) throw StateError('selection failed');
     await super.selectSibling(chatId, nodeId, index);
   }
 }
@@ -65,8 +69,8 @@ Future<void> _type(WidgetTester tester, String text) async {
 }
 
 void main() {
-  for (final firstFinishesFirst in [true, false]) {
-    testWidgets('two confirmed search hits open the last choice (first completes first: $firstFinishesFirst)', (tester) async {
+  for (final order in ['first then last', 'last then first', 'retry the same hit']) {
+    testWidgets('two confirmed search hits open the last choice: $order', (tester) async {
       final tavern = _PendingChoices();
       final (chat, first, last) = (await tester.runAsync(() async {
         final chat = await tavern.createChat('sample-innkeeper');
@@ -97,8 +101,11 @@ void main() {
       });
       addTearDown(observed.close);
 
-      for (final node in [first, last]) {
-        tavern.gates[node] = Completer<void>();
+      final retry = order == 'retry the same hit';
+      final target = retry ? first : last;
+      if (retry) tavern.failNext = first;
+      for (final node in [first, target]) {
+        tavern.gates.putIfAbsent(node, Completer<void>.new);
         await tester.tap(find.byKey(ValueKey('tavern-chat-search-hit-$node')));
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('tavern-chat-search-go')));
@@ -106,13 +113,14 @@ void main() {
         expect(searchRoute.isCurrent, isTrue);
       }
 
-      for (final node in firstFinishesFirst ? [first, last] : [last, first]) {
+      final finish = order == 'last then first' ? [target, first] : [first, target];
+      for (final node in finish.toSet()) {
         tavern.gates[node]!.complete();
         await tester.pumpAndSettle();
       }
-      expect(jumps, [last]);
+      expect(jumps, [target]);
       expect(chatRoute.isCurrent, isTrue);
-      expect((await tavern.path(chat)).last.nodeId, last);
+      expect((await tavern.path(chat)).last.nodeId, target);
     });
   }
 
