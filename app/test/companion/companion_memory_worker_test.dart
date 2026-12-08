@@ -663,6 +663,37 @@ void main() {
     });
   }
 
+  test('an unreadable app label leaves both screen originals available for maintenance', () async {
+    final phone = _Phone();
+    final role = phone.store.ensureCompanionCharacter(sourceKey: 'local:screen-label')['id']! as String;
+    for (final (id, words, label) in [
+      ('screen::first', '左边的灯亮了。', '地图'),
+      ('screen::second', '第二盏灯也亮了。', '航图'),
+    ]) {
+      phone.store.submitMessage(
+        id: id, sessionId: phone.store.lightSessionId, role: 'assistant', text: words,
+        saidAtUtc: phone.now++, offsetMinutes: 480, characterId: role,
+        screenSaw: '岸边有两盏灯', screenAppLabel: label,
+      );
+    }
+    phone.db.execute("UPDATE memory_messages SET screen_app_label=x'e59cb0e59bbe' WHERE id='screen::first'");
+
+    final posts = <http.Request>[];
+    final worker = phone.withHttp((request) async {
+      posts.add(request);
+      return _reply('没有需要新增的回忆。');
+    });
+    expect(await worker.extract(forceTail: true, offsetMinutes: 480), CompanionMemoryWork.committed);
+    final sources = (_input(posts.single)['sources'] as List).cast<Map>();
+    expect(sources.map((row) => row['text']), ['左边的灯亮了。', '第二盏灯也亮了。']);
+    expect(sources.first['saw'], '岸边有两盏灯');
+    expect(sources.first.containsKey('app_label'), isFalse);
+    expect(sources.last['app_label'], '航图');
+    final original = phone.db.select("SELECT hex(screen_app_label) AS bytes, typeof(screen_app_label) AS kind "
+        "FROM memory_messages WHERE id='screen::first'").single;
+    expect([original['kind'], original['bytes']], ['blob', 'E59CB0E59BBE']);
+  });
+
   test('screen maintenance sends actual assistant provenance and saves a shared moment without confirmation', () async {
     final phone = _Phone();
     final role = phone.store.ensureCompanionCharacter(sourceKey: 'local:screen-whale')['id']! as String;
