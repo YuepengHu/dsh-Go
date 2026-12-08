@@ -404,7 +404,7 @@ class NoiseIkSession {
     X25519KeyPair recipient,
     List<int> ephemeral,
     List<int> message, {
-    void Function(List<int>)? verify,
+    void Function(Uint8List)? verify,
   }) {
     // -> e, es, s, ss
     const payloadOffset = _dhLen * 2 + _tagBytes;
@@ -425,8 +425,10 @@ class NoiseIkSession {
       _symmetric.mixHash(remoteEphemeral);
       final Uint8List payload;
       if (role == NoiseRole.responder) {
-        final opened = _openInitiatorMessage(_symmetric, _static, remoteEphemeral, message, verify: _verifyRemoteStatic);
-        _remoteStatic = opened.senderPublicKey;
+        final opened = _openInitiatorMessage(_symmetric, _static, remoteEphemeral, message, verify: (sender) {
+          _remoteStatic = sender;
+          _verifyRemoteStatic(sender);
+        });
         payload = opened.payload;
       } else {
         // <- e, ee, se
