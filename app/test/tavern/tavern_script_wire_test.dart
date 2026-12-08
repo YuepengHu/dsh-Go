@@ -190,6 +190,46 @@ void main() {
     expect((variables['message']!['target']! as Map)['messageRef'], latest['ref']);
   });
 
+  test('only the canvas snapshot omits duplicate raw message variables', () async {
+    final card = await File('assets/tavern/sample_innkeeper.json').readAsBytes();
+    final character = await tavern.importCard(card, fileName: 'sample_innkeeper.json');
+    final chat = await tavern.createChat(character.id);
+    final context = _result(await _ask(wire, 'openContext', {'instanceId': 'canvas', 'chatId': chat}))! as Map;
+    final id = context['id'];
+    final data = [
+      {'visits': [1, 2]},
+      {'visits': [3]},
+    ];
+    _result(await _ask(wire, 'setChatMessages', {
+      'contextId': id,
+      'patches': [
+        {
+          'messageId': 0,
+          'fields': {
+            'swipes': ['First greeting', 'Second greeting'],
+            'swipesData': data,
+            'swipeId': 1,
+          },
+        },
+      ],
+    }));
+
+    Future<Map<String, Object?>> first(String method, [Map<String, Object?> options = const {}]) async {
+      final result = _result(await _ask(wire, method, {'contextId': id, ...options}))! as Map;
+      return (result['messages']! as List).first as Map<String, Object?>;
+    }
+
+    final full = await first('snapshot');
+    expect(await first('getChatMessages', {'includeSwipes': true}), full);
+    expect(full['message'], 'Second greeting');
+    expect(full['data'], data[1]);
+    expect(full.remove('rawData'), data[1]);
+    final swipes = (full['swipes']! as List).cast<Map<String, Object?>>();
+    expect(swipes.map((s) => s['data']).toList(), data);
+    expect(swipes.map((s) => s.remove('rawData')).toList(), data);
+    expect(await first('snapshot', {'canvasMessages': true}), full);
+  });
+
   test('messages written over the channel: created, changed, hidden, moved, deleted', () async {
     final card = await File('assets/tavern/sample_innkeeper.json').readAsBytes();
     final character = await tavern.importCard(card, fileName: 'sample_innkeeper.json');
