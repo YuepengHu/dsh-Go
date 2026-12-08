@@ -66,11 +66,11 @@ void main() {
   });
 
   test('relaxed visit responses keep usable prose and the first four pairs', () async {
-    const hello = '打扰啦，我带了桂花茶。外面刚下过雨。';
-    const goodbye = '伞落在门边了。我明天再来。';
+    const hello = '打扰啦，我带了桂花茶。\n外面刚下过雨。';
+    const goodbye = '伞落在门边了。\n我明天再来。';
     const pair = {'guest': hello, 'host': '来吧，地上还很滑。'};
     for (final (gift, count, home, postcard) in [
-      (VisitGift.none, 5, [goodbye], ['第一张。', '第二张。', '第三张。', '第四张。']),
+      (VisitGift.none, 5, ['  ', goodbye], ['第一张。', '第二张。', '第三张。', '第四张。']),
       (VisitGift.tea, 1, ['一。', '二。', '三。', '四。', '五。'], [goodbye]),
     ]) {
       final inputs = <String>[];
@@ -91,12 +91,18 @@ void main() {
       expect(inputs, hasLength(2));
       expect(inputs.last, isNot(contains('第五轮')));
       expect(visit.transcript.map((l) => (l.speaker, l.text)), [
-        for (var i = 0; i < kept; i++) ...[(VisitSpeaker.guest, hello), (VisitSpeaker.host, pair['host'])],
+        for (var i = 0; i < kept; i++) ...[
+          (VisitSpeaker.guest, hello.replaceAll('\n', ' ')),
+          (VisitSpeaker.host, pair['host']),
+        ],
       ]);
       expect(visit.guestGift, gift == VisitGift.none ? '空手' : _first['guestGift']);
       expect(visit.hostGift, _first['hostGift']);
-      expect(visit.reportForGuestOwner, home.take(4).join());
-      expect(visit.reportForHostOwner, postcard.take(3).join());
+      expect(
+        visit.reportForGuestOwner,
+        home.take(4).where((item) => item.trim().isNotEmpty).join().replaceAll('\n', ' '),
+      );
+      expect(visit.reportForHostOwner, postcard.take(3).join().replaceAll('\n', ' '));
     }
   });
 
