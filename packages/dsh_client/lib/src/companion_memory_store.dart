@@ -815,11 +815,7 @@ class CompanionMemoryStore {
           if (liveCopies != null && liveCopies.isNotEmpty) {
             final anchors = liveCopies.map((receipt) => receipt.position).where(pending.containsKey).toSet();
             if (anchors.isEmpty) {
-              // No stored copy can append the live message. Place its callback
-              // in table order using its own speech time, never an invalid payload.
-              final slot = liveCopies.first.position;
-              anchors.add(slot);
-              pending[slot] = throughTime!;
+              anchors.add(liveCopies.first.position);
             }
             callbackPositions = anchors;
           }
@@ -827,10 +823,14 @@ class CompanionMemoryStore {
           final times = <int, int>{};
           for (final receipt in candidates) {
             final saidAt = pending[receipt.position];
-            if (saidAt == null) continue;
-            final time = math.max(latest[receipt.table] ?? 0, saidAt);
-            latest[receipt.table] = time;
-            times[receipt.position] = time;
+            if (saidAt != null) {
+              final time = math.max(latest[receipt.table] ?? 0, saidAt);
+              latest[receipt.table] = time;
+              times[receipt.position] = time;
+            } else if (callbackPositions?.contains(receipt.position) ?? false) {
+              // The live callback has a time, but its unused copy cannot order later receipts.
+              times[receipt.position] = math.max(latest[receipt.table] ?? 0, throughTime!);
+            }
           }
           candidates.sort((a, b) {
             final byTime = (times[a.position] ?? -1).compareTo(times[b.position] ?? -1);
