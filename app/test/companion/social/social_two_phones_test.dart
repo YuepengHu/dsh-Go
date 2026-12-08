@@ -43,6 +43,7 @@ class _Worker {
   bool offlinePulse = false;
   WhaleIslandClaimResult? claim;
   final claimHeaders = <String?>[];
+  final claimedFishIds = <String>[];
 
   void advance(Duration interval) {
     now = now.add(interval);
@@ -58,6 +59,7 @@ class _Worker {
     final method = req.method;
     if (req.url.path == '/api/island/claim' && method == 'POST') {
       claimHeaders.add(req.headers['Authorization']);
+      claimedFishIds.add((jsonDecode(req.body) as Map)['fishId'] as String);
       return json(claim!.toJson());
     }
     expect(req.headers['Authorization'], isNull);
@@ -478,7 +480,8 @@ void main() {
       dnaHash: dna.dnaHash,
       claimedAt: '2026-12-08T12:00:00Z',
       totalClaimed: 30,
-      workerSignature: await issuer.sign(utf8.encode('dsh.island.v1\n17\n23\n${dna.dnaHash}')),
+      fishId: guest.id,
+      workerSignature: await issuer.sign(utf8.encode('dsh.island.v2\n17\n23\n${dna.dnaHash}\n${guest.id}')),
     );
     guest.codec = SocialCardCodec(islandPublicKey: issuer.signingKey);
     SharedPreferences.setMockInitialValues({
@@ -508,7 +511,17 @@ void main() {
     expect(worker.claimHeaders, ['Bearer $token']);
     expect(signed.card.githubLogin, login);
     expect(signed.card.island?.serialNo, 17);
+    expect(worker.claimedFishIds, [guest.id]);
     expect(hosted, isNot(contains(token)));
+
+    // A registry without a deployed signing key still returns the claim;
+    // the ordinary fish card can be published without an island stamp.
+    final unsignedClaim = worker.claim!.toJson()..remove('workerSignature');
+    worker.claim = WhaleIslandClaimResult.fromJson(unsignedClaim);
+    await guest.actions.publishCard(guest.state.card!);
+    final unstamped = await guest.codec.verify(jsonDecode(utf8.decode(worker.cards[guest.id]!)));
+    expect(unstamped.card.island, isNull);
+    expect(unstamped.card.fishName, signed.card.fishName);
 
     // The cached island belongs to account 23. Replacing the signed-in
     // account must not put that island on the replacement account's card.
@@ -517,7 +530,7 @@ void main() {
     await guest.actions.draftCard();
     await guest.actions.publishCard(guest.state.draft!);
     expect(guest.state.card?.island, isNull);
-    expect(worker.claimHeaders, hasLength(1));
+    expect(worker.claimHeaders, hasLength(2));
   });
 
   test('hiding a published card completes while a new draft is still running', () async {

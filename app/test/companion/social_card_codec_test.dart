@@ -110,7 +110,7 @@ void main() {
     await expectLater(codec.verify(await padded(8193)), throwsFormatException);
   });
 
-  test('island needs the pinned Worker signature and the hash of the supplied DNA', () async {
+  test('island needs a v2 signature bound to this fish and the supplied DNA', () async {
     final issuer = await SocialIdentity.load(MemorySecretStore());
     final signer = await SocialIdentity.load(MemorySecretStore());
     final pinned = SocialCardCodec(islandPublicKey: issuer.signingKey);
@@ -122,20 +122,54 @@ void main() {
       'handle': 'neighbor',
       'dna': dna.toJson(),
       'dnaHash': dna.dnaHash,
-      'workerSignature': await issuer.sign(utf8.encode('dsh.island.v1\n42\n23\n${dna.dnaHash}')),
+      'fishId': signer.fishId,
+      'workerSignature': await issuer.sign(utf8.encode('dsh.island.v2\n42\n23\n${dna.dnaHash}\n${signer.fishId}')),
       'unpublished': 'claim metadata',
     };
     final signed = await pinned.sign(base, signer, updatedAtMs: 1, whaleIsland: island);
     expect(signed.card.island?.serialNo, 42);
     expect(signed.canonical, isNot(contains('claim metadata')));
-    await expectLater(codec.verify(signed.json), throwsFormatException);
+    expect((signed.json['whaleIsland'] as Map)['fishId'], signer.fishId);
+    final other = await SocialIdentity.load(MemorySecretStore());
+    final second = SocialCard(fishId: other.fishId, fishName: '另一条鱼', ownerAlias: '');
+    final borrowed = await pinned.sign(second, other, updatedAtMs: 2, whaleIsland: island);
+    expect((await pinned.verify(borrowed.json)).card.island, isNull);
+    expect(borrowed.card.fishId, other.fishId);
+    final unbound = {...island}..remove('fishId');
+    expect((await pinned.sign(base, signer, updatedAtMs: 3, whaleIsland: unbound)).card.island, isNull);
+    final relabeled = await pinned.sign(
+      second,
+      other,
+      updatedAtMs: 4,
+      whaleIsland: {...island, 'fishId': other.fishId},
+    );
+    expect(relabeled.card.island, isNull);
+    expect(relabeled.card.fishName, second.fishName);
+    final rebound = {
+      ...island,
+      'fishId': other.fishId,
+      'workerSignature': await issuer.sign(utf8.encode('dsh.island.v2\n42\n23\n${dna.dnaHash}\n${other.fishId}')),
+    };
+    final renewed = await pinned.sign(second, other, updatedAtMs: 5, whaleIsland: rebound);
+    expect(renewed.card.island?.serialNo, signed.card.island?.serialNo);
+    expect(renewed.card.island?.dna, signed.card.island?.dna);
+    expect((await codec.verify(signed.json)).card.island, isNull);
     for (final invalid in [
       {...island, 'serialNo': 43},
       {...island, 'githubId': 25},
       {...island, 'dnaHash': 'wrong'},
       {...island, 'dna': WhaleIslandDna.fromSeed('other').toJson()},
+      {...island, 'workerSignature': 'invalid'},
+      {...island, 'workerSignature': await issuer.sign(utf8.encode('dsh.island.v1\n42\n23\n${dna.dnaHash}'))},
     ]) {
-      await expectLater(pinned.sign(base, signer, updatedAtMs: 1, whaleIsland: invalid), throwsFormatException);
+      final ordinary = await pinned.sign(base, signer, updatedAtMs: 1, whaleIsland: invalid);
+      expect(ordinary.card.island, isNull);
+      expect(ordinary.card.fishName, base.fishName);
     }
+    final malformed = signed.json..['whaleIsland'] = 'invalid';
+    malformed.remove('signature');
+    malformed['signature'] = await signer.sign(utf8.encode(canonicalSocialJson(malformed)));
+    expect((await pinned.verify(malformed)).card.island, isNull);
+    await expectLater(pinned.verify({...signed.json, 'fishName': 'unsigned edit'}), throwsFormatException);
   });
 }
