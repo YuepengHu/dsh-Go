@@ -68,8 +68,9 @@ class _Worker {
       if (offlinePulse) throw http.ClientException('No connection');
       return json({'online': 2, 'today': 2, 'at': now.millisecondsSinceEpoch});
     }
-    if (path.length < 5 || path.take(3).join('/') != 'api/fish/v1')
+    if (path.length < 5 || path.take(3).join('/') != 'api/fish/v1') {
       throw StateError('Unexpected route ${req.url.path}');
+    }
     final fish = path[3];
     final route = path.skip(4).join('/');
     final inbox = mail.putIfAbsent(fish, () => []);
