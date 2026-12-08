@@ -25,8 +25,11 @@ function identity() {
   const unsigned = { schema: 'dsh.fish.card.v2', fishId: id, signingKey,
     publicKey: generateKeyPairSync('x25519').publicKey.export({ format: 'jwk' }).x!, fishName: '汐🐟',
     ownerAlias: '', publicPersona: '远游', greetingLine: '你好', tags: [], whaleIsland: null, updatedAtMs: START };
-  const card = { ...unsigned, signature: sign(null, Buffer.from(canonicalJson(unsigned)), privateKey).toString('base64url') };
-  return { id, path, signed, card };
+  const cardNamed = (fishName: string) => {
+    const payload = { ...unsigned, fishName };
+    return { ...payload, signature: sign(null, Buffer.from(canonicalJson(payload)), privateKey).toString('base64url') };
+  };
+  return { id, path, signed, card: cardNamed(unsigned.fishName), cardNamed };
 }
 
 class Storage extends SqliteDoStorage {
@@ -106,6 +109,35 @@ describe('fish cards and blind mail', () => {
     expect(hidden.headers.get('Cache-Control')).toBe('public, max-age=60');
     await expectError(hidden, 404, 'not_found');
     expect((await (await get()).json()).frames[0].body).toBe('AP8');
+  });
+
+  it('serves replacements and republications on the next origin read with the same public freshness policy', async () => {
+    const { fish, call } = setup();
+    const read = () => call(new Request(ORIGIN + fish.path('card')));
+    const publicRead = async (expected: typeof fish.card | undefined) => {
+      const response = await read();
+      expect(response.headers.get('Cache-Control')).toBe('public, max-age=60');
+      expect(response.status).toBe(expected ? 200 : 404);
+      expect(await response.json()).toEqual(expected ?? { error: 'not_found' });
+    };
+    const put = (card: typeof fish.card) => call(fish.signed('PUT', 'card', JSON.stringify(card)));
+    const mutate = async (response: Promise<Response>) => {
+      const result = await response;
+      expect(result.status).toBe(204);
+      expect(result.headers.get('Cache-Control')).toBe('no-store');
+    };
+
+    await publicRead(undefined);
+    await mutate(put(fish.card));
+    await publicRead(fish.card);
+    const renamed = fish.cardNamed('潮生');
+    await mutate(put(renamed));
+    await publicRead(renamed);
+    await mutate(call(fish.signed('DELETE', 'card')));
+    await publicRead(undefined);
+    vi.setSystemTime(START + 1);
+    await mutate(put(fish.card));
+    await publicRead(fish.card);
   });
 
   it('binds the signed method, path, clock and exact body bytes before using the mailbox', async () => {
