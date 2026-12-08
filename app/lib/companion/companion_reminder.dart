@@ -54,10 +54,7 @@ List<CompanionReminderPart> parseCompanionReminders(String input) {
   final parts = <CompanionReminderPart>[];
   for (var index = 0; index < clauses.length; index++) {
     final raw = clauses[index].trim();
-    final text = raw
-        .replaceFirst(RegExp(r'[。.!！]+$'), '')
-        .replaceFirst(RegExp(r'^(?:请帮我|请|帮我)?(?:现实中|现实里|在我的手机上)?\s*'), '')
-        .replaceFirst(RegExp(r'^(?:另外)?再加一条\s*'), '');
+    final text = _withoutReminderPrefix(raw.replaceFirst(RegExp(r'[。.!！]+$'), ''));
     CompanionReminderCommand? command;
     final before = RegExp(r'^(.+?)提醒我(.*)$').firstMatch(text);
     final after = RegExp(r'^提醒我(.*)$').firstMatch(text);
@@ -88,6 +85,16 @@ List<CompanionReminderPart> parseCompanionReminders(String input) {
     parts.add((itemNo: index, raw: raw, command: command));
   }
   return parts;
+}
+
+String _withoutReminderPrefix(String text) => text
+    .replaceFirst(RegExp(r'^(?:请帮我|请|帮我)?(?:现实中|现实里|在我的手机上)?\s*'), '')
+    .replaceFirst(RegExp(r'^(?:另外)?再加一条\s*'), '');
+
+CompanionReminderCommand? companionReminderEditCommand(String expression, String wording) {
+  final when = _withoutReminderPrefix(expression.trim());
+  if ((when.isEmpty && wording.trim().isEmpty) || _reminderTime(when) == null) return null;
+  return (operation: 'amend', text: wording, when: when, target: null);
 }
 
 typedef _ReminderTime = ({String? date, String? time, String? zone});

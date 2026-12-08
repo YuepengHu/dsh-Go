@@ -756,19 +756,13 @@ class _CompanionTasksPageState extends ConsumerState<CompanionTasksPage> {
                   : () async {
                       final expression = '$when ${zone.trim()}'.trim();
                       final raw = '$expression提醒我$text';
-                      final parts = parseCompanionReminders(raw);
-                      final parsed = parts.length == 1 ? parts.single.command : null;
-                      if (parsed == null || parsed.operation != 'create') {
+                      final command = companionReminderEditCommand(expression, text);
+                      if (command == null) {
                         update(() => problem = dialog.l10n.companionReminderSyntax);
                         return;
                       }
                       update(() => saving = true);
-                      final ok = await _apply(task, (
-                        operation: 'amend',
-                        text: text,
-                        when: parsed.when,
-                        target: null,
-                      ), raw, askForDate: () {
+                      final ok = await _apply(task, command, raw, askForDate: () {
                         if (dialog.mounted) {
                           update(() => problem = dialog.l10n.companionReminderDateMissing);
                         }
