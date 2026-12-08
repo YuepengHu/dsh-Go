@@ -79,7 +79,7 @@ function setup(height = 720) {
   w.dsh.render([history]);
   w.dsh.stream('speaker', '<p>Short reply</p>');
   replySize?.();
-  return {w, fire, resize, commit: () => w.dsh.render([history, answer]), wrap: height => { rowHeight = height; }, gap: () => extent() - w.innerHeight - w.scrollY, scrolls: () => scrolls,
+  return {w, fire, resize, commit: () => w.dsh.render([history, answer]), wrap: height => { rowHeight = height; }, rowGrew: () => replySize?.(), gap: () => extent() - w.innerHeight - w.scrollY, scrolls: () => scrolls,
     listeners: () => events.get('resize')?.size ?? 0};
 }
 
@@ -142,6 +142,42 @@ test('a resize cannot reclaim the reader before their scroll event is delivered'
   p.fire('scroll');
   p.w.dsh.stream('speaker', '<p>Short reply continues</p>');
   assert.equal(p.w.scrollY, y);
+});
+
+test('a reader who returns to the end without a resize notification follows later text', () => {
+  const p = setup();
+  p.w.scrollY -= 450;
+  p.fire('scroll');
+  p.resize(410, false);
+  p.w.scrollY += p.gap();
+  p.fire('scroll');
+  p.w.dsh.stream('speaker', '<p>A few more words on the next line</p>');
+  p.wrap(96);
+  p.rowGrew(); // The old canvas updates synchronously on its next text tick.
+  p.w.dsh.stream('speaker', '<p>A few more words on the next line.</p>');
+  assert.equal(p.gap(), 0);
+});
+
+test('opening up the view does not turn a pending small scroll in history into following', () => {
+  const p = setup(410);
+  p.w.scrollY -= 350;
+  p.fire('scroll');
+  p.w.scrollY += 10; // A delayed scroll event, still 340 px from the old end.
+  const y = p.w.scrollY;
+  p.resize(720);
+  p.w.dsh.stream('speaker', '<p>Short reply continues</p>');
+  assert.equal(p.w.scrollY, y);
+});
+
+test('a later resize retains an explicit return to the bottom after a silent size change', () => {
+  const p = setup();
+  p.w.scrollY -= 450;
+  p.fire('scroll');
+  p.resize(410, false);
+  p.w.scrollY += p.gap();
+  p.fire('scroll');
+  p.resize(350);
+  assert.equal(p.gap(), 0);
 });
 
 test('width-only or visual-only changes and a closed reply do not steer the viewport', () => {
