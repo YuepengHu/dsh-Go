@@ -693,6 +693,44 @@ describe('POST /api/island/claim and GET /api/island/stats', () => {
     expect(b1.totalClaimed).toBe(1);
   });
 
+  it('preserves totals and serial numbers when a claim transaction rolls back at the end', async () => {
+    const { env, registryNs } = makeRegistryEnv();
+    const { registry, storage } = registryNs.getInstance();
+    const claim = (id: number) => claimWhaleIsland(
+      claimRequest('Bearer gho_owner'),
+      env,
+      mockGitHubFetcher({ userBody: { id, login: `owner_${id}` } }),
+    );
+    expect(await (await claim(1)).json()).toMatchObject({ serialNo: 1, totalClaimed: 1 });
+
+    let failNextTransaction = false;
+    const transactionSync = storage.transactionSync.bind(storage);
+    vi.spyOn(storage, 'transactionSync').mockImplementation(closure => transactionSync(() => {
+      const result = closure();
+      if (failNextTransaction) {
+        failNextTransaction = false;
+        throw new Error('claim transaction failed before commit');
+      }
+      return result;
+    }));
+    registry.deriveDna = async (...args) => {
+      const derived = await deriveWhaleIslandDna(...args);
+      failNextTransaction = true;
+      registry.deriveDna = deriveWhaleIslandDna;
+      return derived;
+    };
+
+    const failed = await claim(2);
+    expect(failed.status).toBe(503);
+    expect(await failed.json()).toEqual({ error: 'registry_unavailable' });
+    const stats = await whaleIslandStats(new Request(`${ORIGIN}/api/island/stats`), env);
+    expect(await stats.json()).toEqual({ schemaVersion: 1, totalClaimed: 1 });
+    expect(await (await claim(1)).json()).toMatchObject({ serialNo: 1, totalClaimed: 1 });
+    const retried = await claim(2);
+    expect(retried.status).toBe(200);
+    expect(await retried.json()).toMatchObject({ serialNo: 2, totalClaimed: 2 });
+  });
+
   it('persists dna_salt and claimed rows across Durable Object cold restarts', async () => {
     const { env, registryNs } = makeRegistryEnv();
     const before = (await (

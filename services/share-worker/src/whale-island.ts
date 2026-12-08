@@ -169,6 +169,7 @@ export async function verifyGitHubStargazer(
 export class WhaleIslandRegistry {
   private initialized = false;
   private cachedSaltHex: string | null = null;
+  private cachedTotal?: number;
 
   /** Injectable clock for deterministic tests. */
   now = () => Date.now();
@@ -220,7 +221,7 @@ export class WhaleIslandRegistry {
   }
 
   private totalClaimed(): number {
-    return this.state.storage.sql.exec<CountRow>('SELECT COUNT(*) AS total FROM islands').one().total;
+    return this.cachedTotal ??= this.state.storage.sql.exec<CountRow>('SELECT COUNT(*) AS total FROM islands').one().total;
   }
 
   private toClaimResponse(row: IslandRow, handle: string, totalClaimed: number): RegistryClaim {
@@ -282,6 +283,7 @@ export class WhaleIslandRegistry {
       const collision = sql.exec<HitRow>('SELECT 1 AS hit FROM islands WHERE dna_hash = ?', dnaHash).toArray();
       if (collision.length > 0) return 'dna_collision';
 
+      const totalClaimed = this.totalClaimed() + 1;
       const claimedAt = new Date(this.now()).toISOString();
       const dnaJson = JSON.stringify(dna);
       sql.exec(
@@ -298,7 +300,7 @@ export class WhaleIslandRegistry {
           githubId,
         )
         .one();
-      return this.toClaimResponse(inserted, handle, this.totalClaimed());
+      return this.toClaimResponse(inserted, handle, totalClaimed);
     });
   }
 
@@ -311,6 +313,7 @@ export class WhaleIslandRegistry {
       const { dna, dnaHash } = await this.deriveDna(githubId, saltHex, attempt);
       const result = this.tryClaimInTransaction(githubId, handle, dna, dnaHash);
       if (result !== 'dna_collision') {
+        this.cachedTotal = result.totalClaimed;
         return Response.json(result);
       }
     }
