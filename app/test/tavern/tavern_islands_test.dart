@@ -221,6 +221,14 @@ void main() {
     expect(tavernIslandReadsStory('<textarea>&lt;button onclick="eventEmit(1)"&gt;</textarea>'), isFalse);
   });
 
+  test('island event helpers are detected in decoded handler attributes', () {
+    expect(tavernIslandReadsStory('<button onclick="event&#69;mit(1)">Paint</button>'), isTrue);
+    expect(tavernIslandReadsStory("<body ONLOAD='&#101;ventMakeFirst(1, paint)'>"), isTrue);
+    expect(tavernIslandReadsStory('<button onclick=eventRemoveList&#x65;ner(1,paint)>Paint</button>'), isTrue);
+    expect(tavernIslandReadsStory('<script>draw()</script><p>event&#69;mit</p>'), isFalse);
+    expect(tavernIslandReadsStory('<button title="event&#69;mit" onclick="draw()">Paint</button>'), isFalse);
+  });
+
   test("a status bar's island reads its floor (read only), with jQuery and lodash first", () {
     expect(tavernIslandReadsStory("<script>await waitGlobalInitialized('Mvu');</script>"), isTrue);
     expect(tavernIslandReadsStory("<script>getVariables({type:'message'})</script>"), isTrue);
