@@ -115,8 +115,6 @@ final _assignedAttribute = RegExp(
   r'''^[ \t\n\f\r]+(?:[^ \t\n\f\r/'"=<>]+[ \t\n\f\r]+)*[^ \t\n\f\r/'"=<>]+[ \t\n\f\r]*=[ \t\n\f\r]*''',
 );
 final _quotedTail = RegExp(r'''(?:"[^"]*"|'[^']*')''' '$_oneParagraphInTag' r'$');
-final _nextMarkupOrBlank = RegExp(r'<|\n[ \t]*\n');
-final _blockClosingTag = RegExp(r'''</([^ \t\n\f\r/'"<>]+)[ \t\n\f\r]*>''');
 
 bool _inBlockProse(String text, int start) {
   while (start > 0) {
@@ -135,10 +133,32 @@ bool _hasInlineAttribute(String attributes) {
 }
 
 bool _followedByClose(String text, RegExpMatch token) {
-  final mark = _nextMarkupOrBlank.allMatches(text, token.end).firstOrNull;
-  if (mark == null || mark[0] != '<') return false;
-  final close = _blockClosingTag.matchAsPrefix(text, mark.start);
-  return close != null && close[1]!.toLowerCase() == token[3]!.toLowerCase();
+  final name = token[3]!.toLowerCase();
+  var depth = 1;
+  var marks = _blockToken.allMatches(text, token.end).iterator;
+  while (marks.moveNext()) {
+    final mark = marks.current;
+    // A new prose paragraph ends the lookahead, including another ambiguous
+    // tag that already crosses a blank outside its quotes.
+    if (mark[1] != null || mark[4] != null) return false;
+    if (mark[0] == '<!--') {
+      final end = text.indexOf('-->', mark.end);
+      if (end < 0) return false;
+      marks = _blockToken.allMatches(text, end + 3).iterator;
+      continue;
+    }
+    final child = mark[3]!.toLowerCase();
+    if (mark[2] == '/') {
+      if (child == name && --depth == 0) return true;
+    } else if (_blockTextEnd[child] case final raw?) {
+      final end = raw.allMatches(text, mark.end).firstOrNull;
+      if (end == null) return false;
+      marks = _blockToken.allMatches(text, end.end).iterator;
+    } else if (child == name) {
+      depth++;
+    }
+  }
+  return false;
 }
 
 final _blockTextEnd = {

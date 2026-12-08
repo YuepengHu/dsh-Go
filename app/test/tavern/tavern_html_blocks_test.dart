@@ -62,6 +62,13 @@ void main() {
     }
   });
 
+  test('closing tag examples in attributes, comments and textarea do not join comparisons', () {
+    for (final sample in ['<span title="</b>">end</span>', '<!-- </b> -->', '<textarea>Example </b></textarea>']) {
+      final parts = ['Compare a<b', 'Some words.', 'Return a > $sample'];
+      expect(tavernHtmlBlocks(parts.join('\n\n')), parts);
+    }
+  });
+
   test('preformatted children and textarea text keep their own closing rules', () {
     for (final panel in [
       '<pre><span title="</pre>">a</span>\n  \nb</pre>',
