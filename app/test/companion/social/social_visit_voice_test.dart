@@ -38,6 +38,7 @@ void main() {
   final rejected = throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.noModel));
   for (final (name, run, calls) in <(String, Future<VisitOutcome> Function(List<String>), int)>[
     ('guest repeats the design appendix example', (s) => _visit(s, guest: _designExample), 1),
+    ('guest explains the visit as an errand', (s) => _visit(s, guest: 'My owner sent me to see you.'), 1),
     ('host calls the visit an assignment', (s) => _visit(s, host: 'My owner told me to come over.'), 1),
     ('home report uses the assignment voice', (s) => _visit(s, home: 'My owner asked me to call on you.'), 2),
     ('postcard repeats the design appendix example', (s) => _visit(s, postcard: _designExample), 2),
@@ -47,6 +48,18 @@ void main() {
       final systems = <String>[];
       await expectLater(run(systems), rejected);
       expect(systems, hasLength(calls));
+    });
+  }
+
+  for (final sentence in [
+    'My owner sent me to Paris last spring.',
+    'I was sent by my owner to the fish market last week.',
+  ]) {
+    test('an ordinary past destination is kept: $sentence', () async {
+      final systems = <String>[];
+      final visit = await _visit(systems, guest: sentence, postcard: sentence);
+      expect(visit.transcript.first.text, sentence);
+      expect(visit.reportForHostOwner, contains(sentence));
     });
   }
 
