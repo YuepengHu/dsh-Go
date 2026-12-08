@@ -139,6 +139,25 @@ void main() {
     expect(tavernIslandNeeds('YAML', '<script>lazy()</script>'), isFalse);
   });
 
+  test('islands load zod for computed and optional member access', () {
+    for (final expression in [
+      "z['string']().parse('ready')",
+      "z?.string().parse('ready')",
+      "z?.['string']().parse('ready')",
+      "window['z'].string().parse('ready')",
+      "self?.z.string().parse('ready')",
+      "globalThis?.['z'].string().parse('ready')",
+    ]) {
+      expect(tavernIslandNeeds('zod', '<script>$expression</script>'), isTrue, reason: expression);
+      expect(tavernIslandNeeds('YAML', '<script>$expression</script>'), isFalse, reason: expression);
+    }
+    expect(tavernIslandNeeds('zod', '''<button onclick="z['string']()">Read</button>'''), isTrue);
+    expect(tavernIslandNeeds('zod', r"<script>row.z?.label; row.z['label']; $z['label']</script>"), isFalse);
+    expect(tavernIslandNeeds('zod', "<script>chart.window?.z; chart.self['z']; chart.globalThis?.z</script>"), isFalse);
+    expect(tavernIslandNeeds('zod', "<script>const z = [7]; show(z[index])</script>"), isFalse);
+    expect(tavernIslandNeeds('zod', "<p>z?.string and window['z']</p>"), isFalse);
+  });
+
   test("zod and YAML only for what a page's scripts use, not its CSS or text", () {
     // A card's page: Google Fonts by @import, the word import in its text,
     // jQuery and a z-index in its script.
