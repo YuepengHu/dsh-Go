@@ -73,16 +73,17 @@ final _wantsYaml = RegExp('\\bYAML\\b|$_module');
 /// a text colour (ST gives it the body's) is not black. Set again in place on a
 /// theme change ([tavernPageColorsJs]): reloading the page would run a card's
 /// scripts, and what they write, once more.
-Map<String, String> tavernPageColors(Map<String, Color> colors) => {
+Map<String, String> tavernPageColors(Map<String, Color> colors, {double? fontSize}) => {
   for (final MapEntry(:key, :value) in colors.entries)
     '--dsh-$key':
         'rgba(${(value.r * 255).round()},${(value.g * 255).round()},${(value.b * 255).round()},${value.a.toStringAsFixed(3)})',
+  if (fontSize != null) '--dsh-reading-size': '${fontSize}px',
   '--dsh-scheme': (colors['text']?.computeLuminance() ?? 0) > 0.5 ? 'dark' : 'light',
 };
 
-/// JavaScript that sets [colors] ([tavernPageColors]) on a loaded page.
-String tavernPageColorsJs(Map<String, Color> colors) =>
-    '(function(s){${tavernPageColors(colors).entries.map((e) => 's.setProperty(${jsonEncode(e.key)},${jsonEncode(e.value)});').join()}})(document.documentElement.style)';
+/// Updates the colours and optional reading size on a loaded page.
+String tavernPageColorsJs(Map<String, Color> colors, {double? fontSize}) =>
+    '(function(s){${tavernPageColors(colors, fontSize: fontSize).entries.map((e) => 's.setProperty(${jsonEncode(e.key)},${jsonEncode(e.value)});').join()}})(document.documentElement.style)';
 
 /// A fenced code block (up to three spaces in, as Markdown allows): its
 /// fence, its info string, its body. As CommonMark has it, the whole opening
@@ -299,10 +300,10 @@ String tavernIslandDocument(
 <meta name="viewport" content="width=device-width, initial-scale=1">
 ${policy == null ? '' : '<meta http-equiv="Content-Security-Policy" content="$policy">'}
 <style>
-:root{${tavernPageColors({'text': text, 'accent': accent}).entries.map((e) => '${e.key}:${e.value};').join()}}
+:root{${tavernPageColors({'text': text, 'accent': accent}, fontSize: fontSize).entries.map((e) => '${e.key}:${e.value};').join()}}
 html,body{margin:0;padding:0;background:transparent;}
 #dsh-island{display:flow-root;}
-body{color:var(--dsh-text);font:${fontSize}px/1.5 system-ui,-apple-system,"Noto Sans CJK SC",sans-serif;overflow-wrap:anywhere;}
+body{color:var(--dsh-text);font:var(--dsh-reading-size)/1.5 system-ui,-apple-system,"Noto Sans CJK SC",sans-serif;overflow-wrap:anywhere;}
 a{color:var(--dsh-accent);}
 button,input,select,textarea{color-scheme:var(--dsh-scheme);}
 img,video,svg{max-width:100%;height:auto;}
