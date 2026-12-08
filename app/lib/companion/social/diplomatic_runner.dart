@@ -177,9 +177,9 @@ final _metaVoice = RegExp(
 final _end = RegExp(r'''[。！？!?]+|\.+(?=\s|$|[”’"')])''');
 // The period after a title or initial belongs to the name, not a second sentence.
 final _namePrefix = RegExp(r'\b(?:[Mm]rs?|[Mm][sx]|[Dd]r|[Ss]t|[A-Z])\.(?=\s+[A-Z])');
-// Letters, numbers and symbols can carry a sentence. Emoji can also start with punctuation.
+// Letters, numbers and symbols can carry a sentence. Blank braille has no dots. Emoji can start with punctuation.
 final _reportContent = RegExp(
-  r'(?!\p{Default_Ignorable_Code_Point})[\p{L}\p{N}\p{S}]'
+  r'(?![\p{Default_Ignorable_Code_Point}\u2800])[\p{L}\p{N}\p{S}]'
   r'|\p{Extended_Pictographic}\uFE0F|[#*]\uFE0F?\u20E3',
   unicode: true,
 );
