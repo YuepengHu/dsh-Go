@@ -205,6 +205,7 @@ if (page.label !== 'unset') throw Error('coordinate label changed');
       '<button onclick=z?.string().parse(this.textContent)>Read</button>',
       "<script>const axis='z'; const schema=z?.string(); label=schema.parse('ready')</script>",
       "<script>label=(window['z']?.string()).parse('ready')</script>",
+      "<script>const makeSchema=() => (window['z']?.string)(); label=makeSchema().parse('ready')</script>",
     ]) {
       expect(tavernIslandNeeds('zod', html), isTrue, reason: html);
     }
@@ -219,6 +220,8 @@ if (page.label !== 'unset') throw Error('coordinate label changed');
       r'''const pattern=/"/; var z;
           const aria="status"; label=z?.string()?.parse('ready') ?? 'unset' ''',
       "String(window['z']?.string()).toUpperCase()",
+      "const read=()=>String(window['z']?.string()); label=read()",
+      r'''const example="() => (window['z']?.string)()"; const ratio=16/9; label=example+" "+ratio''',
       "look((window['z']?.string())).text",
       "const key='z'; Object.keys(window).includes(key) ? z?.string().parse('ready') : 'unset'",
       "const url=`https://example.test/`; var z;\nlabel=z?.string()?.parse('ready') ?? 'unset'",
