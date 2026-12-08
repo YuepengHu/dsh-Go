@@ -503,7 +503,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     if (old == null || old.length != next.length) return false;
     for (var i = 0; i < old.length; i++) {
       final (a, b) = (old[i], next[i]);
-      if (a.nodeId != b.nodeId) return false;
+      if (a.nodeId != b.nodeId || a.role != b.role) return false;
       if (a.nodeId == streaming) continue;
       if (a.text != b.text ||
           a.reasoning != b.reasoning ||
