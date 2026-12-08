@@ -76,7 +76,8 @@ async function open() {
   const owner=page.slice(ownerStart,page.indexOf('\n',ownerStart));
   const program = [
     'var dsh={},window={event},document={},marks={},activeFront=null,phaseView=null,chat={};',
-    'var watched=f=>f, adoptResources=()=>{},preloadPresets=()=>{},renumber=()=>{},notifyDisplayedMvu=()=>{};',
+    'var adoptResources=()=>{},preloadPresets=()=>{},renumber=()=>{},notifyDisplayedMvu=()=>{};',
+    section('  var watching=[];', '  var names='),
     section('  var vars={},msgs=[],loading=null;', '  // getChatMessages(range'),
     section('  var renames={', '  // Events (酒馆助手'),
     section('  function floorOf(', '  function getLastMessageId('),
