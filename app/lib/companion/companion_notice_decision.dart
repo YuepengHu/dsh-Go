@@ -34,8 +34,7 @@ class CompanionNoticeDecision {
   int ageAt(CompanionInitiativeClock now) {
     final start = batchClock;
     if (start == null || start.monoMs < 0 || now.monoMs < start.monoMs) return now.wallMs - atMs;
-    final initialAge = start.wallMs - atMs;
-    return initialAge < 0 ? initialAge : initialAge + (now.monoMs - start.monoMs);
+    return (start.wallMs - atMs) + (now.monoMs - start.monoMs);
   }
 }
 
