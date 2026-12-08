@@ -42,6 +42,10 @@ import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_client/dsh_client.dart';
+import 'package:dsh_app/l10n/gen/app_localizations.dart';
+import 'package:dsh_app/ui/companion/companion_persona_page.dart';
+import 'package:dsh_app/ui/theme/app_theme.dart';
+import 'package:flutter/material.dart' show Builder, MaterialApp, MaterialPageRoute, Navigator, Scaffold, Text, TextButton, TextField;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show SizedBox;
@@ -1462,6 +1466,101 @@ class _ScreenSendVisit {
 }
 
 void main() {
+  for (final start in ['pack default', 'previous name', 'first whale name', 'written persona']) {
+    testWidgets('renaming without editing the persona keeps screen speech in the current voice ($start)', (tester) async {
+      final whale = start == 'first whale name';
+      final written = start == 'written persona';
+      final key = whale ? companionBundledCharacterKey : 'local:harbor-gull';
+      final packName = whale ? '鲸鱼娘' : '泊湾海鸥';
+      const formerName = '白帆旧称', newName = '芦苇小舟', personalWords = '我喜欢旧甲板的白帆旧称徽章。';
+      final hasName = start == 'previous name' || written;
+      final oldName = hasName ? formerName : packName;
+      SharedPreferences.setMockInitialValues({
+        'companion_mode': 'light',
+        'companion_initiative_enabled': false,
+        'companion_identity_owner': key,
+        if (hasName) 'companion_name': formerName,
+        if (written) 'companion_persona_v1': jsonEncode({'custom': personalWords, 'callMe': ''}),
+      });
+
+      const oldLine = '用旧名向海面问好。', currentLine = '用新名向海面问好。';
+      final classifiers = <String>[], conversations = <String>[];
+      final visit = (await tester.runAsync(() => _Visit.open([], auxiliary: (request) {
+        final body = jsonDecode(request.body) as Map;
+        final system = body['system']! as String;
+        if (system.contains('你正坐在对方身边')) {
+          classifiers.add(system);
+          return _message(words: jsonEncode({
+            'scene': 'video', 'mood': 'calm', 'salience': 0.8, 'busy': false,
+            'quip': system.contains('你是$oldName，') ? oldLine : currentLine, 'saw': '海边帆船', 'emotion': 'calm',
+          }));
+        }
+        conversations.add(jsonEncode(body['messages']));
+        return _message(words: '一起看看海面。');
+      })))!;
+      final character = CompanionCharacter(name: packName);
+      visit.attachment.updateCharacter(character, const CompanionMoves(), sourceKey: key);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: visit.container,
+        child: MaterialApp(
+          theme: buildDarkTheme(), locale: const Locale('zh'),
+          localizationsDelegates: L10n.localizationsDelegates, supportedLocales: L10n.supportedLocales,
+          home: Builder(builder: (context) => Scaffold(body: TextButton(
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => CompanionPersonaPage(sourceKey: key, packName: packName, whale: whale),
+            )),
+            child: const Text('她的设定'),
+          ))),
+        ),
+      ));
+      await tester.tap(find.text('她的设定'));
+      await tester.pumpAndSettle();
+      final fields = find.byType(TextField);
+      final before = tester.widget<TextField>(fields.at(2)).controller!.text;
+      expect(before, written ? equals(personalWords) : contains('你是$oldName，'));
+      await tester.enterText(fields.first, newName);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+
+      await tester.runAsync(() async {
+        final room = _AmbientUi()..entered = Completer<void>();
+        final resident = visit.agent.retainAlwaysOn(root: Future.value(visit.root), character: character,
+            moves: const CompanionMoves(), sourceKey: key, ui: room,
+            mapHandoff: CompanionMapHandoff(visit.container.read(companionMapsProvider)));
+        final port = _ScreenSamplePort()..install();
+        port.releaseNote.complete();
+        final observer = CompanionScreenObserver(agent: visit.agent);
+        try {
+          observer.start();
+          await room.entered!.future.timeout(const Duration(seconds: 10));
+          final store = visit.memory.store;
+          bool screenSource(MemoryRow row) => (row['id']! as String).startsWith('screen:');
+          await _until(() => store.messages().any(screenSource));
+          observer.dispose();
+          await visit.attachment.submit('刚才在海边说了什么？');
+          expect(classifiers.single, contains(newName));
+          expect(classifiers.single, isNot(contains('你是$oldName，')));
+          if (written) expect(classifiers.single, contains(personalWords));
+          expect(room.presented.single.text, currentLine);
+          expect(store.messages().singleWhere(screenSource)['text'], currentLine);
+          expect(conversations.last, contains(currentLine));
+          expect(conversations.last, isNot(contains(oldLine)));
+          final prefs = await SharedPreferences.getInstance();
+          final stored = jsonDecode(prefs.getString('companion_persona_v1') ?? '{}') as Map;
+          expect(prefs.getString('companion_name'), newName);
+          expect(stored['custom'] ?? '', written ? personalWords : '');
+        } finally {
+          observer.dispose();
+          await Future<void>.delayed(Duration.zero);
+          port.close();
+          resident.close();
+          await visit.close();
+        }
+      });
+    });
+  }
+
   for (final action in ['confirmed chat', 'rejected chat', 'text classifier', 'screen aside']) {
     test('a foreground $action retains its returned usage when the archive becomes read-only', () async {
       final directory = Directory.systemTemp.createTempSync('foreground-readonly-');
