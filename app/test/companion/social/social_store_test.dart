@@ -175,7 +175,7 @@ void main() {
     expect(store.isBlocked('friend'), isTrue);
     expect(store.neighborWire('friend'), isNull);
     expect(store.receivePostcard(_post('late')), isFalse);
-    expect(() => store.stagePair(_friend, _wire, _at, _frame, token: 'more'), _failure(SocialFailure.inviteInvalid));
+    expect(() => store.stagePair(_friend, _wire, _at, _frame, token: 'more'), _failure(SocialFailure.neighborGone));
   });
 
   test('authenticated confirmation can promote only a staged peer with both matching keys', () {
@@ -251,7 +251,7 @@ void main() {
     expect(store.reconcileRoster('first'), isTrue);
     reopen();
     expect(store.rosterGeneration, 2);
-    expect(() => store.bindIdentity('someone-else'), _failure(SocialFailure.offline));
+    expect(() => store.bindIdentity('someone-else'), throwsStateError);
     store.bindIdentity(_me.fishId);
     expect(store.needsRosterDraft, isTrue);
     store.saveDraft(_me);

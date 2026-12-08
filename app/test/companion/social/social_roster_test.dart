@@ -146,10 +146,11 @@ void main() {
     final old = state().draft!;
     await actions().publishCard(old);
     expect((jsonDecode(hosted!) as Map)['fishName'], '阿蓝');
+    final previouslyHosted = hosted;
 
     final wait = drafter.wait = Completer<void>();
     final staleAttempt = actions().draftCard();
-    final rejected = expectLater(staleAttempt, throwsA(isA<SocialException>()));
+    final finished = expectLater(staleAttempt, completes);
     await drafter.started.future;
     currentName = '阿白';
     denyDelete = true;
@@ -158,10 +159,13 @@ void main() {
     container.read(socialRosterChangeProvider.notifier).changed();
     await deleted.future.timeout(const Duration(seconds: 10));
     wait.complete();
-    await rejected;
+    await finished;
     expect(state().card, isNull);
-    await expectLater(actions().publishCard(old.copyWith(ownerAlias: '旧窗口')), throwsA(isA<SocialException>()));
-    expect((jsonDecode(hosted!) as Map)['fishName'], '阿蓝');
+    await actions().publishCard(old.copyWith(ownerAlias: '旧窗口'));
+    expect(state().card, isNull);
+    expect(state().visitFailure, isNull);
+    expect(state().hostingPending, isTrue);
+    expect(hosted, previouslyHosted);
 
     container.dispose();
     denyDelete = false;

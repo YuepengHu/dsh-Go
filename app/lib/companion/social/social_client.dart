@@ -37,14 +37,14 @@ class SocialClient {
 
   static String _fishPath(String fishId) {
     if (fishId.length != 20 || !RegExp(r'^[0-9a-f]+$').hasMatch(fishId)) {
-      throw const SocialClientException(SocialFailure.inviteInvalid, 'bad_fish_id');
+      throw ArgumentError('Invalid fish ID.');
     }
     return '/api/fish/v1/$fishId';
   }
 
   Future<void> putCard(SocialIdentity self, SignedSocialCard card) async {
     if (self.fishId != card.card.fishId) {
-      throw const SocialClientException(SocialFailure.inviteInvalid, 'bad_fish_id');
+      throw StateError('The hosted card must belong to the signing identity.');
     }
     await _request('PUT', '${_fishPath(self.fishId)}/card', self: self, body: utf8.encode(card.canonical));
   }
@@ -57,7 +57,7 @@ class SocialClient {
       if (card.card.fishId != fishId) throw const FormatException('Wrong hosted card');
       return card;
     } on FormatException {
-      throw const SocialClientException(SocialFailure.inviteInvalid, 'bad_card');
+      throw const SocialClientException(SocialFailure.neighborGone, 'bad_card');
     }
   }
 
@@ -67,7 +67,7 @@ class SocialClient {
 
   Future<void> postMail(String fishId, Uint8List frame) async {
     if (frame.length > maxSocialMailBytes) {
-      throw const SocialClientException(SocialFailure.inviteInvalid, 'too_large');
+      throw ArgumentError('The mail frame exceeds the transport limit.');
     }
     await _request('POST', '${_fishPath(fishId)}/mail', body: frame, binary: true);
   }
@@ -177,7 +177,6 @@ class SocialClient {
     final failure = switch (code) {
       'rate_limited' || 'mailbox_full' => SocialFailure.rateLimited,
       'not_found' => SocialFailure.neighborGone,
-      'bad_signature' || 'stale_request' || 'bad_request' || 'too_large' => SocialFailure.inviteInvalid,
       _ when status == 429 => SocialFailure.rateLimited,
       _ when status == 404 => SocialFailure.neighborGone,
       _ => SocialFailure.offline,

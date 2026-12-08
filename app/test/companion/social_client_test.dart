@@ -113,7 +113,8 @@ void main() {
   test('maps Worker and network failures while retaining the Worker error code', () async {
     for (final (status, code, failure) in [
       (413, 'mailbox_full', SocialFailure.rateLimited),
-      (413, 'too_large', SocialFailure.inviteInvalid),
+      (413, 'too_large', SocialFailure.offline),
+      (401, 'bad_signature', SocialFailure.offline),
       (429, 'rate_limited', SocialFailure.rateLimited),
     ]) {
       final api = client((_) async => http.Response(jsonEncode({'error': code}), status));

@@ -30,11 +30,15 @@ final socialWaitProvider = Provider<Future<void> Function(Duration)>((_) => (del
 final socialStoreProvider = FutureProvider<SocialStore>((ref) async {
   final root = Directory('${(await getApplicationSupportDirectory()).path}/companion');
   await root.create(recursive: true);
-  if (!ref.mounted) throw const SocialException(SocialFailure.offline);
+  if (!ref.mounted) throw const _SocialActionCancelled();
   final store = SocialStore.open(root.path);
   ref.onDispose(store.close);
   return store;
 });
+
+class _SocialActionCancelled implements Exception {
+  const _SocialActionCancelled();
+}
 
 class RealCompanionSocialController extends CompanionSocialController {
   RealCompanionSocialController(this.drafter, this.runner);
@@ -101,7 +105,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       _checkLive(epoch);
       _own = verified;
       if (_own!.signingKey != _self.signingKey || _own!.publicKey != _self.publicKey) {
-        throw const SocialException(SocialFailure.offline);
+        throw StateError('The stored card belongs to another identity.');
       }
     }
     _checkLive();
@@ -122,30 +126,33 @@ class RealCompanionSocialController extends CompanionSocialController {
     }
   }
 
+  bool _isCurrent(int? epoch) => ref.mounted && (epoch == null || epoch == _rosterEpoch);
+
   void _checkLive([int? epoch]) {
-    if (!ref.mounted) throw const SocialException(SocialFailure.offline);
-    if (epoch != null && epoch != _rosterEpoch) throw const SocialException(SocialFailure.inviteInvalid);
+    if (!_isCurrent(epoch)) throw const _SocialActionCancelled();
   }
 
-  Future<T> _ordered<T>(Future<T> Function() action) {
-    final next = _tail.then((_) => _local(action));
+  Future<T?> _ordered<T>(Future<T> Function() action, {bool forCurrentCompanion = false}) {
+    final epoch = forCurrentCompanion && ref.mounted ? _rosterEpoch : null;
+    final next = _tail.then((_) => _local(action, epoch: epoch));
     _tail = next.then<void>((_) {}, onError: (Object _) {});
     return next;
   }
 
-  Future<T> _local<T>(Future<T> Function() action) async {
-    _checkLive();
+  Future<T?> _local<T>(Future<T> Function() action, {int? epoch}) async {
     try {
+      _checkLive(epoch);
       await _ready();
-      _checkLive();
+      _checkLive(epoch);
       await _reconcileRoster();
+      _checkLive(epoch);
       return await action();
-    } on SocialException {
+    } catch (error) {
+      if (error is _SocialActionCancelled || !_isCurrent(epoch)) return null;
+      if (error is SocketException || error is TimeoutException) {
+        throw const SocialException(SocialFailure.offline);
+      }
       rethrow;
-    } on FormatException {
-      throw const SocialException(SocialFailure.inviteInvalid);
-    } on Exception {
-      throw const SocialException(SocialFailure.offline);
     }
   }
 
@@ -181,10 +188,10 @@ class RealCompanionSocialController extends CompanionSocialController {
     }
   }
 
-  SignedSocialCard _published() => _own ?? (throw const SocialException(SocialFailure.inviteInvalid));
+  SignedSocialCard _published() => _own ?? (throw StateError('Publish a social card first.'));
 
   @override
-  Future<void> draftCard() => _local(_startDraft);
+  Future<void> draftCard() => _local(_startDraft, epoch: ref.mounted ? _rosterEpoch : null);
 
   void _cancelDraft() {
     _draftTicket++;
@@ -204,7 +211,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   }
 
   Future<void> _draft(int ticket) async {
-    if (_rosterKey == null && _db.rosterGeneration > 0) throw const SocialException(SocialFailure.inviteInvalid);
+    if (_rosterKey == null && _db.rosterGeneration > 0) return;
     final epoch = _rosterEpoch;
     _drafting = true;
     _render();
@@ -223,12 +230,14 @@ class RealCompanionSocialController extends CompanionSocialController {
       final persona = socialPublicText(ref.read(companionPersonaProvider).custom);
       final card = await _model(drafter).draft(base: base, persona: persona, variant: _db.nextDraftVariant());
       _checkLive(epoch);
-      if (ticket != _draftTicket) throw const SocialException(SocialFailure.inviteInvalid);
+      if (ticket != _draftTicket) return;
       _db.saveDraft(SocialCard(fishId: base.fishId, fishName: socialPublicText(name.isEmpty ? card.fishName : name),
         ownerAlias: socialPublicText(card.ownerAlias), githubLogin: alias, publicPersona: socialPublicText(card.publicPersona),
         tags: card.tags.map(socialPublicText).toList(), greetingLine: socialPublicText(card.greetingLine)));
-    } on UnimplementedError {
-      throw const SocialException(SocialFailure.noModel);
+    } catch (error) {
+      if (ticket != _draftTicket || !_isCurrent(epoch)) return;
+      if (error is UnimplementedError) throw const SocialException(SocialFailure.noModel);
+      rethrow;
     } finally {
       if (ticket == _draftTicket) {
         _drafting = false;
@@ -242,7 +251,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     final epoch = _rosterEpoch;
     final generation = _db.rosterGeneration;
     if ((_rosterKey == null && generation > 0) || (card.localDraftGeneration ?? 0) != generation) {
-      throw const SocialException(SocialFailure.inviteInvalid);
+      return;
     }
     requirePublicText(socialCardText(card));
     await Future.wait([ref.read(workshopAccountProvider.notifier).ready, ref.read(easterEggProvider.notifier).ready]);
@@ -281,7 +290,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     await _applyHosting();
     // Public hosting is complete. Each peer update can retry on next sync.
     await _drainOutbox();
-  });
+  }, forCurrentCompanion: true);
 
   Future<void> _applyHosting() {
     final next = _hosting.then((_) => _writeHosting());
@@ -308,7 +317,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   }
 
   @override
-  Future<SocialInvite> createInvite() => _ordered(() async {
+  Future<SocialInvite?> createInvite() => _ordered(() async {
     final epoch = _rosterEpoch;
     _published();
     if (state.hidden) throw const SocialException(SocialFailure.neighborGone);
@@ -319,18 +328,18 @@ class RealCompanionSocialController extends CompanionSocialController {
     final until = _now.add(SocialStore.inviteLifetime);
     _db.issueInvite(code.token, until);
     return SocialInvite(link: code.link, expiresAt: until);
-  });
+  }, forCurrentCompanion: true);
 
   @override
-  Future<SocialNeighbor> acceptInvite(String text) => _ordered(() async {
+  Future<SocialNeighbor?> acceptInvite(String text) => _ordered(() async {
     final epoch = _rosterEpoch;
+    final from = _published();
     final code = SocialInviteCode.fromText(text);
     if (code == null) throw const SocialException(SocialFailure.inviteInvalid);
     if (code.fishId == _self.fishId) throw const SocialException(SocialFailure.ownInvite);
     if (_db.scannedInviteUsed(code.fishId, code.token)) throw const SocialException(SocialFailure.inviteUsed);
-    if (_db.isBlocked(code.fishId)) throw const SocialException(SocialFailure.inviteInvalid);
+    if (_db.isBlocked(code.fishId)) throw const SocialException(SocialFailure.neighborGone);
     if (_db.neighborWire(code.fishId) != null) throw const SocialException(SocialFailure.alreadyNeighbors);
-    final from = _published();
     final to = await _client.getCard(code.fishId);
     _checkLive(epoch);
     if (to == null) throw const SocialException(SocialFailure.neighborGone);
@@ -347,7 +356,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     _db.mailSent(id);
     _render();
     return _neighbor(code.fishId);
-  });
+  }, forCurrentCompanion: true);
 
   SocialNeighbor _neighbor(String fishId) => state.neighbors.firstWhere((n) => n.card.fishId == fishId,
       orElse: () => throw const SocialException(SocialFailure.neighborGone));
@@ -448,7 +457,7 @@ class RealCompanionSocialController extends CompanionSocialController {
 
   @override
   Future<void> sendVisit(String fishId, {required VisitGift gift, String? note}) =>
-      _ordered(() => _depart(fishId, gift, note));
+      _ordered(() => _depart(fishId, gift, note), forCurrentCompanion: true);
 
   Future<void> _depart(String fishId, VisitGift gift, String? note) async {
     final epoch = _rosterEpoch;
@@ -557,9 +566,6 @@ class RealCompanionSocialController extends CompanionSocialController {
 
   @override
   Future<void> setPace(SocialPace pace) => _ordered(() async {
-    if (pace.customDays < 1 || (pace.perNeighborDailyCap ?? 1) < 1) {
-      throw const SocialException(SocialFailure.inviteInvalid);
-    }
     _db.setPace(pace);
     _render();
   });

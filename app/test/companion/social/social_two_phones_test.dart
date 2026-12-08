@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:dsh_app/companion/companion_float.dart' show companionPackNameProvider;
 import 'package:dsh_app/companion/social/companion_social_controller.dart';
+import 'package:dsh_app/companion/social/companion_social_roster.dart';
 import 'package:dsh_app/companion/social/social_card_codec.dart';
 import 'package:dsh_app/companion/social/social_client.dart';
 import 'package:dsh_app/companion/social/social_identity.dart';
@@ -22,6 +23,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 /// The HTTP boundary stores public cards and opaque mail. It has no phone keys.
 class _Worker {
@@ -34,6 +36,7 @@ class _Worker {
   String? preserveNextAckFor;
   String? duplicateNextPostFor;
   String? loseNextPostResponseFor;
+  Future<void> Function(http.Request)? beforeRequest;
   final pulseMethods = <String>[];
   bool offlinePulse = false;
   WhaleIslandClaimResult? claim;
@@ -45,6 +48,9 @@ class _Worker {
   }
 
   Future<http.Response> handle(http.Request req) async {
+    if (beforeRequest case final hook?) {
+      await hook(req);
+    }
     http.Response json(Object? value, [int code = 200]) => http.Response.bytes(utf8.encode(jsonEncode(value)), code);
     final path = req.url.pathSegments;
     final method = req.method;
@@ -122,16 +128,22 @@ class _Drafter implements SocialCardDrafter {
   String? lastPersona;
   Completer<void>? parked;
   Completer<void>? started;
+  Object? failure;
+  String nextPersona = '在海边听雨';
 
   @override
   Future<SocialCard> draft({required SocialCard base, required String persona, required int variant}) async {
+    if (failure case final error?) {
+      throw error;
+    }
+    final projection = nextPersona;
     variants.add(variant);
     lastBase = base;
     lastPersona = persona;
     started?.complete();
     if (parked case final wait?) await wait.future;
     return base.copyWith(fishName: name, ownerAlias: base.ownerAlias.isEmpty ? '屋主' : base.ownerAlias,
-        publicPersona: '在海边听雨');
+        publicPersona: projection);
   }
 }
 
@@ -255,9 +267,10 @@ void main() {
   });
 
   Future<SocialInvite> pair() async {
-    final invite = await host.actions.createInvite();
+    final invite = (await host.actions.createInvite())!;
     expect(invite.expiresAt.difference(worker.now), const Duration(minutes: 30));
-    await guest.actions.acceptInvite(invite.link.toString());
+    final accepted = (await guest.actions.acceptInvite(invite.link.toString()))!;
+    expect(accepted.card.fishId, host.id);
     expect(guest.state.neighbors.single.card.fishId, host.id);
     await host.actions.sync();
     await guest.actions.sync();
@@ -265,12 +278,117 @@ void main() {
     return invite;
   }
 
+  test('creating or accepting an invitation requires a published local card', () async {
+    final newcomer = _Phone(worker, '新邻居');
+    addTearDown(newcomer.dispose);
+    await newcomer.actions.sync();
+    final invite = (await host.actions.createInvite())!;
+    await expectLater(newcomer.actions.createInvite(), throwsStateError);
+    await expectLater(newcomer.actions.acceptInvite(invite.link.toString()), throwsStateError);
+    expect(newcomer.state.neighbors, isEmpty);
+    expect(worker.mail[host.id], isEmpty);
+  });
+
+  test('draft errors preserve their source and only transport failures report offline', () async {
+    for (final error in [const FormatException('draft format'), Exception('local projection'), StateError('draft')]) {
+      guest.drafter.failure = error;
+      await expectLater(guest.actions.draftCard(), throwsA(same(error)));
+      expect(guest.state.drafting, isFalse);
+    }
+    for (final error in [const SocketException('offline'), TimeoutException('model connection')]) {
+      guest.drafter.failure = error;
+      await expectLater(guest.actions.draftCard(), _failsWith(SocialFailure.offline));
+    }
+    guest.drafter.failure = const SocialClientException(SocialFailure.rateLimited, 'rate_limited');
+    await expectLater(guest.actions.draftCard(), _failsWith(SocialFailure.rateLimited));
+    guest.drafter.failure = const SocialException(SocialFailure.noModel);
+    await expectLater(guest.actions.draftCard(), _failsWith(SocialFailure.noModel));
+  });
+
+  test('a failed SQLite pace write surfaces the database error', () async {
+    final db = sqlite3.open('${guest.directory.path}/social.sqlite');
+    try {
+      db.execute('''CREATE TRIGGER fail_pace BEFORE UPDATE OF pace ON settings
+        BEGIN SELECT RAISE(ABORT, 'test pace write'); END''');
+      await expectLater(
+        guest.actions.setPace(const SocialPace(pace: VisitPace.weekly)),
+        throwsA(isA<SqliteException>().having((e) => e.message, 'message', contains('test pace write'))),
+      );
+      expect(guest.state.pace.pace, VisitPace.manual);
+    } finally {
+      db.close();
+    }
+  });
+
+  test('pace persists typed settings without a second range check inside the controller', () async {
+    await guest.actions.setPace(const SocialPace(customDays: 0, perNeighborDailyCap: 0));
+    guest.restart();
+    await guest.actions.sync();
+    expect(guest.state.pace.customDays, 0);
+    expect(guest.state.pace.perNeighborDailyCap, 0);
+  });
+
+  test('a superseded draft finishes quietly and leaves the later draft in place', () async {
+    final entered = guest.drafter.started = Completer<void>();
+    final release = guest.drafter.parked = Completer<void>();
+    guest.drafter.nextPersona = '旧稿';
+    final first = guest.actions.draftCard();
+    await entered.future.timeout(const Duration(seconds: 5));
+    try {
+      guest.drafter.started = null;
+      guest.drafter.parked = null;
+      guest.drafter.nextPersona = '新稿';
+      await guest.actions.draftCard();
+    } finally {
+      release.complete();
+    }
+    await first;
+    expect(guest.state.draft?.publicPersona, '新稿');
+    expect(guest.state.drafting, isFalse);
+  });
+
+  for (final creating in [true, false]) {
+    test('a roster change quietly cancels a pending ${creating ? 'create' : 'accept'} invitation', () async {
+      final invite = (await host.actions.createInvite())!;
+      final hostId = host.id;
+      final guestId = guest.id;
+      if (creating) {
+        // Keep the host operation in flight until the companion changes.
+        final store = await guest.container.read(socialStoreProvider.future);
+        store.savePublished(guest.state.card!, store.ownWire!);
+      }
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      worker.beforeRequest = (request) async {
+        final target = creating ? guestId : hostId;
+        final method = creating ? 'PUT' : 'GET';
+        if (request.method == method && request.url.path == '/api/fish/v1/$target/card' && !entered.isCompleted) {
+          entered.complete();
+          await release.future;
+        }
+      };
+      final result = creating ? guest.actions.createInvite() : guest.actions.acceptInvite(invite.link.toString());
+      try {
+        await entered.future.timeout(const Duration(seconds: 5));
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('companion_identity_owner', 'new owner');
+        guest.container.read(socialRosterChangeProvider.notifier).changed();
+      } finally {
+        release.complete();
+      }
+      expect(await result, isNull);
+      await guest.actions.sync();
+      expect(guest.state.neighbors, isEmpty);
+      expect(worker.mail[hostId], isEmpty);
+    });
+  }
+
   test('pair, visit, retry delivery and reopen the journal on two independent phones', () async {
     worker.duplicateNextPostFor = host.id;
     final invite = await pair();
     expect(host.state.neighbors, hasLength(1));
     await expectLater(host.actions.acceptInvite(invite.link.toString()), _failsWith(SocialFailure.ownInvite));
-    final fresh = await host.actions.createInvite();
+    final fresh = (await host.actions.createInvite())!;
     await expectLater(guest.actions.acceptInvite(fresh.link.toString()), _failsWith(SocialFailure.alreadyNeighbors));
 
     await guest.actions.setHidden(true);
@@ -382,7 +500,7 @@ void main() {
   });
 
   test('damaged envelopes are acknowledged independently from a valid pair behind them', () async {
-    final invite = await host.actions.createInvite();
+    final invite = (await host.actions.createInvite())!;
     await guest.actions.acceptInvite(invite.link.toString());
     final inbox = worker.mail[host.id]!;
     inbox.insertAll(0, [
@@ -401,7 +519,7 @@ void main() {
     final other = _Phone(worker, '小螺');
     addTearDown(other.dispose);
     await other.publish();
-    final invite = await other.actions.createInvite();
+    final invite = (await other.actions.createInvite())!;
     await guest.actions.acceptInvite(invite.link.toString());
     await other.actions.sync();
     await guest.actions.setPace(const SocialPace(pace: VisitPace.daily));
@@ -427,7 +545,7 @@ void main() {
   });
 
   test('the issuer spends no token delivered at the thirty-minute expiry boundary', () async {
-    final invite = await host.actions.createInvite();
+    final invite = (await host.actions.createInvite())!;
     await guest.actions.acceptInvite(invite.link.toString());
     worker.advance(invite.expiresAt.difference(worker.now));
     await host.actions.sync();
@@ -437,7 +555,7 @@ void main() {
   });
 
   test('an accepted pair POST with a lost response recovers after a restart', () async {
-    final invite = await host.actions.createInvite();
+    final invite = (await host.actions.createInvite())!;
     worker.loseNextPostResponseFor = host.id;
     await expectLater(guest.actions.acceptInvite(invite.link.toString()), _failsWith(SocialFailure.offline));
     expect(guest.state.neighbors, isEmpty);
@@ -482,7 +600,7 @@ void main() {
     await guest.actions.removeNeighbor(host.id);
     host.restart();
     await host.actions.sync();
-    final fresh = await host.actions.createInvite();
+    final fresh = (await host.actions.createInvite())!;
     await guest.actions.acceptInvite(fresh.link.toString());
     await host.actions.sync();
     expect(host.state.neighbors, isEmpty);

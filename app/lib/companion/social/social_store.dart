@@ -191,7 +191,7 @@ class SocialStore {
   void bindIdentity(String fishId) => _transaction(() {
     final owner = _db.select('SELECT owner_fish FROM roster').single['owner_fish'] as String?;
     final existing = owner ?? ownWire?['fishId'];
-    if (existing != null && existing != fishId) throw const SocialException(SocialFailure.offline);
+    if (existing != null && existing != fishId) throw StateError('The social database belongs to another identity.');
     if (owner == null) _db.execute('UPDATE roster SET owner_fish=?', [fishId]);
   });
 
@@ -345,7 +345,7 @@ class SocialStore {
   }
 
   void addNeighbor(SocialCard card, Map<String, dynamic> wire, DateTime now) => _transaction(() {
-    if (isBlocked(card.fishId)) throw const SocialException(SocialFailure.inviteInvalid);
+    if (isBlocked(card.fishId)) throw const SocialException(SocialFailure.neighborGone);
     _insertNeighbor(card, wire, now);
   });
 
@@ -353,7 +353,7 @@ class SocialStore {
   /// a successful POST promotes the peer; restarting can resend the same frame.
   int stagePair(SocialCard card, Map<String, dynamic> wire, DateTime now, Uint8List frame, {required String token}) =>
       _transaction(() {
-    if (isBlocked(card.fishId)) throw const SocialException(SocialFailure.inviteInvalid);
+    if (isBlocked(card.fishId)) throw const SocialException(SocialFailure.neighborGone);
     if (scannedInviteUsed(card.fishId, token)) throw const SocialException(SocialFailure.inviteUsed);
     if (neighborWire(card.fishId) != null) throw const SocialException(SocialFailure.alreadyNeighbors);
     final digest = _digest('${card.fishId}\n$token');
