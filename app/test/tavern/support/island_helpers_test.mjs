@@ -45,6 +45,54 @@ test('zod and YAML are there, and waitGlobalInitialized gives them', async () =>
   assert.equal(await later, 7);
 });
 
+test('eventClearEvent removes local ordinary and once listeners for only that event', async () => {
+  const { run, posted } = island();
+  run("window.seen=[];eventOn('discard',function(){seen.push('ordinary');});eventOnce('discard',function(){seen.push('once');});");
+  run("eventOn('paint',function(){seen.push('paint');});");
+  assert.equal(run("eventClearEvent('missing')"), undefined);
+  assert.equal(run("eventClearEvent('discard')"), undefined);
+  await run("eventEmit('discard')");
+  await run("eventEmit('paint')");
+  assert.deepEqual(plain(run('seen')), ['paint']);
+  run("eventOn('discard',function(){seen.push('fresh');});");
+  await run("eventEmit('discard')");
+  assert.deepEqual(plain(run('seen')), ['paint', 'fresh']);
+  assert.deepEqual(posted, []);
+});
+
+test('eventClearListener removes the original callback from every event, including once', async () => {
+  const { run, posted } = island();
+  run("window.seen=[];function stale(){seen.push('stale');}function keep(){seen.push('keep');}");
+  run("eventOn('first',stale);eventOnce('second',stale);eventMakeFirst('third',stale);eventOn('first',keep);eventOn('third',keep);");
+  assert.equal(run("eventClearListener(function(){})"), undefined);
+  assert.equal(run("eventClearListener(stale)"), undefined);
+  assert.equal(run("eventClearListener(stale)"), undefined);
+  await run("eventEmit('first')");
+  await run("eventEmit('second')");
+  await run("eventEmit('third')");
+  assert.deepEqual(plain(run('seen')), ['keep', 'keep']);
+  assert.deepEqual(posted, []);
+});
+
+test('eventClearAll resets one island without clearing another island', async () => {
+  const a = island(), b = island();
+  for (const current of [a, b]) {
+    current.run("window.seen=[];eventOn('first',function(){seen.push('first');});eventOnce('second',function(){seen.push('second');});");
+  }
+  assert.equal(a.run('eventClearAll()'), undefined);
+  assert.equal(a.run('eventClearAll()'), undefined);
+  a.run("eventOn('paint',function(){seen.push('paint');});");
+  for (const current of [a, b]) {
+    await current.run("eventEmit('first')");
+    await current.run("eventEmit('second')");
+  }
+  await a.run("eventEmit('paint')");
+  assert.deepEqual(plain(a.run('seen')), ['paint']);
+  assert.deepEqual(plain(b.run('seen')), ['first', 'second']);
+  assert.deepEqual(a.posted, []);
+  assert.deepEqual(b.posted, []);
+});
+
 test('getAllVariables: global, character, chat, then this floor, each over the last', () => {
   const { run } = island();
   assert.deepEqual(plain(run('getAllVariables()')), {

@@ -169,6 +169,17 @@ void main() {
     expect(tavernIslandNeeds('zod', '<p>YAML 和 z.object( 在正文里</p>'), isFalse);
   });
 
+  test('local event cleanup helpers select code without selecting prose or JSON', () {
+    for (final helper in ['eventClearEvent', 'eventClearListener', 'eventClearAll']) {
+      expect(tavernIslandReadsStory('<script>$helper()</script>'), isTrue);
+      expect(tavernIslandReadsStory('<button onclick="$helper()">清理</button>'), isTrue);
+      expect(tavernIslandReadsStory('<p>$helper</p>'), isFalse);
+      expect(tavernIslandReadsStory('<script type="application/json">"$helper"</script>'), isFalse);
+    }
+    expect(tavernIslandReadsStory('<button onclick="eventClear&#65;ll()">清理</button>'), isTrue);
+    expect(tavernIslandReadsStory('<script>window.ready=true;</script><p>eventClearAll</p>'), isFalse);
+  });
+
   test('a fence closes on a run of its own mark at least as long, as CommonMark has it', () {
     expect((tavernParts('```text\n<body>x</body>\n````').single as TavernIslandPart).html, '<body>x</body>');
     expect((tavernParts('~~~~\n<body>y</body>\n~~~~~').single as TavernIslandPart).html, '<body>y</body>');
