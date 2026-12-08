@@ -24,13 +24,21 @@ class _SocialSecretStore implements SecretStore {
 }
 
 final socialIdentityStoreProvider = Provider<SecretStore>((ref) => const _SocialSecretStore());
-final socialIdentityProvider = FutureProvider<SocialIdentity>((ref) => SocialIdentity.load(ref.watch(socialIdentityStoreProvider)));
+final socialIdentityProvider = FutureProvider<SocialIdentity>(
+  (ref) => SocialIdentity.load(ref.watch(socialIdentityStoreProvider)),
+);
 
 String encodeSocialBase64(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
 
 Uint8List decodeSocialBase64(String value, int length) {
   if (value.length != (length * 8 + 5) ~/ 6) throw const FormatException('Invalid base64url length');
-  final bytes = base64Url.decode(base64Url.normalize(value));
+  final Uint8List bytes;
+  try {
+    bytes = base64Url.decode(base64Url.normalize(value));
+  } on FormatException {
+    // A stored key may be the source. Never include it in an error.
+    throw const FormatException('Invalid base64url encoding');
+  }
   if (bytes.length != length || encodeSocialBase64(bytes) != value) {
     throw const FormatException('Invalid base64url encoding');
   }
@@ -69,7 +77,12 @@ class SocialIdentity {
         'x25519': exchange.privateKeyBase64Url,
       }));
     } else {
-      final keys = jsonDecode(saved);
+      final Object? keys;
+      try {
+        keys = jsonDecode(saved);
+      } on FormatException {
+        throw const FormatException('Invalid saved social identity');
+      }
       if (keys is! Map || keys['ed25519'] is! String || keys['x25519'] is! String) {
         throw const FormatException('Invalid saved social identity');
       }

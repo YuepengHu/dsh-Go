@@ -20,6 +20,7 @@ class SocialCard {
     this.greetingLine = '',
     this.githubLogin,
     this.island,
+    this.localDraftGeneration,
   });
 
   final String fishId;
@@ -41,6 +42,9 @@ class SocialCard {
   /// Only when the island's attestation verified on this phone.
   final SocialIsland? island;
 
+  /// Local confirmation context for the current companion. Never sent to neighbors.
+  final int? localDraftGeneration;
+
   SocialCard copyWith({
     String? fishName,
     String? ownerAlias,
@@ -56,6 +60,7 @@ class SocialCard {
     greetingLine: greetingLine ?? this.greetingLine,
     githubLogin: githubLogin,
     island: island,
+    localDraftGeneration: localDraftGeneration,
   );
 }
 
