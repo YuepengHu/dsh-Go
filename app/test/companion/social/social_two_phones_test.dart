@@ -5,12 +5,16 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:dsh_app/companion/companion_float.dart' show companionPackNameProvider;
 import 'package:dsh_app/companion/social/companion_social_controller.dart';
+import 'package:dsh_app/companion/social/social_card_codec.dart';
 import 'package:dsh_app/companion/social/social_client.dart';
 import 'package:dsh_app/companion/social/social_identity.dart';
 import 'package:dsh_app/companion/social/social_models.dart';
 import 'package:dsh_app/companion/social/social_store.dart';
 import 'package:dsh_app/remote/secret_store.dart';
+import 'package:dsh_app/state/easter_egg_state.dart';
 import 'package:dsh_app/state/workshop_account_state.dart';
+import 'package:dsh_app/whale_island/whale_island_client.dart';
+import 'package:dsh_app/whale_island/whale_island_dna.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -29,11 +33,18 @@ class _Worker {
   String? loseNextPostResponseFor;
   final pulseMethods = <String>[];
   bool offlinePulse = false;
+  WhaleIslandClaimResult? claim;
+  final claimHeaders = <String?>[];
 
   Future<http.Response> handle(http.Request req) async {
     http.Response json(Object? value, [int code = 200]) => http.Response.bytes(utf8.encode(jsonEncode(value)), code);
     final path = req.url.pathSegments;
     final method = req.method;
+    if (req.url.path == '/api/island/claim' && method == 'POST') {
+      claimHeaders.add(req.headers['Authorization']);
+      return json(claim!.toJson());
+    }
+    expect(req.headers['Authorization'], isNull);
     if (req.url.path == '/api/ocean/v1/pulse') {
       expect(req.headers['X-Fish-Key'], isNull);
       expect(req.headers['X-Fish-Sig'], isNull);
@@ -99,17 +110,29 @@ class _Drafter implements SocialCardDrafter {
   _Drafter(this.name);
   final String name;
   final variants = <int>[];
+  SocialCard? lastBase;
+  String? lastPersona;
+  Completer<void>? parked;
+  Completer<void>? started;
 
   @override
   Future<SocialCard> draft({required SocialCard base, required String persona, required int variant}) async {
     variants.add(variant);
-    return base.copyWith(fishName: name, ownerAlias: '屋主', publicPersona: '在海边听雨');
+    lastBase = base;
+    lastPersona = persona;
+    started?.complete();
+    if (parked case final wait?) await wait.future;
+    return base.copyWith(fishName: name, ownerAlias: base.ownerAlias.isEmpty ? '屋主' : base.ownerAlias,
+        publicPersona: '在海边听雨');
   }
 }
 
 class _Runner implements VisitRunner {
+  final calls = <({String host, VisitGift gift, String? note})>[];
+
   @override
   Future<VisitOutcome> run({required SocialCard guest, required SocialCard host, required VisitGift gift, String? note}) async {
+    calls.add((host: host.fishId, gift: gift, note: note));
     return const VisitOutcome(
       reportForGuestOwner: '我回来啦。', reportForHostOwner: '客人带来了茶。', guestGift: '茶', hostGift: '贝壳',
       transcript: [VisitLine(VisitSpeaker.guest, '你好'), VisitLine(VisitSpeaker.host, '欢迎')],
@@ -129,6 +152,9 @@ class _Phone {
   final Directory directory;
   final MemorySecretStore identity;
   final _Drafter drafter;
+  final runner = _Runner();
+  final account = MemorySecretStore();
+  SocialCardCodec codec = const SocialCardCodec();
   late ProviderContainer container;
   Completer<Duration> waitStarted = Completer();
   Completer<void> finishWait = Completer();
@@ -143,17 +169,20 @@ class _Phone {
       }),
       companionPackNameProvider.overrideWith((ref) async => null),
       socialIdentityStoreProvider.overrideWithValue(identity),
-      workshopAccountStoreProvider.overrideWithValue(MemorySecretStore()),
+      workshopAccountStoreProvider.overrideWithValue(account),
+      whaleIslandClientProvider.overrideWith((ref) => WhaleIslandClient(
+        baseUrl: Uri.parse('https://worker.invalid'), client: httpClient,
+      )),
       socialClientProvider.overrideWith((ref) {
         ref.onDispose(httpClient.close);
-        return SocialClient(origin: Uri.parse('https://worker.invalid'), httpClient: httpClient, now: () => worker.now);
+        return SocialClient(origin: Uri.parse('https://worker.invalid'), httpClient: httpClient, codec: codec, now: () => worker.now);
       }),
       socialNowProvider.overrideWithValue(() => worker.now),
       socialWaitProvider.overrideWithValue((duration) {
         waitStarted.complete(duration);
         return finishWait.future;
       }),
-      visitRunnerProvider.overrideWithValue(_Runner()),
+      visitRunnerProvider.overrideWithValue(runner),
       socialCardDrafterProvider.overrideWithValue(drafter),
     ]);
   }
@@ -257,6 +286,10 @@ void main() {
     final id = host.state.postcards.single.id;
     await host.actions.keepPostcard(id);
     await host.actions.markRead(id);
+    final settled = host.state;
+    await host.actions.keepPostcard(id);
+    await host.actions.markRead(id);
+    expect(identical(host.state, settled), isTrue);
     host.restart();
     await host.actions.sync();
     expect(host.state.postcards.single.id, id);
@@ -267,6 +300,112 @@ void main() {
     expect(guest.state.homecoming, isNull);
     await guest.actions.setHidden(false);
     expect(worker.cards.containsKey(guest.id), isTrue);
+  });
+
+  test('cold-start drafts use restored settings and claim only the matching signed-in account', () async {
+    final issuer = await SocialIdentity.load(MemorySecretStore());
+    const dna = WhaleIslandDna.defaultPreview;
+    const login = 'river';
+    const token = 'fixtureOnly';
+    worker.claim = WhaleIslandClaimResult(
+      serialNo: 17, githubId: 23, handle: login, dna: dna, dnaHash: dna.dnaHash,
+      claimedAt: '2026-12-08T12:00:00Z', totalClaimed: 30,
+      workerSignature: await issuer.sign(utf8.encode('dsh.island.v1\n17\n23\n${dna.dnaHash}')),
+    );
+    guest.codec = SocialCardCodec(islandPublicKey: issuer.signingKey);
+    SharedPreferences.setMockInitialValues({
+      'companion_name': '阿澜',
+      'companion_persona_v1': jsonEncode({'custom': '雨天听海。私事 river@example.org', 'callMe': ''}),
+      easterEggStorageKey: jsonEncode({'stargazer': {
+        'githubId': 23, 'login': login, 'starredAtMs': 1, 'verifiedAtMs': 2, 'serialNo': 17, 'islandDna': dna.toJson(),
+      }}),
+    });
+    await guest.account.write(workshopAccountKey, jsonEncode({'token': token, 'id': 23, 'login': login}));
+    guest.restart();
+    await guest.actions.draftCard();
+    expect(guest.drafter.lastBase!.fishName, '阿澜');
+    expect(guest.drafter.lastBase!.ownerAlias, login);
+    expect(guest.drafter.lastPersona, contains('雨天听海'));
+    expect(guest.drafter.lastPersona, isNot(contains('river@example.org')));
+    await guest.actions.publishCard(guest.state.draft!);
+    final hosted = utf8.decode(worker.cards[guest.id]!);
+    final signed = await guest.codec.verify(jsonDecode(hosted));
+    expect(worker.claimHeaders, ['Bearer $token']);
+    expect(signed.card.githubLogin, login);
+    expect(signed.card.island?.serialNo, 17);
+    expect(hosted, isNot(contains(token)));
+
+    // The cached island belongs to account 23. Replacing the signed-in
+    // account must not put that island on the replacement account's card.
+    await guest.account.write(workshopAccountKey, jsonEncode({'token': token, 'id': 55, 'login': 'other'}));
+    guest.restart();
+    await guest.actions.draftCard();
+    await guest.actions.publishCard(guest.state.draft!);
+    expect(guest.state.card?.island, isNull);
+    expect(worker.claimHeaders, hasLength(1));
+  });
+
+  test('hiding a published card completes while a new draft is still running', () async {
+    final entered = guest.drafter.started = Completer<void>();
+    final release = guest.drafter.parked = Completer<void>();
+    final drafting = guest.actions.draftCard();
+    await entered.future;
+    try {
+      await guest.actions.setHidden(true).timeout(const Duration(seconds: 5));
+      expect(guest.state.drafting, isTrue);
+      expect(worker.cards[guest.id], isNull);
+    } finally {
+      release.complete();
+      await drafting;
+    }
+    expect(guest.state.draft, isNotNull);
+    expect(guest.state.hidden, isTrue);
+    expect(worker.cards[guest.id], isNull);
+  });
+
+  test('damaged envelopes are acknowledged independently from a valid pair behind them', () async {
+    final invite = await host.actions.createInvite();
+    await guest.actions.acceptInvite(invite.link.toString());
+    final inbox = worker.mail[host.id]!;
+    inbox.insertAll(0, [
+      {'id': 'truncated', 'at': 1, 'body': 'AA'},
+      {'id': 'not-base64url', 'at': 2, 'body': '*'},
+    ]);
+    await host.actions.sync();
+    expect(host.state.neighbors.single.card.fishId, guest.id);
+    expect(inbox, isEmpty);
+  });
+
+  test('automatic daily visits skip an older hidden home and respect the next local day', () async {
+    await pair();
+    await host.actions.setHidden(true);
+    worker.now = worker.now.add(const Duration(minutes: 1));
+    final other = _Phone(worker, '小螺');
+    addTearDown(other.dispose);
+    await other.publish();
+    final invite = await other.actions.createInvite();
+    await guest.actions.acceptInvite(invite.link.toString());
+    await other.actions.sync();
+    await guest.actions.setPace(const SocialPace(pace: VisitPace.daily));
+    await guest.actions.sync();
+    expect(guest.state.outing?.neighbor.card.fishId, other.id);
+    expect(guest.runner.calls.single.note, isNull);
+    final delay = await guest.waitStarted.future;
+    worker.now = worker.now.add(delay);
+    guest.finishWait.complete();
+    await guest.until((s) => s.homecoming != null);
+    await guest.actions.sync();
+    expect(guest.runner.calls, hasLength(1));
+    await host.actions.setHidden(false);
+    worker.now = worker.now.add(const Duration(days: 1));
+    guest.waitStarted = Completer();
+    guest.finishWait = Completer();
+    await guest.actions.sync();
+    expect(guest.state.outing?.neighbor.card.fishId, host.id);
+    await guest.waitStarted.future;
+    guest.finishWait.complete();
+    await guest.until((s) => s.homecoming != null);
+    expect(guest.runner.calls.map((v) => v.host), [other.id, host.id]);
   });
 
   test('the issuer spends no token delivered at the thirty-minute expiry boundary', () async {
@@ -300,8 +439,13 @@ void main() {
     await guest.actions.draftCard();
     expect(guest.drafter.variants.last, initialVariant + 1);
     final draft = guest.state.draft!;
-    await expectLater(guest.actions.publishCard(draft.copyWith(publicPersona: '我的邮箱 river@example.org')),
-        _failsWith(SocialFailure.privateText));
+    for (final private in [
+      '邮箱 river@example.org', '电话 13800000000', '电话 +1 (202) 555-0186',
+      '相册 /storage/emulated/0/Pictures/me.jpg', '文档 /Users/river/private.txt',
+    ]) {
+      await expectLater(guest.actions.publishCard(draft.copyWith(publicPersona: private)),
+          _failsWith(SocialFailure.privateText));
+    }
     expect(worker.cards[guest.id], original);
     await expectLater(guest.actions.acceptInvite('no invitation'), _failsWith(SocialFailure.inviteInvalid));
     await guest.actions.setPace(const SocialPace(pace: VisitPace.custom, customDays: 4, perNeighborDailyCap: null));
