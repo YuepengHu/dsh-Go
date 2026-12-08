@@ -52,9 +52,13 @@ class Storage extends SqliteDoStorage {
   }
 }
 
-function namespace<T extends BlindMailbox | FishMailQuota>(Type: new(s: DurableObjectState) => T) {
+function namespace<T extends BlindMailbox | FishMailQuota>(Type: new(s: DurableObjectState) => T, now?: () => number) {
   const objects = new Map<string, { object: T; storage: Storage }>();
-  function create(storage: Storage) { return new Type({ storage } as unknown as DurableObjectState); }
+  function create(storage: Storage) {
+    const object = new Type({ storage } as unknown as DurableObjectState);
+    if (now) object.now = now;
+    return object;
+  }
   function entry(name: string) {
     let item = objects.get(name);
     if (!item) {
@@ -74,8 +78,8 @@ function namespace<T extends BlindMailbox | FishMailQuota>(Type: new(s: DurableO
   };
 }
 
-function setup() {
-  const boxes = namespace(BlindMailbox), quotas = namespace(FishMailQuota), burst = new FakeLimiter();
+function setup(now?: () => number) {
+  const boxes = namespace(BlindMailbox, now), quotas = namespace(FishMailQuota, now), burst = new FakeLimiter();
   const { env } = makeEnv({ BLIND_MAILBOX: boxes.binding, FISH_MAIL_QUOTA: quotas.binding, FISH_MAIL_LIMIT: burst });
   const call = (req: Request) => worker.fetch(req, env, makeCtx().ctx);
   const fish = identity();
@@ -341,48 +345,50 @@ describe('fish cards and blind mail', () => {
   });
 
   it('enforces both per-minute admission and a rolling per-client byte quota shared by all recipients', async () => {
-    const { burst, fish, post, quotas } = setup();
+    let now = START;
+    const { burst, fish, post, quotas } = setup(() => now);
     const fish2 = identity(), bytes = new Uint8Array(8192);
     burst.allow = 0;
     await expectError(await post(bytes), 429, 'rate_limited');
     expect(quotas.objects.size).toBe(0);
     burst.allow = Infinity;
     for (let i = 0; i < 32; i++) {
-      vi.setSystemTime(START + i);
+      now = START + i;
       const res = await post(bytes, i % 2 ? '2001:db8::1' : '2001:db8::2', i % 2 ? fish : fish2);
       expect(res.status).toBe(i < 16 ? 204 : 413); // Full-box attempts still reserve capacity.
     }
     expect(quotas.objects.size).toBe(1);
     const name = [...quotas.objects.keys()][0]!;
     quotas.restart(name);
-    vi.setSystemTime(START + HOUR - 1);
+    now = START + HOUR - 1;
     await expectError(await post(Uint8Array.of(1), '2001:db8::3', identity()), 429, 'rate_limited');
     expect((await post(bytes, '2001:db8:0:1::1', identity())).status).toBe(204);
-    vi.setSystemTime(START + HOUR);
+    now = START + HOUR;
     await quotas.entry(name).object.alarm();
     expect((await post(bytes, '2001:db8::4', identity())).status).toBe(204);
     await expectError(await post(Uint8Array.of(1), '2001:db8::4', identity()), 429, 'rate_limited');
   });
 
   it('never ages a later admission before an earlier one across a wall-clock correction and cold restart', async () => {
-    const { post, quotas } = setup();
+    let now = START;
+    const { post, quotas } = setup(() => now);
     const later = START + 600_000;
     const boxes = Array.from({ length: 5 }, identity);
     const bytes = new Uint8Array(8192);
     // Commit 256 KiB across four recipients, with a backward clock correction in between.
     for (let i = 0; i < 32; i++) {
-      vi.setSystemTime(i < 16 ? later : START);
+      now = i < 16 ? later : START;
       expect((await post(bytes, undefined, boxes[Math.floor(i / 8)])).status).toBe(204);
     }
     const [name] = quotas.objects.keys();
     quotas.restart(name!);
-    vi.setSystemTime(START + HOUR);
+    now = START + HOUR;
     await quotas.entry(name!).object.alarm();
     expect(quotas.entry(name!).storage.alarm).toBe(later + HOUR);
     await expectError(await post(Uint8Array.of(1), undefined, boxes[4]), 429, 'rate_limited');
-    vi.setSystemTime(later + HOUR - 1);
+    now = later + HOUR - 1;
     await expectError(await post(bytes, undefined, boxes[4]), 429, 'rate_limited');
-    vi.setSystemTime(later + HOUR);
+    now = later + HOUR;
     await quotas.entry(name!).object.alarm();
     expect((await post(bytes, undefined, boxes[4])).status).toBe(204);
   });
