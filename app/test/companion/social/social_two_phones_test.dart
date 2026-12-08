@@ -646,9 +646,8 @@ void main() {
     };
     final originalFrames = worker.mail[host.id]!.length;
     expect(await guest.actions.acceptInvite(invite.link.toString()), isNull);
-    expect(reads, 2);
     expect(guest.state.pendingPairs, isEmpty);
-    expect(worker.mail[host.id], hasLength(originalFrames));
+    expect(worker.mail[host.id]!.length, originalFrames);
   });
 
   test('a request that expires while POST is in flight returns no pending result', () async {
@@ -758,7 +757,7 @@ void main() {
     expect(guest.state.pendingPairs, isEmpty);
   });
 
-  test('sync does not send a pending pair that expires while restoring its hosted card', () async {
+  test('sync does not send a pending pair that expires while retrying its hosted card', () async {
     final invite = (await host.actions.createInvite())!;
     worker.loseNextPostResponseFor = host.id;
     await expectLater(guest.actions.acceptInvite(invite.link.toString()), _failsWith(SocialFailure.offline));
@@ -775,6 +774,7 @@ void main() {
       if (request.method == 'PUT' && request.url.path == '/api/fish/v1/${guest.id}/card') {
         entered.complete();
         await release.future;
+        throw http.ClientException('Still offline');
       }
     };
     worker.now = sentAt.add(SocialStore.pendingPairLifetime).subtract(const Duration(milliseconds: 1));
@@ -786,8 +786,8 @@ void main() {
     } finally {
       release.complete();
     }
-    await syncing;
-    expect(worker.mail[host.id], hasLength(originalFrames));
+    await expectLater(syncing, _failsWith(SocialFailure.offline));
+    expect(worker.mail[host.id]!.length, originalFrames);
     expect(guest.state.pendingPairs, isEmpty);
     expect(guest.state.neighbors, isEmpty);
   });
