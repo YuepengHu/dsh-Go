@@ -83,7 +83,7 @@ String socialInput(String text) {
     if (line.length <= maxLineLength) return line;
     final head = line.characters.take(maxLineLength).toString();
     if (head.length == line.length) return line;
-    return '${socialClip(head, maxLineLength - 1)}…';
+    return '${_clipAtPunctuation(head.characters.toList()..removeLast())}…';
   });
 }
 
@@ -128,7 +128,10 @@ final _visibleCharacter = RegExp('[^\\p{P}\\p{C}\\s$_invisibleForms]', unicode: 
 String socialClip(String text, int limit) {
   final prefix = text.characters.take(limit);
   if (prefix.string.length == text.length) return text;
-  final head = prefix.toList();
+  return _clipAtPunctuation(prefix.toList());
+}
+
+String _clipAtPunctuation(List<String> head) {
   final stop = head.lastIndexWhere(_punctuation.hasMatch);
   return (stop < 0 ? head : head.take(stop + 1)).join().trimRight();
 }
