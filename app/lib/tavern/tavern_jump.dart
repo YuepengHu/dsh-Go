@@ -29,11 +29,13 @@ class TavernJumpBounds {
 
   double towardNewer(double pixels, double minimum) {
     _older = pixels;
+    if (_newer case final edge? when edge >= pixels) _newer = null;
     return _newer ?? minimum;
   }
 
   double towardOlder(double pixels, double maximum) {
     _newer = pixels;
+    if (_older case final edge? when edge <= pixels) _older = null;
     return _older ?? maximum;
   }
 }
