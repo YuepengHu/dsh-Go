@@ -169,6 +169,33 @@ void main() {
     expect(tavernIslandNeeds('zod', '<p>YAML 和 z.object( 在正文里</p>'), isFalse);
   });
 
+  test('the local void event helper selects only executable island code', () {
+    for (final html in [
+      "<script>eventEmitAndWait('paint');</script>",
+      "<script type='module'>eventEmitAndWait('paint');</script>",
+      "<script language='JavaScript'>eventEmitAndWait('paint');</script>",
+      "<script type='text/javascript'>eventEmitAndWait('paint');</script>",
+      '<button onclick="eventEmitAndWait(\'paint\')">画</button>',
+      '<button onclick="eventEmitAndW&#97;it(\'paint\')">画</button>',
+      '<button onclick=eventEmitAndW&#97;it()>画</button>',
+    ]) {
+      expect(tavernIslandReadsStory(html), isTrue, reason: html);
+    }
+    for (final html in [
+      '<p>eventEmitAndWait</p>',
+      '<script>window.ready=true;</script><p>eventEmitAndWait</p>',
+      '<script type="application/json">{"helper":"eventEmitAndWait"}</script>',
+      '<script type="text/plain">eventEmitAndWait()</script>',
+      '<!-- <script>eventEmitAndWait()</script> -->',
+      '<button title="eventEmitAndWait">画</button>',
+      '<button title="onclick=eventEmitAndWait()">画</button>',
+      '<button onclick="paint()" title="eventEmitAndWait">画</button>',
+      '<button onclick="eventEmitAndWaitLater()">画</button>',
+    ]) {
+      expect(tavernIslandReadsStory(html), isFalse, reason: html);
+    }
+  });
+
   test('a fence closes on a run of its own mark at least as long, as CommonMark has it', () {
     expect((tavernParts('```text\n<body>x</body>\n````').single as TavernIslandPart).html, '<body>x</body>');
     expect((tavernParts('~~~~\n<body>y</body>\n~~~~~').single as TavernIslandPart).html, '<body>y</body>');

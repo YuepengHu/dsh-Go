@@ -65,6 +65,40 @@ test('getChatMessages: its own floor, the first, the latest, by number or range'
   assert.throws(() => run("getChatMessages('latest floor')"), /not a floor or a range/);
 });
 
+test('eventEmitAndWait draws local listeners before returning void', () => {
+  const { run, posted } = island();
+  run("window.painted='waiting';window.seen=[];eventOn('paint',function(text){painted=text;seen.push('paint:'+text);});");
+  run("eventMakeFirst('paint',function(text){seen.push('first:'+text);});");
+  assert.equal(run("eventEmitAndWait('paint','正文')"), undefined);
+  assert.equal(run('painted'), '正文');
+  assert.deepEqual(plain(run('seen')), ['first:正文', 'paint:正文']);
+  assert.deepEqual(posted, []);
+});
+
+test('void event dispatch starts async listeners without changing eventEmit waiting', async () => {
+  const { run, posted } = island();
+  run("window.seen=[];window.gate=new Promise(function(ok){window.release=ok;});");
+  run("eventOn('paint',function(){seen.push('start');return gate.then(function(){seen.push('done');});});");
+  run("eventOn('paint',function(){seen.push('next');});");
+  assert.equal(run("eventEmitAndWait('paint')"), undefined);
+  assert.deepEqual(plain(run('seen')), ['start', 'next']);
+  run('release()');
+  await new Promise((done) => setImmediate(done));
+  assert.deepEqual(plain(run('seen')), ['start', 'next', 'done']);
+
+  run("window.seen=[];window.gate=new Promise(function(ok){window.release=ok;});");
+  let completed = false;
+  const pending = run("eventEmit('paint')");
+  pending.then(() => { completed = true; });
+  await new Promise((done) => setImmediate(done));
+  assert.equal(completed, false);
+  assert.deepEqual(plain(run('seen')), ['start']);
+  run('release()');
+  await pending;
+  assert.deepEqual(plain(run('seen')), ['start', 'done', 'next']);
+  assert.deepEqual(posted, []);
+});
+
 test("SillyTavern.getContext(): the chat as ST keeps it, the names, the character, the chat's variables", () => {
   const { run } = island();
   const ctx = run('SillyTavern.getContext()');
