@@ -395,6 +395,9 @@ void main() {
     test('confirmed cards remain searchable when the vector cache is $failure', () async {
       final match = shared('我常去城南的咖啡店。', keywords: ['咖啡店', 'bookshop']);
       final other = shared('天文台在另一条路上。', keywords: ['天文台']);
+      final role = store.ensureCompanionCharacter(sourceKey: 'test:reader')['id']! as String;
+      final otherRole = store.ensureCompanionCharacter(sourceKey: 'test:other')['id']! as String;
+      final hidden = story(otherRole, '另一位角色在咖啡店的私下约定。');
       final memory = CompanionMemoryOwner(
         store, CompanionLocal.at(directory, nowMilliseconds: () => now),
         nowMilliseconds: () => now, embeddings: embeddings,
@@ -403,14 +406,14 @@ void main() {
       native = (call) async {
         if (call.method == 'load') return {'modelKey': 'local-test-model', 'dimensions': 512};
         final args = call.arguments as Map;
-        return [for (final text in args['texts'] as List) unit(args['query'] == true || text == other['text'] ? 0 : 1)];
+        return [for (final text in args['texts'] as List) unit(args['query'] == true || text == match['text'] ? 0 : 1)];
       };
       Future<MemorySelection> select(String input) => memory.selectForAgent(
-        input, explicitUserInput: input, characterId: null, offsetMinutes: 0, isCurrent: () => true,
+        input, explicitUserInput: input, characterId: role, offsetMinutes: 0, isCurrent: () => true,
       );
       const queries = ['再聊聊咖啡店', 'that bookshop'];
       final before = store.cards();
-      final control = store.archive['control_revision'];
+      final control = store.archive['control_revision']! as int;
       final pageLimit = database.select('PRAGMA max_page_count').single.values.single as int;
       if (failure == 'full') {
         database.execute('CREATE TABLE cache_pressure(data BLOB)');
@@ -431,10 +434,16 @@ void main() {
           throwsA(isA<SqliteException>().having((error) => error.resultCode, 'resultCode', expected)),
         );
         for (final query in queries) {
-          expect(memory.select(query).ids, [match['id']]);
+          final lexical = selectMemoryContext(
+            store.memoryRetrievalCandidates(characterId: role, input: query),
+            input: query, nowMs: now, controlRevision: control,
+          );
+          expect(lexical.ids, [match['id']]);
           final selected = await select(query);
-          expect(selected.ids, [match['id']]);
+          expect(selected.ids.first, match['id']);
           expect(selected.block, contains(match['text']! as String));
+          expect(selected.ids, isNot(contains(hidden['id'])));
+          expect(selected.block, isNot(contains(hidden['text']! as String)));
         }
         expect(database.select('SELECT card_id FROM memory_embeddings'), isEmpty);
         expect(store.cards(), before);
@@ -447,9 +456,9 @@ void main() {
           database.execute('PRAGMA query_only=OFF');
         }
       }
-      // Once writable, the controlled encoder favors the other card for the same query.
-      expect((await select(queries.first)).ids.first, other['id']);
-      expect(database.select('SELECT card_id FROM memory_embeddings'), hasLength(2));
+      expect((await select(queries.first)).ids.first, match['id']);
+      expect(database.select('SELECT card_id FROM memory_embeddings').map((row) => row['card_id']),
+          unorderedEquals([match['id'], other['id']]));
     });
   }
 
