@@ -9,6 +9,7 @@ import 'package:dsh_app/companion/social/social_card_codec.dart';
 import 'package:dsh_app/companion/social/social_client.dart';
 import 'package:dsh_app/companion/social/social_identity.dart';
 import 'package:dsh_app/companion/social/social_models.dart';
+import 'package:dsh_app/companion/social/social_pulse_cadence.dart';
 import 'package:dsh_app/companion/social/social_store.dart';
 import 'package:dsh_app/remote/secret_store.dart';
 import 'package:dsh_app/state/easter_egg_state.dart';
@@ -178,6 +179,10 @@ class _Phone {
         return SocialClient(origin: Uri.parse('https://worker.invalid'), httpClient: httpClient, codec: codec, now: () => worker.now);
       }),
       socialNowProvider.overrideWithValue(() => worker.now),
+      socialPulseCadenceProvider.overrideWith((_) {
+        final start = worker.now;
+        return SocialPulseCadence(() => worker.now.difference(start));
+      }),
       socialWaitProvider.overrideWithValue((duration) {
         waitStarted.complete(duration);
         return finishWait.future;
