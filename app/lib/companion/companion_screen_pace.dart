@@ -1,4 +1,4 @@
-import 'package:dsh_client/companion.dart' show companionGraphemePrefix, companionScalarText, companionScreenLineWords;
+import 'package:dsh_client/companion.dart' show companionScreenObservation, companionScalarText, companionScreenLineWords;
 import 'package:flutter/widgets.dart' show StringCharacters;
 
 import '../pets/pet_name_alias.dart' show unicodeNfc;
@@ -749,7 +749,7 @@ String companionScreenSaw(Object? value) {
     if (clean == words) break;
     words = clean;
   }
-  return companionGraphemePrefix(words, 20).trim();
+  return companionScreenObservation(words) ?? '';
 }
 
 final _quipSentenceEnd = RegExp(r'[。！？!?]|\.(?=\s|$)');
