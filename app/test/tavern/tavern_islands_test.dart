@@ -214,6 +214,11 @@ void main() {
     expect(tavernIslandReadsStory('<button onclick=eventEmit(1)>Paint</button>'), isTrue);
     expect(tavernIslandReadsStory('<script>draw();</script><p>eventEmit</p>'), isFalse);
     expect(tavernIslandReadsStory('<button title="eventEmit(1)" onclick="draw()">Paint</button>'), isFalse);
+    expect(tavernIslandReadsStory('<!doctype html><body onload="eventEmit(1)">Ready</body>'), isTrue);
+    expect(tavernIslandReadsStory('<script type="module">eventEmit(1)</script>'), isTrue);
+    expect(tavernIslandReadsStory('<script>draw()</script><!-- <script>eventEmit(1)</script> -->'), isFalse);
+    expect(tavernIslandReadsStory('<script type="application/json">{"name":"eventEmit"}</script><p>Card</p>'), isFalse);
+    expect(tavernIslandReadsStory('<textarea>&lt;button onclick="eventEmit(1)"&gt;</textarea>'), isFalse);
   });
 
   test("a status bar's island reads its floor (read only), with jQuery and lodash first", () {
