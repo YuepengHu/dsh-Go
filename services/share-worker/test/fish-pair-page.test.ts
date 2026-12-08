@@ -29,12 +29,25 @@ it('serves the invitation before static assets, including HEAD', async () => {
   expect(csp).toContain("script-src 'sha256-" + hash + "'");
   expect(csp).not.toMatch(/connect-src|script-src[^;]*unsafe/);
 
-  for (const hash of [fragment, '', '#v0.invalid', fragment + '.extra']) {
-    const link = { href: '', hidden: true };
-    const missing = { hidden: false };
-    runInNewContext(script, { location: { hash }, document: { getElementById: (id: string) => id === 'open' ? link : missing } });
-    expect(link.href).toBe(hash === fragment ? 'dshgo://go.chimneys.ai/f' + hash : '');
-    expect(link.hidden).toBe(hash !== fragment);
-    expect(missing.hidden).toBe(hash === fragment);
+  const link = { href: '', hidden: true, removeAttribute() { this.href = ''; } };
+  const missing = { hidden: false };
+  const location = { hash: fragment };
+  let update: () => void;
+  runInNewContext(script, {
+    location, document: { getElementById: (id: string) => id === 'open' ? link : missing },
+    window: { addEventListener(event: string, callback: () => void) {
+      expect(event).toBe('hashchange');
+      update = callback;
+    } },
+  });
+  expect(link.href).toBe('dshgo://go.chimneys.ai/f' + fragment);
+  const next = fragment.replace('f'.repeat(20), '1'.repeat(20));
+  for (const hash of [next, '', '#v0.invalid', fragment + '.extra', fragment]) {
+    location.hash = hash;
+    update!();
+    const valid = hash === next || hash === fragment;
+    expect(link.href).toBe(valid ? 'dshgo://go.chimneys.ai/f' + hash : '');
+    expect(link.hidden).toBe(!valid);
+    expect(missing.hidden).toBe(valid);
   }
 });

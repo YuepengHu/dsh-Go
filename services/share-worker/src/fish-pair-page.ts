@@ -1,11 +1,16 @@
 import { PAGE_HEADERS } from './download-page';
 
 const script = `const link = document.getElementById('open');
-if (/^#v1\\.[a-f0-9]{20}\\.[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{22}$/.test(location.hash)) {
-  link.href = 'dshgo://go.chimneys.ai/f' + location.hash;
-  link.hidden = false;
-  document.getElementById('missing').hidden = true;
-}`;
+const missing = document.getElementById('missing');
+function updateInvite() {
+  const valid = /^#v1\\.[a-f0-9]{20}\\.[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{43}\\.[A-Za-z0-9_-]{22}$/.test(location.hash);
+  if (valid) link.href = 'dshgo://go.chimneys.ai/f' + location.hash;
+  else link.removeAttribute('href');
+  link.hidden = !valid;
+  missing.hidden = valid;
+}
+updateInvite();
+window.addEventListener('hashchange', updateInvite);`;
 
 const html = `<!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8">
