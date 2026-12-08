@@ -40,6 +40,7 @@ export interface WhaleIslandClaimResponse {
   handle: string;
   dnaHash: string;
   dna: WhaleIslandDna;
+  workerSignature?: string;
   claimedAt: string;
   totalClaimed: number;
 }
@@ -348,6 +349,21 @@ export class WhaleIslandRegistry {
   }
 }
 
+function importAttestKey(secret: string, extractable: boolean): Promise<CryptoKey> {
+  const der = atob(secret.replace(/-/g, '+').replace(/_/g, '/'));
+  return crypto.subtle.importKey(
+    'pkcs8', Uint8Array.from(der, c => c.charCodeAt(0)), 'Ed25519', extractable, ['sign'],
+  );
+}
+
+export async function whaleIslandAttestKey(request: Request, env: Env): Promise<Response> {
+  if (request.method !== 'GET') return json(405, { error: 'bad_request' }, { Allow: 'GET' });
+  if (!env.ISLAND_ATTEST_KEY) return json(404, { error: 'not_found' });
+  const key = await importAttestKey(env.ISLAND_ATTEST_KEY, true);
+  const { x } = await crypto.subtle.exportKey('jwk', key) as JsonWebKey;
+  return json(200, { keyId: 'island-v1', publicKey: x });
+}
+
 export async function claimWhaleIsland(
   request: Request,
   env: Env,
@@ -372,7 +388,14 @@ export async function claimWhaleIsland(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ githubId: verified.githubId, handle: verified.handle }),
     });
-    const payload = await res.json();
+    const payload = await res.json<WhaleIslandClaimResponse>();
+    if (res.ok && env.ISLAND_ATTEST_KEY) {
+      const key = await importAttestKey(env.ISLAND_ATTEST_KEY, false);
+      const message = `dsh.island.v1\n${payload.serialNo}\n${payload.githubId}\n${payload.dnaHash}`;
+      const signature = await crypto.subtle.sign('Ed25519', key, new TextEncoder().encode(message));
+      payload.workerSignature = btoa(String.fromCharCode(...new Uint8Array(signature)))
+        .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
     return json(res.status, payload);
   } catch (e) {
     console.error('whale-island registry failed', e instanceof Error ? e.name : 'error');
