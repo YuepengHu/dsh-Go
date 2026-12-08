@@ -248,14 +248,18 @@ String socialFailureText(L10n l10n, SocialFailure failure) => switch (failure) {
   SocialFailure.neighborGone => l10n.porchFailNeighborGone,
   SocialFailure.noModel => l10n.porchFailNoModel,
   SocialFailure.rateLimited => l10n.porchFailRateLimited,
+  SocialFailure.visitFailed => l10n.porchFailVisit,
 };
+
+void showSocialFailure(BuildContext context, SocialFailure failure) =>
+    showBriefNotice(context, socialFailureText(context.l10n, failure));
 
 /// Runs a porch action; a [SocialException] becomes a brief notice and null.
 Future<T?> runPorchAction<T>(BuildContext context, Future<T> Function() action) async {
   try {
     return await action();
   } on SocialException catch (e) {
-    if (context.mounted) showBriefNotice(context, socialFailureText(context.l10n, e.failure));
+    if (context.mounted) showSocialFailure(context, e.failure);
     return null;
   }
 }

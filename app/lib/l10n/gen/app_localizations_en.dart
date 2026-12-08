@@ -23032,6 +23032,9 @@ class L10nEn extends L10n {
   String get porchCardHint => 'Neighbors see only what\'s on this card';
 
   @override
+  String get porchCardPending => 'Not at the post office yet; it goes out once you\'re online';
+
+  @override
   String get porchCardDraftBadge => 'Draft';
 
   @override
@@ -23290,6 +23293,10 @@ class L10nEn extends L10n {
   String get porchPairIncomingBody => 'Once paired, your companions can visit each other and send postcards.';
 
   @override
+  String get porchPairNeedsCardFirst =>
+      'First make her an outfit card on the porch of the companion room, then open this link again.';
+
+  @override
   String get porchSettings => 'Pace & privacy';
 
   @override
@@ -23382,6 +23389,9 @@ class L10nEn extends L10n {
 
   @override
   String get porchFailRateLimited => 'Too many tries — rest a bit';
+
+  @override
+  String get porchFailVisit => 'She turned back halfway; try again a little later';
 
   @override
   String get speechReadAloud => 'Read aloud';

@@ -506,7 +506,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     } catch (e) {
       if (ref.mounted && _outing == trip) {
         _outing = null;
-        _visitFailure = e is SocialException ? e.failure : SocialFailure.noModel;
+        _visitFailure = e is SocialException ? e.failure : SocialFailure.visitFailed;
         _render();
       }
     }

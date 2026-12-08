@@ -40116,6 +40116,12 @@ abstract class L10n {
   /// **'邻居只看得到这张名片上的内容'**
   String get porchCardHint;
 
+  /// No description provided for @porchCardPending.
+  ///
+  /// In zh, this message translates to:
+  /// **'还没送到邮局，联网后会自动补上'**
+  String get porchCardPending;
+
   /// No description provided for @porchCardDraftBadge.
   ///
   /// In zh, this message translates to:
@@ -40560,6 +40566,12 @@ abstract class L10n {
   /// **'结契以后，你们的伙伴就能互相串门、寄明信片。'**
   String get porchPairIncomingBody;
 
+  /// No description provided for @porchPairNeedsCardFirst.
+  ///
+  /// In zh, this message translates to:
+  /// **'先去伙伴小屋的门廊替她做一张外出名片，再回来点开这条结契链接。'**
+  String get porchPairNeedsCardFirst;
+
   /// No description provided for @porchSettings.
   ///
   /// In zh, this message translates to:
@@ -40733,6 +40745,12 @@ abstract class L10n {
   /// In zh, this message translates to:
   /// **'太频繁了，歇一会儿再来'**
   String get porchFailRateLimited;
+
+  /// No description provided for @porchFailVisit.
+  ///
+  /// In zh, this message translates to:
+  /// **'她半路折回来了，晚点再出门试试'**
+  String get porchFailVisit;
 
   /// No description provided for @speechReadAloud.
   ///

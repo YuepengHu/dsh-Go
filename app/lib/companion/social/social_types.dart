@@ -250,6 +250,9 @@ enum SocialFailure {
   neighborGone,
   noModel,
   rateLimited,
+
+  /// The model answered, but not with a visit that could be told.
+  visitFailed,
 }
 
 class SocialException implements Exception {

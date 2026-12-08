@@ -452,16 +452,18 @@ class _ScanPane extends ConsumerWidget {
   }
 }
 
-class _Incoming extends StatelessWidget {
+class _Incoming extends ConsumerWidget {
   const _Incoming({required this.busy, required this.onPair});
 
   final bool busy;
   final VoidCallback onPair;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
     final theme = Theme.of(context);
+    // Pairing hands over her outfit card, so she needs one first.
+    final dressed = ref.watch(companionSocialProvider.select((s) => s.card != null));
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: kSheetGutter),
       child: Column(
@@ -469,11 +471,13 @@ class _Incoming extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            l10n.porchPairIncomingBody,
+            dressed ? l10n.porchPairIncomingBody : l10n.porchPairNeedsCardFirst,
             style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant, height: 1.55),
           ),
-          const SizedBox(height: 18),
-          FilledButton(onPressed: busy ? null : onPair, child: Text(l10n.porchPairPasteGo)),
+          if (dressed) ...[
+            const SizedBox(height: 18),
+            FilledButton(onPressed: busy ? null : onPair, child: Text(l10n.porchPairPasteGo)),
+          ],
         ],
       ),
     );

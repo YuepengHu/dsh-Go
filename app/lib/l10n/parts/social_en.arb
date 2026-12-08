@@ -11,6 +11,7 @@
   "porchPulseHidden": "Diving · neighbors can't find your home for now",
   "porchCardSection": "Outfit card",
   "porchCardHint": "Neighbors see only what's on this card",
+  "porchCardPending": "Not at the post office yet; it goes out once you're online",
   "porchCardDraftBadge": "Draft",
   "porchCardDrafting": "She's picking what to wear…",
   "porchCardRedraft": "Try another",
@@ -101,6 +102,7 @@
   "porchPairNeedsCard": "Dress her in an outfit card first, so neighbors know who she is.",
   "porchPairIncoming": "A pairing code arrived",
   "porchPairIncomingBody": "Once paired, your companions can visit each other and send postcards.",
+  "porchPairNeedsCardFirst": "First make her an outfit card on the porch of the companion room, then open this link again.",
   "porchSettings": "Pace & privacy",
   "porchPace": "Visit pace",
   "porchPaceAuto": "How often she goes out on her own",
@@ -131,5 +133,6 @@
   "porchFailOuting": "She isn't back yet",
   "porchFailNeighborGone": "They're diving out of sight for now",
   "porchFailNoModel": "Set up a model in Settings first, so she can go out",
-  "porchFailRateLimited": "Too many tries — rest a bit"
+  "porchFailRateLimited": "Too many tries — rest a bit",
+  "porchFailVisit": "She turned back halfway; try again a little later"
 }

@@ -21839,6 +21839,9 @@ class L10nZh extends L10n {
   String get porchCardHint => '邻居只看得到这张名片上的内容';
 
   @override
+  String get porchCardPending => '还没送到邮局，联网后会自动补上';
+
+  @override
   String get porchCardDraftBadge => '草稿';
 
   @override
@@ -22093,6 +22096,9 @@ class L10nZh extends L10n {
   String get porchPairIncomingBody => '结契以后，你们的伙伴就能互相串门、寄明信片。';
 
   @override
+  String get porchPairNeedsCardFirst => '先去伙伴小屋的门廊替她做一张外出名片，再回来点开这条结契链接。';
+
+  @override
   String get porchSettings => '节奏与隐私';
 
   @override
@@ -22184,6 +22190,9 @@ class L10nZh extends L10n {
 
   @override
   String get porchFailRateLimited => '太频繁了，歇一会儿再来';
+
+  @override
+  String get porchFailVisit => '她半路折回来了，晚点再出门试试';
 
   @override
   String get speechReadAloud => '朗读';

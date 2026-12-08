@@ -53,6 +53,18 @@ class _PorchPageState extends ConsumerState<PorchPage> {
     });
   }
 
+  /// The store hands out a fresh object whenever anything else changes (a
+  /// postcard arrives); only a different draft drops the owner's edits.
+  static bool _sameDraft(SocialCard? a, SocialCard? b) =>
+      a != null &&
+      b != null &&
+      a.fishName == b.fishName &&
+      a.ownerAlias == b.ownerAlias &&
+      a.publicPersona == b.publicPersona &&
+      a.greetingLine == b.greetingLine &&
+      a.tags.join('|') == b.tags.join('|') &&
+      a.localDraftGeneration == b.localDraftGeneration;
+
   Future<void> _edit(SocialCard card, OutfitField field) async {
     final edited = await showOutfitFieldEditor(context, card, field);
     if (edited == null || !mounted) return;
@@ -87,12 +99,13 @@ class _PorchPageState extends ConsumerState<PorchPage> {
     final social = ref.read(companionSocialProvider.notifier);
     _draftOnFirstVisit(state);
     final base = SocialCard(fishId: '', fishName: widget.herName, ownerAlias: '');
-    final draft = state.draft != null && identical(state.draft, _editedFrom) ? _editedDraft : state.draft;
+    final draft = _sameDraft(state.draft, _editedFrom) ? _editedDraft : state.draft;
 
     final sections = <Widget>[
       _Section(
         title: l10n.porchCardSection,
-        note: l10n.porchCardHint,
+        // A change the relay hasn't taken yet goes out on the next sync.
+        note: state.hostingPending && state.card != null && !state.hidden ? l10n.porchCardPending : l10n.porchCardHint,
         child: OutfitCardSection(
           card: state.card,
           draft: draft,

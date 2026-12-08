@@ -117,6 +117,7 @@ import 'companion_tasks_page.dart';
 import '../../companion/social/social_models.dart';
 import 'social/porch_page.dart';
 import 'social/porch_sheets.dart';
+import 'social/porch_style.dart' show showSocialFailure;
 import 'social/postcard.dart';
 
 /// The person removed her pack: the one inside the app waits to be asked for.
@@ -4398,6 +4399,12 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final appearance = ref.watch(companionAppearanceProvider);
     final roomSurfaces = DshSurfaces.of(context);
     final social = ref.watch(companionSocialProvider);
+    // A trip that fell through after she left: say why, and she is home again.
+    ref.listen(companionSocialProvider.select((s) => s.visitFailure), (_, failure) {
+      if (failure == null) return;
+      showSocialFailure(_themedContext ?? context, failure);
+      ref.read(companionSocialProvider.notifier).acknowledgeHomecoming();
+    });
     if (social.homecoming case final postcard?
         when showStage && _stageReady && _tab == _CompanionTab.room && _homecomingId != postcard.id) {
       _welcomeHome(postcard);
