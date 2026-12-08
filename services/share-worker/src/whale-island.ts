@@ -360,7 +360,7 @@ export async function whaleIslandAttestKey(request: Request, env: Env): Promise<
   if (request.method !== 'GET') return json(405, { error: 'bad_request' }, { Allow: 'GET' });
   if (!env.ISLAND_ATTEST_KEY) return json(404, { error: 'not_found' });
   const key = await importAttestKey(env.ISLAND_ATTEST_KEY, true);
-  const { x } = await crypto.subtle.exportKey('jwk', key);
+  const { x } = await crypto.subtle.exportKey('jwk', key) as JsonWebKey;
   return json(200, { keyId: 'island-v1', publicKey: x });
 }
 
