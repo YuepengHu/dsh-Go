@@ -8,6 +8,7 @@
 
 import { json } from './api';
 import type { Env } from './env';
+import { burstAllowed, clientKey, hashKey } from './limits';
 import { GITHUB_REPO } from './routes';
 import {
   WHALE_ISLAND_SCHEMA_VERSION,
@@ -358,6 +359,11 @@ export async function claimWhaleIsland(
   }
   const token = extractBearerToken(request);
   if (!token) return json(401, { error: 'unauthorized' });
+
+  const key = await hashKey(clientKey(request));
+  if (!(await burstAllowed(env.UPLOAD_BURST, `island-claim:${key}`))) {
+    return json(429, { error: 'rate_limited' }, { 'Retry-After': '60' });
+  }
 
   const verified = await verifyGitHubStargazer(token, fetcher);
   if (!verified.ok) return json(verified.status, { error: verified.error });
