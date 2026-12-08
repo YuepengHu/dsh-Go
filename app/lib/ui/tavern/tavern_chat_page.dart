@@ -587,12 +587,19 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   final _jumpKey = GlobalKey();
 
   // The native transcript's laid-out children, including its small cache beyond the viewport.
-  RenderSliverMultiBoxAdaptor? _transcriptSliver(RenderObject? root) {
-    if (root is RenderSliverMultiBoxAdaptor) return root;
+  RenderSliverMultiBoxAdaptor? _transcriptSliver(ScrollPosition position) {
     RenderSliverMultiBoxAdaptor? found;
-    root?.visitChildren((child) {
-      found ??= _transcriptSliver(child);
-    });
+    void visit(RenderObject child) {
+      if (found != null) return;
+      if (child is RenderSliverMultiBoxAdaptor) {
+        found = child;
+      } else {
+        child.visitChildren(visit);
+      }
+    }
+
+    final root = position.context.storageContext.findRenderObject();
+    if (root != null) visit(root);
     return found;
   }
 
@@ -621,7 +628,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
       }
       if (!_transcript.hasClients) continue;
       final position = _transcript.position;
-      sliver = sliver?.attached == true ? sliver : _transcriptSliver(position.context.storageContext.findRenderObject());
+      sliver = sliver?.attached == true ? sliver : _transcriptSliver(position);
       final list = sliver;
       if (list == null) continue;
       final first = list.firstChild;
