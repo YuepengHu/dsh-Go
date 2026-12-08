@@ -174,6 +174,14 @@ void main() {
     expect(tavernIslandNeeds('zod', "<script>const axis='z'; window[axis] ??= 3; label=z?.toFixed(2)</script>"), isFalse);
     expect(tavernIslandNeeds('zod', "<script>label=typeof z==='undefined'?'unset':z?.toFixed(2)</script>"), isFalse);
     expect(tavernIslandNeeds('zod', "<script>((self['z'])?.string)().parse('ready')</script>"), isTrue);
+    for (final expression in [
+      "typeof z !== 'undefined' ? z?.string().parse('ready') : 'unset'",
+      "('z' in window) ? window['z'].string().parse('ready') : 'unset'",
+      "Object.hasOwn(self, 'z') ? (self?.z).string().parse('ready') : 'unset'",
+      "window['z']?.string().parse('ready') ?? 'unset'",
+    ]) {
+      expect(tavernIslandNeeds('zod', '<script>label = $expression</script>'), isFalse, reason: expression);
+    }
     expect(tavernIslandNeeds('zod', "<script>var z; Mvu.getMvuData()</script>"), isTrue);
     final selected = tavernIslandNeeds('zod', '<script>$code</script>');
     final zod = await File('assets/tavern/zod-4.6.7.min.js').readAsString();
