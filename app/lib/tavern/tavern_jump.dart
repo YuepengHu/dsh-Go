@@ -66,18 +66,22 @@ class TavernJumpBounds {
       _stride = 0;
       next = delta.abs() <= position.viewportDimension ? edge : (edge + pixels) / 2;
     } else {
-      // Grow outwards without jumping beyond a nearby target's neighbourhood.
       final toOlder = target > last;
       final gap = toOlder ? target - last : first - target;
       final unit = position.viewportDimension * 0.8;
-      final local = unit * (gap / (last - first + 1)).ceil();
-      // The laid-out edge can itself be a long message extending beyond this viewport.
       final origin = list.constraints.scrollOffset;
-      final leading = list.childScrollOffset(toOlder ? tail : head) ?? origin;
-      final known = toOlder ? leading + tail.size.height - origin - position.viewportDimension : origin - leading;
-      final cap = local > known ? local : known;
-      _stride = (probe == 0 || _stride == 0 ? unit : _stride * 2).clamp(0.0, cap);
-      next = pixels + delta.clamp(-_stride, _stride);
+      final start = list.childScrollOffset(head) ?? origin;
+      final end = (list.childScrollOffset(tail) ?? origin) + tail.size.height;
+      final known = toOlder ? end - origin - position.viewportDimension : origin - start;
+      // Reaching the measured frontier already exposes the next unseen row. Estimate extra rows
+      // only when necessary, keeping part of the remaining probes for a reversal or resize.
+      final available = (probeLimit - 1 - probe) / 2;
+      final extraRows = gap / (available > 1 ? available : 1) - 1;
+      final average = (end - start) / (last - first + 1);
+      final wanted = extraRows > 0 ? extraRows * average : 0.0;
+      _stride = (_stride == 0 ? unit : _stride * 2).clamp(0.0, wanted);
+      final step = probe == 0 ? unit : (known > unit ? known : unit) + _stride;
+      next = pixels + delta.clamp(-step, step);
     }
     return next.clamp(position.minScrollExtent, position.maxScrollExtent);
   }
