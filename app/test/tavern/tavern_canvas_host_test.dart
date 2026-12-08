@@ -40,10 +40,9 @@ void main() {
   test('the canvas expands the selected character name for display (under Node)', () async {
     final dir = Directory.systemTemp.createTempSync('dsh-canvas-character-name-');
     addTearDown(() => dir.deleteSync(recursive: true));
-    final pages = File('${dir.path}/pages.json')..writeAsStringSync(jsonEncode({
-      'direct': _canvas(card: {'name': '林晚', 'nickname': '掌柜'}),
-      'group': _canvas(),
-    }));
+    final pages = File('${dir.path}/pages.json');
+    final direct = _canvas(card: {'name': '林晚', 'nickname': '掌柜'});
+    pages.writeAsStringSync(jsonEncode({'direct': direct, 'group': _canvas()}));
     final result = await Process.run(
       'node',
       ['--test', 'test/tavern/support/canvas_character_name_test.mjs'],

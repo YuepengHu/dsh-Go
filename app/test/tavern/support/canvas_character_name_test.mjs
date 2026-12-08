@@ -6,7 +6,8 @@ import vm from 'node:vm';
 const pages = JSON.parse(readFileSync(process.env.DSH_CHARACTER_NAME_PAGES, 'utf8'));
 const rules = [
   { findRegex: '/^{{char}}说：(.+)$/', substituteRegex: 1, replaceString: '「$1」' },
-  { findRegex: '/署名/g', replaceString: '{{char}}' },
+  { findRegex: '/^混合 {{char}} (.+)$/', substituteRegex: 1, replaceString: '$1/{{char}}', trimStrings: ['{{char}}'] },
+  { findRegex: '/^署名$/', replaceString: '{{char}}' },
   { findRegex: '/^裁剪 (.+)$/', replaceString: '$1/{{char}}', trimStrings: ['{{char}}'] },
 ].map(raw => ({ effective: true, raw: { ...raw, placement: [2], markdownOnly: true } }));
 
@@ -31,7 +32,7 @@ async function open(html) {
   await w.dsh.scripts.ready();
   let seq = 0;
   return {
-    w, format: value => w.formatAsTavernRegexedString(value, 'ai_output', 'display'),
+    w, format: (value, options) => w.formatAsTavernRegexedString(value, 'ai_output', 'display', options),
     update: card => w.dsh.scripts.deliver({ kind: 'cache', seq: ++seq, delta: {
       baseRevision: 'r', newRevision: 'r', resourceRefs: resources(card),
     } }),
@@ -52,6 +53,16 @@ test('a card nickname expands in display text and regexes without renaming its m
   ]);
 });
 
+test('an explicit speaker overrides only trim macros, leaving the search and replacement on the card nickname', async () => {
+  const { format } = await open(pages.direct);
+  const options = { depth: 1, character_name: '先前署名' };
+  assert.equal(format('混合 掌柜 先前署名招呼', options), '招呼/掌柜');
+  assert.equal(format('混合 林晚 先前署名招呼', options), '混合 林晚 先前署名招呼');
+  assert.equal(format('混合 先前署名 先前署名招呼', options), '混合 先前署名 先前署名招呼');
+  assert.equal(format('裁剪 先前署名招呼'), '先前署名招呼/掌柜');
+  assert.equal(format('裁剪 林晚招呼', { character_name: '' }), '林晚招呼/掌柜');
+});
+
 test('nickname edits reach this page, including an empty or all-space nickname', async () => {
   const { w, update, format } = await open(pages.direct);
   for (const [nickname, expected] of [['小林', '小林'], ['', '林夕'], ['  ', '  '], [null, '林夕'], [3, '林夕']]) {
@@ -69,4 +80,5 @@ test('a group has no current card even when a card resource is delivered', async
   assert.equal(w.SillyTavern.getContext().name2, undefined);
   assert.equal(w.substitudeMacros('{{char}}'), '');
   assert.equal(format('署名'), '');
+  assert.equal(format('裁剪 甲招呼', { character_name: '甲' }), '招呼/');
 });
