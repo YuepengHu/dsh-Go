@@ -29,6 +29,7 @@ class SocialStore {
         digest TEXT PRIMARY KEY, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS scanned (digest TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS pulse_clock (id INTEGER PRIMARY KEY CHECK(id=1), last_ms INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS postcards (
         id TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL,
         seen INTEGER NOT NULL, kept INTEGER NOT NULL
@@ -73,6 +74,7 @@ class SocialStore {
 
   static const recentPostcards = 100;
   static const inviteLifetime = Duration(minutes: 30);
+  static const pulseInterval = Duration(seconds: 180);
   final Database _db;
 
   T _transaction<T>(T Function() work, {bool write = true}) {
@@ -183,6 +185,26 @@ class SocialStore {
         [on ? 1 : 0, on ? 1 : 0]);
     if (on) _db.execute('DELETE FROM outbox WHERE card_update=1');
   });
+  /// Zero reserves this slot before POST. A failed POST still counts, since
+  /// the server may have received it. On rollback, wait a full new interval.
+  Duration reservePulse(DateTime now) => _transaction(() {
+    final settings = _db.select('SELECT hidden,pulse FROM settings').single;
+    if (settings['hidden'] == 1 || settings['pulse'] == 0) return pulseInterval;
+    final at = now.millisecondsSinceEpoch;
+    final rows = _db.select('SELECT last_ms FROM pulse_clock');
+    if (rows.isNotEmpty) {
+      final last = rows.single['last_ms'] as int;
+      if (at < last) {
+        _db.execute('UPDATE pulse_clock SET last_ms=?', [at]);
+        return pulseInterval;
+      }
+      final remaining = last + pulseInterval.inMilliseconds - at;
+      if (remaining > 0) return Duration(milliseconds: remaining);
+    }
+    _db.execute('INSERT OR REPLACE INTO pulse_clock VALUES (1,?)', [at]);
+    return Duration.zero;
+  });
+
   bool isBlocked(String fishId) => _db.select('SELECT 1 FROM blocked WHERE fish=?', [fishId]).isNotEmpty;
 
   void issueInvite(String token, DateTime expiresAt) => _transaction(() {

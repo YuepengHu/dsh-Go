@@ -89,6 +89,35 @@ void main() {
     expect(store.pendingMail().single.id, confirmation);
   });
 
+  test('pulse reservation survives restart, honors visibility and recovers after a backwards clock', () {
+    final rev = store.revision;
+    const interval = SocialStore.pulseInterval;
+    expect(store.reservePulse(_at), Duration.zero);
+    reopen();
+    expect(store.reservePulse(_at), interval);
+    final second = SocialStore.open(root.path);
+    try {
+      final boundary = _at.add(interval);
+      expect(second.reservePulse(boundary.subtract(const Duration(milliseconds: 1))), const Duration(milliseconds: 1));
+      expect(store.reservePulse(boundary), Duration.zero);
+      expect(second.reservePulse(boundary), interval);
+      final rolledBack = _at.subtract(const Duration(days: 2));
+      expect(second.reservePulse(rolledBack), interval);
+      reopen();
+      expect(store.reservePulse(rolledBack.add(interval)), Duration.zero);
+      expect(store.revision, rev);
+      store.setSharePulse(false);
+      expect(second.reservePulse(_at), interval);
+      store.setSharePulse(true);
+      store.setHidden(true);
+      expect(second.reservePulse(_at), interval);
+      store.setHidden(false);
+      expect(second.reservePulse(_at), Duration.zero);
+    } finally {
+      second.close();
+    }
+  });
+
   test('only one transaction spends an invite; rejected, early and expired attempts add nothing', () {
     const other = SocialCard(fishId: 'other', fishName: '客人', ownerAlias: '');
     final end = _at.add(SocialStore.inviteLifetime);
