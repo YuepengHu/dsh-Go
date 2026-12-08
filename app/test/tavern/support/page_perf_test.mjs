@@ -241,6 +241,7 @@ test('dshScope preserves selector literals when scoping message styles', () => {
     { selectorText: 'body button[aria-label="edit body text"]' },
     { selectorText: String.raw`html > body [data-note='a\'s :root body']` },
     { selectorText: ':is(body, [title="part (body)"])' },
+    { selectorText: '.panel\u00a0body' },
     { selectorText: String.raw`.\31 body` },
     { selectorText: String.raw`.\31  body .target` },
   ];
@@ -256,6 +257,7 @@ test('dshScope preserves selector literals when scoping message styles', () => {
     at + ' button[aria-label="edit body text"]',
     at + String.raw` [data-note='a\'s :root body']`,
     ':is(' + at + ', [title="part (body)"])',
+    '.panel\u00a0body',
     String.raw`.\31 body`,
     String.raw`.\31  ` + at + ' .target',
   ]);
