@@ -244,8 +244,9 @@ bool tavernIslandReadsStory(String html) => _readsStory.hasMatch(html) || _usesE
 
 // These names also occur in ordinary card text. Only code needs the story.
 final _eventHelper = RegExp(r'\bevent(?:MakeFirst|MakeLast|RemoveListener|Emit)\b');
+// Numeric character references can spell a helper name inside a handler.
 final _encodedHandler = RegExp(
-  r'''\son[a-z]+\s*=\s*(?:"[^"]*&|'[^']*&|[^\t\n\f\r "'=<>`]*&)''',
+  r'''\son[a-z]+\s*=\s*(?:"[^"]*&#|'[^']*&#|(?!["'])[^\t\n\f\r >]*&#)''',
   caseSensitive: false,
 );
 final _jsType = RegExp(
@@ -254,7 +255,7 @@ final _jsType = RegExp(
 );
 
 bool _usesEventHelpers(String html) {
-  if (!_eventHelper.hasMatch(html) && !(html.contains('&') && _encodedHandler.hasMatch(html))) return false;
+  if (!_eventHelper.hasMatch(html) && !(html.contains('&#') && _encodedHandler.hasMatch(html))) return false;
   for (final el in parse(html).querySelectorAll('*')) {
     if (el.localName == 'script' && !el.attributes.containsKey('src') && _eventHelper.hasMatch(el.text)) {
       final language = el.attributes['language'] ?? '';
