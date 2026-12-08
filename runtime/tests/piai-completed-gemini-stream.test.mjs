@@ -34,6 +34,7 @@ for (const [provider, api] of [['google', 'google-generative-ai'], ['google-vert
     const counts = (input, output) => ({ promptTokenCount: input, candidatesTokenCount: output,
       totalTokenCount: input + output });
     const packet = (candidates, usageMetadata, responseId = 'one') => ({ responseId, candidates, usageMetadata });
+    const textParts = (parts) => packet([{ ...final, content: { role: 'model', parts } }], counts(11, 4));
     const all = packet([final], counts(11, 4));
     const open = packet([spoken]);
     const stop = packet([{ index: 0, finishReason: 'STOP' }], counts(11, 4));
@@ -41,10 +42,16 @@ for (const [provider, api] of [['google', 'google-generative-ai'], ['google-vert
     for (const [name, frames, mode, reason, usage] of [
       ['normal end', [all], 'eof', 'stop', [11, 4]],
       ['one complete packet', [all], 'reset', 'stop', [11, 4]],
+      ['ordinary text explicitly marked as not thinking', [textParts([{ text: word, thought: false }])], 'reset', 'stop', [11, 4]],
+      ['implicit and explicit ordinary text', [textParts([{ text: 'A ' }, { text: 'bird.', thought: false }])], 'reset', 'stop', [11, 4]],
+      ['real thought alongside ordinary text', [textParts([{ text: 'thinking', thought: true }, { text: word, thought: false }])], 'reset', 'error'],
+      ['signed ordinary text', [textParts([{ text: word, thought: false, thoughtSignature: 'dGVzdA==' }])], 'reset', 'error'],
       ['separate stop', [open, stop], 'reset', 'stop', [11, 4]],
       ['no reported usage', [packet([final])], 'reset', 'stop'],
       ['later revised usage at normal end', [all, late], 'eof', 'stop', [14, 6]],
       ['later revised usage before socket loss', [all, late], 'reset', 'stop', [14, 6]],
+      ['post-stop error with counts', [all, { ...late, error: { code: 429, status: 'RESOURCE_EXHAUSTED' } }], 'reset', 'error'],
+      ['post-stop packet with counts and another payload', [all, { ...late, extension: { text: 'next' } }], 'reset', 'error'],
       ['text without a finish', [open], 'reset', 'error'],
       ['empty stop', [packet([{ index: 0, finishReason: 'STOP' }])], 'reset', 'error'],
       ['second candidate', [packet([final, { ...final, index: 1 }])], 'reset', 'error'],
