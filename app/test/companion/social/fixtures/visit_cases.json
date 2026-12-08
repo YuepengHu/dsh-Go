@@ -347,8 +347,8 @@
     "dialogueReply": {
       "rounds": [
         {
-          "guest": "I brought ginger tea. Is the path still wet?",
-          "host": "Only in the pencil marks. My book is open to the gate."
+          "guest": "Is the path still wet enough to cool this ginger tea?",
+          "host": "Only the pencil marks are wet on the page with the gate."
         },
         {
           "guest": "That little line is my spool, rolling downhill.",
