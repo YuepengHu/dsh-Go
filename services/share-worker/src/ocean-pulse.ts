@@ -1,7 +1,7 @@
 import { json, readCapped } from './api';
 import type { Env } from './env';
-import { burstAllowed, clientKey } from './limits';
-import { deviceCode, nextDayStart } from './stats';
+import { burstAllowed, clientKey, hashKey } from './limits';
+import { deviceCode, nextDayStart, statsDay } from './stats';
 
 const ONLINE_MS = 5 * 60_000;
 const DAY_MS = 86_400_000;
@@ -9,12 +9,28 @@ const DAY_MS = 86_400_000;
 export class OceanPulse {
   now = () => Date.now();
   private midnight = 0;
+  private observedAt: number;
   private counts?: { at: number; today: number; online: number };
 
   constructor(private readonly state: DurableObjectState) {
     const sql = state.storage.sql;
     sql.exec('CREATE TABLE IF NOT EXISTS devices (code TEXT PRIMARY KEY, last_seen INTEGER NOT NULL)');
     sql.exec('CREATE INDEX IF NOT EXISTS devices_seen ON devices(last_seen)');
+    sql.exec('CREATE TABLE IF NOT EXISTS clock (id INTEGER PRIMARY KEY, at INTEGER NOT NULL)');
+    this.observedAt = sql.exec<{ at: number }>(
+      'SELECT MAX(COALESCE((SELECT at FROM clock WHERE id = 1), 0), COALESCE((SELECT MAX(last_seen) FROM devices), 0)) AS at',
+    ).one().at;
+  }
+
+  // Once a snapshot has expired devices or forgotten a day, a clock step or
+  // eviction must not publish an earlier snapshot. Persist only a timestamp.
+  private snapshotTime(): number {
+    const now = this.now();
+    if (now > this.observedAt) {
+      this.state.storage.sql.exec('INSERT OR REPLACE INTO clock (id, at) VALUES (1, ?)', now);
+      this.observedAt = now;
+    }
+    return this.observedAt;
   }
 
   private clearOldDays(midnight: number): void {
@@ -22,7 +38,7 @@ export class OceanPulse {
   }
 
   async fetch(request: Request): Promise<Response> {
-    const at = this.now();
+    const at = this.snapshotTime();
     const midnight = nextDayStart(at);
     const sql = this.state.storage.sql;
     const schedule = midnight !== this.midnight;
@@ -31,7 +47,7 @@ export class OceanPulse {
     const cutoff = at - ONLINE_MS;
     const previous = this.counts;
     let counts: { today: number; online: number };
-    if (schedule || !previous || at < previous.at) {
+    if (schedule || !previous) {
       counts = sql.exec<{ online: number; today: number }>(
         'SELECT (SELECT COUNT(*) FROM devices WHERE last_seen >= ?) AS online, (SELECT COUNT(*) FROM devices) AS today',
         cutoff,
@@ -71,7 +87,7 @@ export class OceanPulse {
   }
 
   async alarm(): Promise<void> {
-    const midnight = nextDayStart(this.now());
+    const midnight = nextDayStart(this.snapshotTime());
     this.clearOldDays(midnight);
     this.midnight = 0;
     this.counts = undefined;
@@ -88,7 +104,8 @@ export async function oceanPulse(request: Request, env: Env): Promise<Response> 
   const { method } = request;
   if (method !== 'POST' && method !== 'GET') return json(405, { error: 'bad_request' }, { Allow: 'GET, POST' });
   if (!env.OCEAN_PULSE) return json(404, { error: 'not_found' });
-  if (!(await burstAllowed(env.READ_LIMIT, `pulse:${clientKey(request)}`))) {
+  const client = await hashKey(`pulse:\n${statsDay()}\n${clientKey(request)}`);
+  if (!(await burstAllowed(env.READ_LIMIT, `pulse:${client}`))) {
     return json(429, { error: 'rate_limited' }, { 'Retry-After': '60' });
   }
 
