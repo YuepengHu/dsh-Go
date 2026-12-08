@@ -262,6 +262,27 @@ void main() {
     }
   });
 
+  test('a pending notice reaches the model after the first backoff on a corrected clock', () async {
+    triage.start();
+    channel.post('a', 'early-clock', clock.subtract(const Duration(minutes: 1)), '先到');
+    model.fail = true;
+    await flush();
+    expect(failures, ['model_network']);
+    model.fail = false;
+    clock = clock.subtract(const Duration(hours: 1));
+    channel.post('a', 'corrected-clock', clock, '校时后到达');
+    await flush();
+    clock = clock.add(const Duration(seconds: 119));
+    triage.wake();
+    await flush();
+    expect(model.calls, hasLength(1));
+    clock = clock.add(const Duration(seconds: 1));
+    triage.wake();
+    await flush();
+    expect(model.calls.map((batch) => batch.items.single.key), ['early-clock', 'corrected-clock']);
+    expect(channel.judged, 1);
+  });
+
   for (final attempts in [1, 2, 3, 4]) {
     test('a notice failure keeps its own backoff after a clock correction across midnight: $attempts', () {
       final folder = Directory.systemTemp.createTempSync('notice-backoff-clock-');
@@ -278,7 +299,7 @@ void main() {
         expect(ledger.reserve(seen, ['waiting']), isFalse);
         ledger.close();
         ledger = CompanionNoticeRate.open(folder.path);
-        expect(ledger.availableAt(seen), seen.add(wait).millisecondsSinceEpoch);
+        expect(ledger.availableAt(seen.add(const Duration(seconds: 30))), seen.add(wait).millisecondsSinceEpoch);
         expect(ledger.reserve(seen.add(wait).subtract(const Duration(milliseconds: 1)), ['unrelated']), isFalse);
         ledger.close();
         ledger = CompanionNoticeRate.open(folder.path);
