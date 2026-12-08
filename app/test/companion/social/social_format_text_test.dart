@@ -53,18 +53,28 @@ void main() {
     });
   }
 
-  test('a masked address with an invisible combining joiner stays a privacy failure', () async {
+  test('the zero-dot braille pattern cannot fill a public persona', () async {
     var calls = 0;
-    final model = _reply(() {
-      calls++;
-      return {..._card, 'publicPersona': 'leaf@example.org \u034f'};
-    });
-    await expectLater(
-      ModelSocialCardDrafter(model, () => 'zh').draft(base: _base, persona: '', variant: 0),
-      throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.privateText)),
-    );
-    expect(calls, 1);
+    final model = _reply(() => ++calls == 1 ? {..._card, 'publicPersona': '\u2800'} : _card);
+    final result = await ModelSocialCardDrafter(model, () => 'zh').draft(base: _base, persona: '', variant: 0);
+    expect(calls, 2);
+    expect(result.publicPersona, _card['publicPersona']);
   });
+
+  for (final blank in ['\u034f', '\u2800']) {
+    test('a masked address followed by code point ${blank.runes.single} stays a privacy failure', () async {
+      var calls = 0;
+      final model = _reply(() {
+        calls++;
+        return {..._card, 'publicPersona': 'leaf@example.org $blank'};
+      });
+      await expectLater(
+        ModelSocialCardDrafter(model, () => 'zh').draft(base: _base, persona: '', variant: 0),
+        throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.privateText)),
+      );
+      expect(calls, 1);
+    });
+  }
 
   test('two format-only replies exhaust the usual draft retry', () async {
     var calls = 0;
@@ -84,7 +94,7 @@ void main() {
     expect(calls, 2);
   });
 
-  for (final value in ['\u200b', '\u200d', '\ufe0f']) {
+  for (final value in ['\u200b', '\u200d', '\ufe0f', '\u2800']) {
     test('a turn made only of code point ${value.runes.single} stops before the closing call', () async {
       var calls = 0;
       final model = _reply(() => ++calls == 1 ? _scene(value) : _report);
@@ -97,7 +107,7 @@ void main() {
   }
 
   test('visible emoji, decomposed accents, pauses and mixed format characters keep their original spelling', () async {
-    for (final value in ['👨‍👩‍👧‍👦', 'e\u0301', '……', '\u200b叶\u200d']) {
+    for (final value in ['👨‍👩‍👧‍👦', 'e\u0301', '……', '\u200b叶\u200d', '\u2801', '\u280b', '\u2801\u2800\u280b']) {
       final model = _reply(() => {..._card, 'publicPersona': value});
       final draft = await ModelSocialCardDrafter(model, () => 'zh').draft(base: _base, persona: '', variant: 0);
       expect(draft.publicPersona, value);
