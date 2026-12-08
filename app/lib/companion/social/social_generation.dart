@@ -19,6 +19,16 @@ final _email = RegExp(
 );
 final _urlMarker = RegExp(r'://|www\.', caseSensitive: false);
 final _url = RegExp(r'''(?:[a-z][\w+.-]*://|\bwww\.)[^\s<>"'，。！？；、]+''', caseSensitive: false);
+// A host and slash together distinguish a written web link from notes.md.
+const _domainLabel = r'[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}-]{0,61}[\p{L}\p{M}\p{N}])?';
+final _hostPath = RegExp(
+  r'(?<![\p{L}\p{M}\p{N}_.@-])'
+  '(?:$_domainLabel\\.)+'
+  r'''(?:[\p{L}][\p{L}\p{M}]{1,62}|xn--[a-z\d-]{2,59})(?::[0-9]{1,5})?/[^\s<>"'，。！？；、]*''',
+  unicode: true,
+  caseSensitive: false,
+);
+final _afterLink = RegExp(r'[.,!?:;)\]}）】》」』]+$');
 final _phone = RegExp(r'(?<![a-z\d])(?:\+?\d[ ().-]*){6,14}\d(?![a-z\d])', caseSensitive: false);
 final _path = RegExp(
   r'''(?:[a-z]:[\\/]|\\\\|(?<![\w<])(?:~|\.{1,2})?/)[^\s\x00-\x1f<>"'，。！？；、]+''',
@@ -32,10 +42,15 @@ final _residual = RegExp(
 );
 final _punctuation = RegExp(r'[。！？；，、.!?;,:：…]');
 
+String _maskLink(Match match) => '$redactionMark${_afterLink.stringMatch(match[0]!) ?? ''}';
+
 String _maskContacts(String text) {
   var cleaned = text.replaceAll(_privateKey, redactionMark);
   if (cleaned.contains('@')) cleaned = cleaned.replaceAll(_email, redactionMark);
-  if (_urlMarker.hasMatch(cleaned)) cleaned = cleaned.replaceAll(_url, redactionMark);
+  if (_urlMarker.hasMatch(cleaned)) cleaned = cleaned.replaceAllMapped(_url, _maskLink);
+  if (cleaned.contains('/') && cleaned.contains('.')) {
+    cleaned = cleaned.replaceAllMapped(_hostPath, _maskLink);
+  }
   return cleaned
       .replaceAll(_quotedPath, redactionMark)
       .replaceAll(_path, redactionMark)
