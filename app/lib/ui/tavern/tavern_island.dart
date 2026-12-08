@@ -70,12 +70,15 @@ class TavernHtmlIsland extends ConsumerStatefulWidget {
   ConsumerState<TavernHtmlIsland> createState() => _TavernHtmlIslandState();
 }
 
+// The message is already a string; compare it without encoding its contents on every update.
+typedef _IslandStoryKey = ({String text, String metadata});
+
 class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
   WebViewController? _controller;
   late final WebViewGuard _guard = WebViewGuard(onGone: _onGone);
   double _height = 48;
   bool _gone = false;
-  (String, bool, bool, bool, int, String?)? _loaded;
+  (String, bool, bool, bool, int, _IslandStoryKey?)? _loaded;
 
   /// Its turn to load came ([_IslandQueue]).
   bool _turn = false;
@@ -90,7 +93,7 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
   /// latest floor's, the chat's and the other variables go along but, as in
   /// 酒馆助手, an island already drawn is not loaded again for them — its
   /// page is told them (dshStoryUpdate), and MVU's update events fire.
-  String? _storyKey;
+  _IslandStoryKey? _storyKey;
   (Object?, String?, String?, String?)? _storyFrom;
   bool _waiting = true;
 
@@ -314,7 +317,12 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
     _storyFrom = from;
     // What else moves without loading the page again.
     const told = ['latest', 'chat', 'last', 'global', 'character', 'floors'];
-    final own = read == null ? null : jsonEncode({...read}..removeWhere((k, _) => told.contains(k)));
+    final own = read == null
+        ? null
+        : (
+            text: read['message'] as String,
+            metadata: jsonEncode({...read}..removeWhere((k, _) => k == 'message' || told.contains(k))),
+          );
     final moved = _story != null && read != null && own == _storyKey;
     // Kept for whenever it loads again (a theme change), though not a reason to.
     _story = read;
