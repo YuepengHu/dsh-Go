@@ -12,7 +12,10 @@ typedef SocialModel = Future<String> Function({
   Future<void>? cancelled,
 });
 
-final _email = RegExp(r"[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+", caseSensitive: false);
+final _email = RegExp(
+  r"[\p{L}\p{M}\p{N}_.!#$%&'*+/=?^`{|}~-]+@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+",
+  unicode: true,
+);
 final _url = RegExp(r'''(?:[a-z][\w+.-]*://|\bwww\.)[^\s<>"'，。！？；、]+''', caseSensitive: false);
 final _phone = RegExp(r'(?<![a-z\d])(?:\+?\d[ ().-]*){6,14}\d(?![a-z\d])', caseSensitive: false);
 final _path = RegExp(
