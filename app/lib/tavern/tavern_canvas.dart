@@ -525,6 +525,31 @@ ${lowPower ? tavernCalmJs : ''}
   // A structural cache delivery invalidates numbering until the replacement
   // snapshot is installed. An explicit selector still names the native path.
   function messagePathReloading(){return !loaded&&pathRev!==null;}
+  // Only this reload keeps local confirmations. The next authoritative
+  // snapshot installs fresh rows and retires this map, including late replies.
+  var reloadEdits=null;
+  function writeReloadingVariables(params){
+    var edits=messagePathReloading()?(reloadEdits||(reloadEdits={next:0,rows:new Map()})):null;
+    if(!edits)return call('replaceVariables',params).then(function(r){return clone(r.value);});
+    var seq=++edits.next,ref=params.target.messageRef;
+    function entry(ref){
+      var e=edits.rows.get(ref.nodeId);
+      if(!e||!sameRef(e.ref,ref)){e={ref:ref,ack:0,last:0};edits.rows.set(ref.nodeId,e);}
+      return e;
+    }
+    var known=ref&&entry(ref);
+    if(known){known.last=seq;known.pending=clone(params.value);}
+    function finish(e){if(e&&seq>=e.last){e.last=seq;e.pending=undefined;}}
+    return call('replaceVariables',params).then(function(r){
+      var actual=r.target&&r.target.messageRef;
+      if(actual&&(!ref||sameRef(ref,actual))){
+        var e=entry(actual);
+        if(seq>e.ack){e.ack=seq;e.value=r.value;}
+        finish(e);
+      }else finish(known);
+      return clone(r.value);
+    },function(error){finish(known);throw error;});
+  }
   function reloadingTarget(o){
     if(!messagePathReloading()||!o||o.type!=='message')return null;
     var id=o.message_id;
@@ -534,7 +559,7 @@ ${lowPower ? tavernCalmJs : ''}
   }
   function replaceVariables(variables,o){
     var target=reloadingTarget(o);
-    if(target)return call('replaceVariables',{target:target,value:variables}).then(function(r){return clone(r.value);});
+    if(target)return writeReloadingVariables({target:target,value:variables});
     var e=kept(slot(o)),mine=++e.seq;
     e.pending=clone(variables)||{};
     return call('replaceVariables',{target:e.target,value:variables}).then(function(r){
@@ -602,7 +627,7 @@ ${lowPower ? tavernCalmJs : ''}
           e.target=v.target;e.version=v.version;e.value=v.value;
         });
         adoptResources(s.resourceRefs,s.context);
-        lastSeq=s.lastSeq||0;pathRev=s.pathRevision||null;loaded=true;
+        lastSeq=s.lastSeq||0;pathRev=s.pathRevision||null;loaded=true;reloadEdits=null;
         renumber();
         var waiting=held;held=[];waiting.forEach(apply);
         // The library's presets, for getPreset by name, on the way.
@@ -658,7 +683,7 @@ ${lowPower ? tavernCalmJs : ''}
       if(!ref||typeof r.version!=='string')throw new Error('Message variables have no confirmed target or version');
       var checked={scope:'message',messageId:target.messageId,messageRef:ref};
       return edit(clone(r.value),function(value){
-        return call('replaceVariables',{target:checked,value:value,expectedVersion:r.version}).then(function(next){return clone(next.value);});
+        return writeReloadingVariables({target:checked,value:value,expectedVersion:r.version});
       });
     });
   }
@@ -671,9 +696,25 @@ ${lowPower ? tavernCalmJs : ''}
           return r&&typeof r.then==='function'?r.then(keep):keep(r);
         });
       }
-      var v=getVariables(o),r=updater(v);
-      var keep=function(n){return replaceVariables(n===undefined?v:n,o);};
-      return r&&typeof r.then==='function'?r.then(keep):keep(r);
+      var v=getVariables(o),isMessage=o&&o.type==='message',selected,source;
+      if(isMessage){
+        selected=o.message_id;
+        var at=selected===undefined||selected==='latest'?-1:selected;
+        var m=msgs[at<0?msgs.length+at:at];
+        source=m&&m.ref;
+      }
+      var r=updater(v);
+      function keep(n){return replaceVariables(n===undefined?v:n,o);}
+      if(!r||typeof r.then!=='function')return keep(r);
+      return r.then(function(n){
+        if(!isMessage||!messagePathReloading())return keep(n);
+        if(!source)throw new Error('The message originally read is no longer known');
+        var target={scope:'message',messageRef:source};
+        // A settled latest read already names its physical tail. Preserve that
+        // target when the updater resumes during a later path reload.
+        if(selected!==undefined&&selected!=='latest'&&selected!==-1)target.messageId=selected;
+        return writeReloadingVariables({target:target,value:n===undefined?v:n});
+      });
     });
   }
   function mergeVariables(fields,o,merge){
