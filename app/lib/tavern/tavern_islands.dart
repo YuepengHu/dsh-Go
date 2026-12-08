@@ -441,18 +441,42 @@ const _storyJs = r'''
     chatMetadata:{enumerable:true,get:function(){return {variables:clone(d.chat)||{}};}}
   });
   // Events: kept by name; MVU's update events fire when the story moves.
-  var listeners={};
-  function eventOn(name,fn){(listeners[name]||(listeners[name]=[])).push(fn);return {stop:function(){eventRemoveListener(name,fn);}};}
-  function eventMakeFirst(name,fn){(listeners[name]||(listeners[name]=[])).unshift(fn);return {stop:function(){eventRemoveListener(name,fn);}};}
-  function eventOnce(name,fn){
-    function once(){eventRemoveListener(name,once);return fn.apply(this,arguments);}
-    return eventOn(name,once);
+  var listeners=Object.create(null);
+  function removeEntry(list,entry){
+    var at=list.indexOf(entry);
+    if(at>=0)list.splice(at,1);
   }
-  function eventRemoveListener(name,fn){var l=listeners[name],i=l?l.indexOf(fn):-1;if(i>=0)l.splice(i,1);}
+  function listen(name,fn,position,once){
+    var list=listeners[name]||(listeners[name]=[]);
+    var at=list.findIndex(function(item){return item.fn===fn;});
+    var entry=at<0?{fn:fn,once:once,called:false}:list[at];
+    if(at<0||position){
+      if(at>=0)list.splice(at,1);
+      if(position==='first')list.unshift(entry);
+      else list.push(entry);
+    }
+    return {stop:function(){removeEntry(list,entry);}};
+  }
+  function eventOn(name,fn){return listen(name,fn);}
+  function eventOnce(name,fn){return listen(name,fn,null,true);}
+  function eventMakeFirst(name,fn){return listen(name,fn,'first');}
+  function eventMakeLast(name,fn){return listen(name,fn,'last');}
+  function eventRemoveListener(name,fn){
+    var list=listeners[name];
+    var at=list?list.findIndex(function(item){return item.fn===fn;}):-1;
+    if(at>=0)list.splice(at,1);
+  }
   function eventEmit(name){
-    var args=[].slice.call(arguments,1);
-    return (listeners[name]||[]).slice().reduce(function(p,fn){
-      return p.then(function(){return fn.apply(null,args);});
+    var args=[].slice.call(arguments,1),list=listeners[name]||[];
+    return list.slice().reduce(function(p,entry){
+      return p.then(function(){
+        if(entry.once){
+          if(entry.called)return;
+          entry.called=true;
+          removeEntry(list,entry);
+        }
+        return entry.fn.apply(null,args);
+      });
     },Promise.resolve()).then(function(){});
   }
   // The app's newer story (its own floor unchanged): read from now on, and
@@ -507,7 +531,7 @@ const _storyJs = r'''
     getCurrentMessageId:function(){return d.messageId;},getLastMessageId:function(){return d.last;},
     getChatMessages:getChatMessages,SillyTavern:context,toastr:toastr,
     waitGlobalInitialized:waitGlobalInitialized,initializeGlobal:initializeGlobal,
-    eventOn:eventOn,eventOnce:eventOnce,eventMakeFirst:eventMakeFirst,eventMakeLast:eventOn,
+    eventOn:eventOn,eventOnce:eventOnce,eventMakeFirst:eventMakeFirst,eventMakeLast:eventMakeLast,
     eventRemoveListener:eventRemoveListener,eventEmit:eventEmit,
     tavern_events:{},replaceVariables:readOnly,insertOrAssignVariables:readOnly,insertVariables:readOnly,
     updateVariablesWith:readOnly,deleteVariable:readOnly};
