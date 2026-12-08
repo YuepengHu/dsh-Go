@@ -261,6 +261,49 @@ for (const working of [false, true]) {
   });
 }
 
+test('saving another field after returning to a stored preset keeps its earlier in-flight edit', async () => {
+  const { w, calls } = page();
+  const st = w.SillyTavern;
+  const first = w.res.preset;
+  const call = w.call;
+  let hold = true;
+  let release;
+  let arrived;
+  const writing = new Promise((resolve) => { arrived = resolve; });
+  w.call = (method, params) => {
+    if (method !== 'replacePreset' || !hold) return call(method, params);
+    hold = false;
+    return new Promise((resolve) => {
+      release = () => resolve(call(method, params));
+      arrived();
+    });
+  };
+
+  const oldCopy = st.chatCompletionSettings;
+  oldCopy.temperature = 0.8;
+  st.saveSettingsDebounced();
+  await writing;
+  w.res.preset = { ...first, source: { loadedPresetId: 'p2' }, version: 'b1' };
+  st.chatCompletionSettings.temperature = 0.9;
+  st.saveSettingsDebounced();
+  // Returning to A creates a fresh copy while its library write still waits.
+  w.res.preset = { ...first, version: 'a2' };
+  const reopened = st.chatCompletionSettings;
+  assert.notEqual(reopened, oldCopy);
+  assert.equal(reopened.temperature, 1);
+  extra(reopened).enabled = false;
+  st.saveSettingsDebounced();
+  release();
+  // The updated current resource can arrive before the old write's reply.
+  w.res.preset = { ...first, raw: { ...preset(), temperature: 0.8 }, version: 'a3' };
+  await wait(400);
+
+  const writes = calls.filter(([method]) => method === 'replacePreset').map(([, params]) => params);
+  assert.deepEqual(writes.map((write) => [write.ref.presetId, write.expectedVersion]), [['p1', 's1'], ['p1', 's2']]);
+  assert.equal(writes[1].raw.temperature, 0.8);
+  assert.equal(extra(writes[1].raw).enabled, false);
+});
+
 test('an edit due while a write is out: written after it, against what it wrote', async () => {
   // The first write is out from 300 ms to 900; the second edit is due at 650.
   const { w, calls } = page({ slow: 600 });
