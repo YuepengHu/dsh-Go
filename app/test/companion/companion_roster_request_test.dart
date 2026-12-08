@@ -1,0 +1,154 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dsh_app/companion/companion_keeper.dart';
+import 'package:dsh_app/companion/companion_pack.dart';
+import 'package:dsh_app/companion/companion_state.dart';
+import 'package:dsh_app/l10n/gen/app_localizations.dart';
+import 'package:dsh_app/state/connection_state.dart';
+import 'package:dsh_app/state/settings_state.dart';
+import 'package:dsh_app/ui/companion/companion_room_panel.dart';
+import 'package:dsh_app/ui/companion/companion_page.dart';
+import 'package:dsh_app/ui/companion/companion_stage.dart';
+import 'package:dsh_app/ui/theme/app_icons.dart';
+import 'package:dsh_app/ui/theme/app_theme.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+
+import '../workshop/support.dart';
+import 'companion_test_settle.dart';
+import 'phone_keeper_fake.dart';
+
+class _Settings extends SettingsController {
+  @override
+  AppSettings build() => const AppSettings(loaded: true, apiKey: 'test');
+}
+
+class _Preferences extends InMemorySharedPreferencesStore {
+  _Preferences() : super.empty();
+
+  String? denyOwner;
+  int denied = 0;
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) {
+    if (key == 'flutter.companion_identity_owner' && value == denyOwner) {
+      denied++;
+      return Future.value(false);
+    }
+    return super.setValue(type, key, value);
+  }
+}
+
+Future<void> _until(WidgetTester tester, bool Function() ready) async {
+  final watch = Stopwatch()..start();
+  while (!ready()) {
+    if (watch.elapsed > const Duration(seconds: 20)) fail('The expected room event did not arrive');
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 10)));
+    await tester.pump(const Duration(milliseconds: 30));
+  }
+}
+
+void main() {
+  for (final refuse in [false, true]) {
+    testWidgets('the first ordinary question after a roster selection uses the selected character (refused: $refuse)', (
+      tester,
+    ) async {
+      final previous = SharedPreferencesStorePlatform.instance;
+      final platform = _Preferences();
+      SharedPreferences.resetStatic();
+      SharedPreferencesStorePlatform.instance = platform;
+      addTearDown(() {
+        SharedPreferences.resetStatic();
+        SharedPreferencesStorePlatform.instance = previous;
+      });
+      final root = Directory.systemTemp.createTempSync('roster-first-chat-');
+      addTearDown(() => root.deleteSync(recursive: true));
+      final store = CompanionPackStore(root, expectedRuntime: workshopRuntimeDigest());
+      Future<String> install(String name) async {
+        final file = workshopZip(root, {...workshopRuntime(), ...workshopCharacter(name: name)});
+        await settleMixed(tester, store.install(file.path));
+        return (await settleMixed(tester, store.characterKey()))!;
+      }
+
+      final second = await install('Harbor');
+      final first = await install('Mapmaker');
+      const incomingText = 'Which chart should we read?';
+      const firstPersona = 'Count the amber lamps.';
+      const secondPersona = 'Read the silver sails.';
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('companion_touch_hint_done', true);
+      await prefs.setBool('companion_home_hint_done', true);
+      await prefs.setString('companion_identity_owner', first);
+      await prefs.setString('companion_name', 'Amber');
+      await prefs.setString('companion_persona_v1', jsonEncode({'custom': firstPersona, 'callMe': 'Navigator'}));
+      await prefs.setString('companion_identity_v1:$second', jsonEncode({'name': 'Silver', 'custom': secondPersona}));
+      if (refuse) platform.denyOwner = second;
+
+      final systems = <String>[];
+      final client = MockClient.streaming((request, bytes) async {
+        final body = jsonDecode(await bytes.bytesToString()) as Map;
+        if (jsonEncode(body['messages']).contains(incomingText)) systems.add(body['system'] as String);
+        const frames =
+            'event: message_start\ndata: {"type":"message_start","message":{"role":"assistant","content":[]}}\n\n'
+            'event: message_stop\ndata: {"type":"message_stop"}\n\n';
+        return http.StreamedResponse(Stream.value(utf8.encode(frames)), 200);
+      });
+      CompanionStageEvents? stage;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            activeConnectionProvider.overrideWithValue(const AsyncData<HostConnection?>(null)),
+            companionPhoneKeeperProvider.overrideWithValue((_) => FakePhoneKeeper()),
+            settingsProvider.overrideWith(_Settings.new),
+            companionLightClientProvider.overrideWithValue(() => client),
+          ],
+          child: MaterialApp(
+            theme: buildDarkTheme(),
+            localizationsDelegates: L10n.localizationsDelegates,
+            supportedLocales: L10n.supportedLocales,
+            locale: const Locale('zh'),
+            home: CompanionPage(
+              storeOverride: store,
+              stageBuilder: (controller, events) {
+                stage = events;
+                return const SizedBox.expand();
+              },
+            ),
+          ),
+        ),
+      );
+      await _until(tester, () => stage != null);
+      stage!.onReady();
+      await tester.pump(const Duration(seconds: 8));
+      await tester.tap(find.byIcon(AppIcons.more));
+      final harbor = find.byWidgetPredicate((w) => w is CompanionRosterRow && w.name == 'Harbor' && !w.active);
+      await _until(tester, () => harbor.evaluate().isNotEmpty);
+      await tester.ensureVisible(harbor);
+      await tester.pumpAndSettle();
+      stage = null;
+      await tester.tap(harbor);
+      await _until(tester, () => stage != null && (!refuse || platform.denied > 0));
+      stage!.onReady();
+      expect((await settleMixed(tester, store.characterIdentity())).key, second);
+      await tester.pump(const Duration(seconds: 8));
+      await tester.enterText(find.byType(TextField), incomingText);
+      await tester.pump();
+      await tester.tap(find.byIcon(AppIcons.send).last);
+      await _until(tester, () => systems.isNotEmpty);
+      final system = systems.single;
+      expect(system, contains(secondPersona));
+      expect(system, contains('Silver'));
+      expect(system, contains('Navigator'));
+      expect(system, isNot(contains(firstPersona)));
+      expect(system, isNot(contains('Amber')));
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 20));
+    });
+  }
+}
