@@ -107,9 +107,31 @@ export class BlindMailbox {
     this.initialized = true;
   }
 
+  // Older mailboxes have only per-frame sizes. Backfill once on first admission.
+  private usedBytes(): number {
+    const { kv, sql } = this.state.storage;
+    const stored = kv.get<number>('frameBytes');
+    if (stored !== undefined) return stored;
+    const { used } = sql.exec<{ used: number }>('SELECT COALESCE(SUM(bytes),0) AS used FROM frames').one();
+    kv.put('frameBytes', used);
+    return used;
+  }
+
+  private removeFrames(where: string, value: string | number): void {
+    const { kv, sql } = this.state.storage;
+    let freed = 0;
+    for (const { bytes } of sql.exec<{ bytes: number }>('DELETE FROM frames WHERE ' + where + ' RETURNING bytes', value)) {
+      freed += bytes;
+    }
+    if (freed) {
+      const used = kv.get<number>('frameBytes');
+      if (used !== undefined) kv.put('frameBytes', used - freed);
+    }
+  }
+
   private expire(now: number): void {
     const sql = this.state.storage.sql;
-    sql.exec('DELETE FROM frames WHERE at <= ?', now - WEEK);
+    this.removeFrames('at <= ?', now - WEEK);
     sql.exec('DELETE FROM seen WHERE until <= ?', now);
   }
 
@@ -128,7 +150,7 @@ export class BlindMailbox {
 
   async alarm(): Promise<void> {
     this.schema();
-    this.expire(this.now());
+    this.state.storage.transactionSync(() => this.expire(this.now()));
     await this.schedule();
   }
 
@@ -150,10 +172,11 @@ export class BlindMailbox {
       this.expire(now);
       const sql = storage.sql;
       if (body) {
-        const { used } = sql.exec<{ used: number }>('SELECT COALESCE(SUM(bytes),0) AS used FROM frames').one();
+        const used = this.usedBytes();
         if (used + body.length > MAILBOX_LIMIT) return error(413, 'mailbox_full');
         const encoded = btoa(String.fromCharCode(...body)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
         sql.exec('INSERT INTO frames VALUES (?, ?, ?, ?)', crypto.randomUUID(), now, encoded, body.length);
+        storage.kv.put('frameBytes', used + body.length);
         return done();
       }
 
@@ -170,7 +193,7 @@ export class BlindMailbox {
         const ids = JSON.parse(data) as string[];
         // Keep each SQLite bound value well below its 2 MiB limit.
         for (let offset = 0; offset < ids.length; offset += 500) {
-          sql.exec('DELETE FROM frames WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids.slice(offset, offset + 500)));
+          this.removeFrames('id IN (SELECT value FROM json_each(?))', JSON.stringify(ids.slice(offset, offset + 500)));
         }
       } else {
         const frames = sql.exec('SELECT id, at, body FROM frames ORDER BY at, rowid').toArray();

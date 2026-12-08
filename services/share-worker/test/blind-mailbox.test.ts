@@ -187,6 +187,34 @@ describe('fish cards and blind mail', () => {
     expect((await (await get()).json()).frames).toEqual([]);
   });
 
+  it('backfills an existing queue across restart, late expiry, repeated acks and a storage rollback', async () => {
+    const { fish, boxes, post, call, get } = setup();
+    const bytes = new Uint8Array(8192);
+    // Build an old-format data set with live and soon-to-expire rows, no cached total.
+    await post(bytes);
+    vi.setSystemTime(START + 60_000);
+    for (let i = 0; i < 7; i++) await post(bytes);
+    const { storage } = boxes.entry(fish.id);
+    storage.kv.delete('frameBytes');
+    boxes.restart(fish.id);
+    await expectError(await post(Uint8Array.of(1)), 413, 'mailbox_full');
+    vi.setSystemTime(START + WEEK);
+    await boxes.entry(fish.id).object.alarm();
+    const { frames } = await (await get()).json();
+    expect(frames).toHaveLength(7);
+    const ack = () => call(fish.signed('POST', 'mail/ack', JSON.stringify({ ids: [frames[0].id, frames[0].id] })));
+    // A failed ledger write rolls the removal back with it.
+    vi.spyOn(storage.kv, 'put').mockImplementationOnce(() => { throw new Error('storage failure'); });
+    expect((await ack()).status).toBe(503);
+    expect((await ack()).status).toBe(204);
+    vi.setSystemTime(START + WEEK + 1);
+    expect((await ack()).status).toBe(204);
+    boxes.restart(fish.id);
+    expect((await post(bytes)).status).toBe(204);
+    expect((await post(bytes)).status).toBe(204);
+    await expectError(await post(Uint8Array.of(1)), 413, 'mailbox_full');
+  });
+
   it('reclaims an idle hidden mailbox, preserves a remaining card or replay marker, and accepts a new delivery', async () => {
     const { fish, boxes, get, post, call } = setup();
     await call(fish.signed('PUT', 'card', JSON.stringify(fish.card)));
