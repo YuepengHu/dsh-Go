@@ -1099,7 +1099,7 @@
           "before": "697a3678773531259d0d8086caa810b4d94777fc1c97a2ee90b1280c738d6a8b"
         },
         "node_modules/openai/core/streaming.mjs": {
-          "after": "4a9db2632d7867ac74dc6cb6c5dc615b13206d6bb221578d8c7f19041f992f82",
+          "after": "120d9256ee446c3425300657948a30474e7b3928eb4c6a8488f47206ad42bf46",
           "before": "1b8fa8338dc28913351993382187962082f0af42c5274a009060de3263579842"
         }
       }

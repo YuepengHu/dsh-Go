@@ -115,11 +115,14 @@
      let data = new Uint8Array();
      let dataStart = 0;
      let dataEnd = 0;
-@@ -586,6 +595,7 @@
+@@ -586,6 +595,10 @@
              dataStart = patternIndex;
              searchStartIndex = dataStart;
          }
-+        if (chatBoundary) chatBoundary.complete = dataStart === dataEnd;
++        // Splitting CRLF can leave a final LF after the record was already yielded.
++        // Bare newlines are empty SSE lines; every other pending byte may carry data.
++        if (chatBoundary) chatBoundary.complete = dataStart === dataEnd ||
++            data.subarray(dataStart, dataEnd).every(byte => byte === 10 || byte === 13);
          searchStartIndex = Math.max(dataStart, dataEnd - DOUBLE_NEWLINE_DELIMITER_MAX_OVERLAP_BYTES);
      }
      if (dataEnd > dataStart) {
