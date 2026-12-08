@@ -67,7 +67,8 @@ export async function verifyFishCard(value: unknown, fishId: string): Promise<bo
     throw error;
   }
   // The full card adds one comma, the signature key, and its quoted ASCII value.
-  if (utf8.encode(canonical).length + ',"signature":""'.length + (signature as string).length > FISH_CARD_LIMIT) return false;
+  const canonicalBytes = utf8.encode(canonical);
+  if (canonicalBytes.length + ',"signature":""'.length + (signature as string).length > FISH_CARD_LIMIT) return false;
   const key = await crypto.subtle.importKey('raw', rawKey, 'Ed25519', false, ['verify']);
-  return crypto.subtle.verify('Ed25519', key, sig, utf8.encode(canonical));
+  return crypto.subtle.verify('Ed25519', key, sig, canonicalBytes);
 }
