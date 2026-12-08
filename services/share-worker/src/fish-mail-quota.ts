@@ -6,33 +6,35 @@ const HOUR = 3_600_000;
 const MAX_POSTS = 128;
 const MAX_BYTES = 256 * 1024;
 
+interface Delivery { at: number; bytes: number }
+
 export class FishMailQuota {
   now = () => Date.now();
 
-  constructor(private readonly state: DurableObjectState) {
-    state.storage.sql.exec('CREATE TABLE IF NOT EXISTS deliveries (at INTEGER NOT NULL, bytes INTEGER NOT NULL)');
+  constructor(private readonly state: DurableObjectState) {}
+
+  private live(now: number): Delivery[] {
+    return (this.state.storage.kv.get<Delivery[]>('deliveries') ?? []).filter(d => d.at > now - HOUR);
   }
 
   // The Worker calls this only after accepting a non-empty, bounded frame.
   async fetch(request: Request): Promise<Response> {
     const bytes = Number(await request.text());
     const now = this.now();
-    const sql = this.state.storage.sql;
-    sql.exec('DELETE FROM deliveries WHERE at <= ?', now - HOUR);
-    const { count, total } = sql.exec<{ count: number; total: number }>(
-      'SELECT COUNT(*) AS count, COALESCE(SUM(bytes), 0) AS total FROM deliveries',
-    ).one();
-    if (count >= MAX_POSTS || total + bytes > MAX_BYTES) return json(429, { error: 'rate_limited' });
-    sql.exec('INSERT INTO deliveries VALUES (?, ?)', now, bytes);
-    if (count === 0) await this.state.storage.setAlarm(now + HOUR);
+    const live = this.live(now);
+    if (live.length >= MAX_POSTS || live.reduce((sum, d) => sum + d.bytes, bytes) > MAX_BYTES) {
+      return json(429, { error: 'rate_limited' });
+    }
+    live.push({ at: now, bytes });
+    this.state.storage.kv.put('deliveries', live);
+    if (live.length === 1) await this.state.storage.setAlarm(now + HOUR);
     return new Response(null, { status: 204 });
   }
 
   async alarm(): Promise<void> {
-    const sql = this.state.storage.sql;
-    sql.exec('DELETE FROM deliveries WHERE at <= ?', this.now() - HOUR);
-    const { first } = sql.exec<{ first: number | null }>('SELECT MIN(at) AS first FROM deliveries').one();
-    if (first !== null) await this.state.storage.setAlarm(first + HOUR);
-    else await this.state.storage.deleteAll();
+    const live = this.live(this.now());
+    if (!live.length) return this.state.storage.deleteAll();
+    this.state.storage.kv.put('deliveries', live);
+    await this.state.storage.setAlarm(live[0]!.at + HOUR);
   }
 }
