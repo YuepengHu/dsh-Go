@@ -81,9 +81,9 @@ String socialInput(String text) {
   return masked.replaceAllMapped(RegExp(r'[^\r\n]+'), (match) {
     final line = match[0]!;
     if (line.length <= maxLineLength) return line;
-    final prefix = line.characters.take(maxLineLength);
-    if (prefix.string.length == line.length) return line;
-    return '${_clipAtPunctuation(prefix.toList()..removeLast())}…';
+    final head = line.characters.take(maxLineLength).toString();
+    if (head.length == line.length) return line;
+    return '${_clipAtPunctuation(head.characters.toList()..removeLast())}…';
   });
 }
 
