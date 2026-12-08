@@ -73,6 +73,26 @@ String socialOutput(String text) {
   return value;
 }
 
+/// A required name or sentence must keep some visible content after masking and clipping.
+String socialVisibleField(String text, [int? limit]) {
+  final shown = limit == null ? text : socialClip(text, limit);
+  if (text.contains(redactionMark)) {
+    // A clip may stop in the middle of a mask or discard the mark at a punctuation boundary.
+    // Preserve offsets so only the surviving prefix can count as visible writing.
+    final words = text.replaceAllMapped(_credentialMarks, (m) => ' ' * (m.end - m.start));
+    if (!_visibleCharacter.hasMatch(words.substring(0, shown.length))) {
+      throw const SocialException(SocialFailure.privateText);
+    }
+  }
+  return shown;
+}
+
+final _credentialMarks = RegExp(
+  '(?:${diagnosticCredentialPrefixes.map(RegExp.escape).join('|')}|(?:Bearer|Basic)\\s+)?$redactionMark',
+  caseSensitive: false,
+);
+final _visibleCharacter = RegExp(r'[^\p{P}\p{C}\s\uFE0E\uFE0F]|\p{Extended_Pictographic}', unicode: true);
+
 String socialClip(String text, int limit) {
   final chars = text.characters;
   if (chars.length <= limit) return text;

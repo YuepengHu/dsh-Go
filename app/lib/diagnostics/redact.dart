@@ -49,7 +49,7 @@ final _privateKeyEnd = RegExp(r'-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----');
 
 /// Known credential prefixes kept in front of the mark, so a reader still
 /// sees which kind of key was there (`sk-•••`).
-const _prefixes = [
+const diagnosticCredentialPrefixes = [
   'github_pat_',
   'sk_live_',
   'sk_test_',
@@ -231,7 +231,7 @@ bool _assignmentAt(String text, int start) =>
 
 int _maskedEnd(String text, int start) {
   if (text.startsWith(redactionMark, start)) return start + redactionMark.length;
-  for (final prefix in _prefixes) {
+  for (final prefix in diagnosticCredentialPrefixes) {
     if (text.startsWith('$prefix$redactionMark', start)) return start + prefix.length + redactionMark.length;
   }
   return start;
@@ -262,7 +262,7 @@ String _maskSpan(String secret) {
     final end = _privateKeyEnd.firstMatch(secret)?[0];
     return '$begin\n$redactionMark${end == null ? '' : '\n$end'}';
   }
-  for (final prefix in _prefixes) {
+  for (final prefix in diagnosticCredentialPrefixes) {
     if (secret.startsWith(prefix)) return '$prefix$redactionMark';
   }
   return redactionMark;
