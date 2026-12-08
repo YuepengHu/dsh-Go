@@ -196,7 +196,7 @@ final _metaVoice = RegExp(
 );
 
 String _report(Object? value, int max, bool english) {
-  if (value is! List || value.isEmpty) throw const FormatException();
+  if (value is! List) throw const FormatException();
   final items = value.take(max).map((item) => _line(item, null, allowEmpty: true)).where((s) => s.isNotEmpty);
   return _line(items.join(english ? ' ' : ''), null);
 }
