@@ -178,15 +178,16 @@ String _envelope(Object data) {
   return '<untrusted_peer_fish nonce="$nonce">${_data(data)}</untrusted_peer_fish>';
 }
 
-String _line(Object? value, int? limit, {bool foldBreaks = false}) {
+String _line(Object? value, int? limit, {bool foldBreaks = false, bool allowEmpty = false}) {
   if (value is! String) throw const FormatException();
   var text = socialOutput(value).trim();
   if (_lineBreak.hasMatch(text)) {
     if (!foldBreaks) throw const FormatException();
     text = socialOutput(text.replaceAll(_lineBreak, ' '));
   }
-  if (text.isEmpty || _metaVoice.hasMatch(text)) throw const FormatException();
-  return socialVisibleField(text, limit);
+  final shown = socialWrittenField(text, limit);
+  if ((!allowEmpty && shown.isEmpty) || _metaVoice.hasMatch(text)) throw const FormatException();
+  return shown;
 }
 
 final _lineBreak = RegExp(r'[\r\n\u0085\u2028\u2029]+');
@@ -200,9 +201,9 @@ final _metaVoice = RegExp(
 
 String _report(Object? value, int max, bool english) {
   if (value is! List || value.isEmpty) throw const FormatException();
-  final items = [
-    for (final item in value.take(max))
-      if (item is! String || item.trim().isNotEmpty) _line(item, null, foldBreaks: true),
-  ];
+  final items = value
+      .take(max)
+      .map((item) => _line(item, null, foldBreaks: true, allowEmpty: true))
+      .where((s) => s.isNotEmpty);
   return _line(items.join(english ? ' ' : ''), null);
 }

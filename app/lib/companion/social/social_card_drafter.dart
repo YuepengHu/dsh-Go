@@ -84,6 +84,7 @@ If ownerAlias is empty, also write ownerAlias, a short, gentle name for the owne
 String _field(Object? value, int limit) {
   if (value is! String) throw const FormatException('text');
   final oneLine = socialOutput(value).replaceAll(RegExp(r'\s+'), ' ').trim();
-  if (oneLine.isEmpty) throw const FormatException('empty text');
-  return socialVisibleField(oneLine, limit);
+  final shown = socialWrittenField(oneLine, limit);
+  if (shown.isEmpty) throw const FormatException('empty text');
+  return shown;
 }
