@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:dsh_app/tavern/tavern_canvas_calls.dart';
 import 'package:dsh_app/tavern/tavern_interact.dart';
+import 'package:dsh_app/tavern/tavern_island_story.dart';
 import 'package:dsh_app/tavern/tavern_script_host.dart';
 import 'package:dsh_tavern/dsh_tavern.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,6 +47,32 @@ void main() {
     }
     return null;
   }
+
+  test('the island exposes the chat character only in a direct chat', () async {
+    final group = await tavern.createGroupChat([character], addGreetings: false);
+    final characterIds = <Object?>[];
+    for (final chatId in [chat, group]) {
+      await tavern.sendOnly(chatId, '查看名册');
+      final message = (await tavern.path(chatId)).last;
+      final context = await tavern.scripts.openContext(TavernScriptContextSpec(instanceId: 'islands', chatId: chatId));
+      try {
+        final story = TavernIslandStory.of(await tavern.scripts.snapshot(context.id));
+        final floor = story.forMessage(
+          message.nodeId,
+          text: message.text,
+          name: message.speaker,
+          user: message.role == TavernRole.user,
+          chatId: chatId,
+        )!;
+        expect(floor['role'], 'user');
+        expect(floor.containsKey('characterId'), isTrue);
+        characterIds.add(floor['characterId']);
+      } finally {
+        await tavern.scripts.closeContext(context.id);
+      }
+    }
+    expect(characterIds, [character, null]);
+  });
 
   test("the engine's changes reach the page holding the context, in order, as JSON", () async {
     final pages = TavernScriptPages();
