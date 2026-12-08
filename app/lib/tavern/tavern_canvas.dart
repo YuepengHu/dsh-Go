@@ -350,14 +350,15 @@ $preload
     return !!first&&(!inert(first)||[].some.call(m.querySelectorAll('script'),function(s){return !inert(s);}));
   }
   function inheritScriptTurn(old,fresh){
-    var turn=old&&old._dshScriptTurn;if(!turn)return;
+    var turn=old&&old._dshScriptTurn;if(!turn||!turn.waitingSwipe)return;
     old._dshScriptTurn=null;turn.row=fresh;turn.tags=[].slice.call(fresh.querySelectorAll('script'));
     fresh._dshScriptTurn=turn;
   }
   function runIn(els){
     els.forEach(function(m){
       if(!m.isConnected||m._dshScriptTurn)return;
-      var turn={row:m,tags:[].slice.call(m.querySelectorAll('script'))};m._dshScriptTurn=turn;
+      var turn={row:m,tags:[].slice.call(m.querySelectorAll('script')),started:false,waitingSwipe:m._dshSwipe&&!scriptSelected(m)};
+      m._dshScriptTurn=turn;
       running=running.then(function(){return runMessage(turn);});
     });
     // What the scripts drew, calmed too.
@@ -368,12 +369,15 @@ $preload
     turn.tags.forEach(function(old){
       next=next.then(function(){
         if(turn.row!==m||!m.isConnected||!old.isConnected||inert(old))return;
-        var wait=swipeReady(m,old);return wait?wait.then(append):append();
+        var wait=swipeReady(m,old);
+        if(wait&&!turn.started)turn.waitingSwipe=true;
+        return wait?wait.then(append):append();
       });
       function append(){return new Promise(function(done){
         if(turn.row!==m||!m.isConnected||!old.isConnected||!m.contains(old)){done();return;}
         // MagVarUpdate is built in (Mvu): not fetched.
         if(isMvuSrc(old.getAttribute('src'))){old.remove();done();return;}
+        turn.started=true;turn.waitingSwipe=false;
         var s=document.createElement('script');
         for(var a=0;a<old.attributes.length;a++){var at=old.attributes[a];if(at.name!=='nonce')s.setAttribute(at.name,at.value);}
         // Once run, it leaves the message (a started script runs on): the
