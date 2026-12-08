@@ -29,6 +29,13 @@ class SocialStore {
         digest TEXT PRIMARY KEY, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS scanned (digest TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS roster (
+        id INTEGER PRIMARY KEY CHECK(id=1), owner_fish TEXT, observed INTEGER NOT NULL DEFAULT 0,
+        pack TEXT, generation INTEGER NOT NULL DEFAULT 0, needs_draft INTEGER NOT NULL DEFAULT 0,
+        last_signed INTEGER
+      );
+      INSERT OR IGNORE INTO roster(id) VALUES (1);
+      CREATE TABLE IF NOT EXISTS visit_clock (id INTEGER PRIMARY KEY CHECK(id=1), at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS pulse_clock (id INTEGER PRIMARY KEY CHECK(id=1), last_ms INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS postcards (
         id TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL,
@@ -143,6 +150,55 @@ class SocialStore {
     return at == null ? null : _date(at);
   }
 
+  /// An adjusted wall clock can move behind a completed visit. Re-anchor the
+  /// schedule once without moving that visit into a different quota day.
+  DateTime? autoVisitAnchor(DateTime now) => _transaction(() {
+    final rows = _db.select('SELECT at FROM visit_clock');
+    final last = rows.isEmpty ? lastVisitAt : _date(rows.single['at'] as int);
+    if (last == null || !last.isAfter(now)) return last;
+    _db.execute('INSERT OR REPLACE INTO visit_clock VALUES (1,?)', [now.millisecondsSinceEpoch]);
+    return now;
+  });
+
+  /// Secure storage and app data may be restored separately. Never adopt a
+  /// journal already bound to a different key, including after a pack switch.
+  void bindIdentity(String fishId) => _transaction(() {
+    final owner = _db.select('SELECT owner_fish FROM roster').single['owner_fish'] as String?;
+    final existing = owner ?? ownWire?['fishId'];
+    if (existing != null && existing != fishId) throw const SocialException(SocialFailure.offline);
+    if (owner == null) _db.execute('UPDATE roster SET owner_fish=?', [fishId]);
+  });
+
+  int get rosterGeneration => _db.select('SELECT generation FROM roster').single['generation'] as int;
+  bool get needsRosterDraft => _db.select('SELECT needs_draft FROM roster').single['needs_draft'] == 1;
+
+  int? get lastPublishedAtMs {
+    final stamp = _db.select('SELECT last_signed FROM roster').single['last_signed'] as int?;
+    return stamp ?? ownWire?['updatedAtMs'] as int?;
+  }
+
+  /// A legacy confirmed card has no historical pack key. Keep it on the first
+  /// observation; subsequent switches withdraw it until its owner confirms again.
+  bool reconcileRoster(String? key) => _transaction(() {
+    final roster = _db.select('SELECT observed,pack FROM roster').single;
+    if (roster['observed'] == 0) {
+      _db.execute('UPDATE roster SET observed=1,pack=?', [key]);
+      return false;
+    }
+    if (roster['pack'] == key) return false;
+    final current = _db.select('SELECT card,draft FROM settings').single;
+    final published = current['card'] != null;
+    final needsDraft = published || current['draft'] != null || needsRosterDraft;
+    _db.execute('UPDATE roster SET pack=?,generation=generation+1,needs_draft=?,last_signed=?',
+        [key, needsDraft ? 1 : 0, lastPublishedAtMs]);
+    _db.execute('UPDATE settings SET card=NULL,wire=NULL,draft=NULL, '
+        'hosting_dirty=CASE WHEN ?=1 THEN 1 ELSE hosting_dirty END, hosting_revision=hosting_revision+?',
+        [published ? 1 : 0, published ? 1 : 0]);
+    _db.execute('DELETE FROM invites WHERE used=0');
+    _db.execute('DELETE FROM outbox WHERE card_update=1 OR pair_card IS NOT NULL');
+    return true;
+  });
+
   Map<String, dynamic>? get ownWire {
     final raw = _db.select('SELECT wire FROM settings').single['wire'] as String?;
     return raw == null ? null : _map(raw);
@@ -158,13 +214,19 @@ class SocialStore {
     return _db.select('SELECT draft_variant FROM settings').single['draft_variant'] as int;
   });
 
-  void saveDraft(SocialCard card) =>
-      _db.execute('UPDATE settings SET draft=?', [jsonEncode(_cardJson(card))]);
+  void saveDraft(SocialCard card) => _transaction(() {
+    final draft = _cardJson(card)..['draftGeneration'] = card.localDraftGeneration ?? rosterGeneration;
+    _db.execute('UPDATE settings SET draft=?', [jsonEncode(draft)]);
+    _db.execute('UPDATE roster SET needs_draft=0');
+  });
 
   void savePublished(SocialCard card, Map<String, dynamic> wire, {Map<String, Uint8List> updates = const {}}) =>
       _transaction(() {
+        final localCard = _cardJson(card)..['draftGeneration'] = rosterGeneration;
         _db.execute('UPDATE settings SET card=?,wire=?,draft=NULL, hosting_dirty=1, hosting_revision=hosting_revision+1',
-            [jsonEncode(_cardJson(card)), jsonEncode(wire)]);
+            [jsonEncode(localCard), jsonEncode(wire)]);
+        final stamp = wire['updatedAtMs'];
+        _db.execute('UPDATE roster SET needs_draft=0,last_signed=MAX(COALESCE(last_signed,?),?)', [stamp, stamp]);
         // A late POST completion may still refer to the previous row, so give
         // its replacement a fresh ID. Never send an update to a removed peer.
         _db.execute('DELETE FROM outbox WHERE card_update=1');
@@ -275,6 +337,8 @@ class SocialStore {
       (id: row['id'] as int, fishId: row['fish'] as String, frame: row['frame'] as Uint8List),
   ];
 
+  bool hasPendingMail(int id) => _db.select('SELECT 1 FROM outbox WHERE id=?', [id]).isNotEmpty;
+
   void mailSent(int id) => _transaction(() {
     final rows = _db.select('SELECT * FROM outbox WHERE id=?', [id]);
     if (rows.isEmpty) return;
@@ -315,6 +379,7 @@ class SocialStore {
       if (visits >= cap) throw const SocialException(SocialFailure.dailyCapReached);
     }
     _db.execute('INSERT INTO receipts(id,peer,sent_at) VALUES (?,?,?)', [postcard.id, peer, postcard.at.millisecondsSinceEpoch]);
+    _db.execute('INSERT OR REPLACE INTO visit_clock VALUES (1,?)', [postcard.at.millisecondsSinceEpoch]);
     _savePostcard(postcard, postcard.id);
     _db.execute('INSERT INTO outbox(fish,frame) VALUES (?,?)', [peer, frame]);
   });
@@ -366,6 +431,7 @@ SocialCard _readCard(Map<String, dynamic> value) {
     fishId: value['fishId'] as String, fishName: value['fishName'] as String, ownerAlias: value['ownerAlias'] as String,
     publicPersona: value['publicPersona'] as String, tags: (value['tags'] as List).cast<String>(),
     greetingLine: value['greetingLine'] as String, githubLogin: value['githubLogin'] as String?,
+    localDraftGeneration: value['draftGeneration'] as int?,
     island: island == null ? null : SocialIsland(
       serialNo: island['serialNo'] as int, handle: island['handle'] as String?, dna: WhaleIslandDna.fromJson(island['dna'])!,
     ),

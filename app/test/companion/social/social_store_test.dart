@@ -196,6 +196,60 @@ void main() {
     expect(store.snapshot(morning).postcards, hasLength(2));
   });
 
+  test('roster switch cancels outstanding invitations, retains journal, and records withdrawal', () {
+    const scanned = SocialCard(fishId: 'scanned', fishName: '星', ownerAlias: '');
+    store.bindIdentity(_me.fishId);
+    store.savePublished(_me, _wire);
+    final priorHosting = store.pendingHosting!;
+    expect(store.reconcileRoster('first'), isFalse);
+    expect(store.snapshot(_at).card!.fishId, _me.fishId);
+    store.addNeighbor(_friend, _wire, _at);
+    store.finishVisit(_post('completed', sent: true), _frame);
+    final delivery = store.pendingMail().single.id;
+    final scanner = store.stagePair(scanned, _wire, _at, _frame, token: 'scanner');
+    store.issueInvite('hosted', _at.add(SocialStore.inviteLifetime));
+    store.savePublished(_me, _wire, updates: {'friend': _frame});
+    expect(store.reconcileRoster('second'), isTrue);
+    expect(store.hasPendingMail(scanner), isFalse);
+    expect(store.hasPendingMail(delivery), isTrue);
+    expect(store.pendingMail(), hasLength(1));
+    expect(store.redeemInvite('hosted', scanned, _wire, _at, _frame), isFalse);
+    expect(store.needsRosterDraft, isTrue);
+    expect(store.ownWire, isNull);
+    expect(store.lastPublishedAtMs, 7);
+    final desired = store.pendingHosting!;
+    store.hostingApplied(priorHosting);
+    expect(store.pendingHosting, desired);
+    expect(store.snapshot(_at).postcards.single.id, 'completed');
+    expect(store.reconcileRoster('first'), isTrue);
+    reopen();
+    expect(store.rosterGeneration, 2);
+    expect(() => store.bindIdentity('someone-else'), _failure(SocialFailure.offline));
+    store.bindIdentity(_me.fishId);
+    expect(store.needsRosterDraft, isTrue);
+    store.saveDraft(_me);
+    expect(store.snapshot(_at).draft!.localDraftGeneration, 2);
+    expect(store.needsRosterDraft, isFalse);
+    store.savePublished(_me, {..._wire, 'updatedAtMs': 8});
+    expect(store.snapshot(_at).card!.localDraftGeneration, 2);
+    expect(store.ownWire!.containsKey('draftGeneration'), isFalse);
+    expect(store.snapshot(_at).postcards.single.guest.localDraftGeneration, isNull);
+  });
+
+  test('clock correction re-arms automatic scheduling without changing past visit history', () {
+    store.addNeighbor(_friend, _wire, _at);
+    final future = _at.add(const Duration(days: 42));
+    store.finishVisit(_post('future', sent: true, at: future), _frame);
+    expect(store.autoVisitAnchor(_at), _at);
+    reopen();
+    final nextDay = _at.add(const Duration(days: 1));
+    expect(store.autoVisitAnchor(nextDay), _at);
+    expect(store.snapshot(future).neighbors.single.visitsToday, 1);
+    store.finishVisit(_post('clock-corrected', sent: true, at: nextDay), _frame);
+    expect(store.lastVisitAt, future);
+    expect(store.autoVisitAnchor(nextDay), nextDay);
+  });
+
   test('card refresh and repeat reads leave the visible revision unchanged', () {
     store.addNeighbor(_friend, _wire, _at);
     final start = store.revision;
