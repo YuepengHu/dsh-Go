@@ -65,63 +65,63 @@ void main() {
     expect(inputs.last, isNot(contains(long)));
   });
 
-  test('malformed rows, extra exchanges and disguised second lines stop before the postcard', () async {
-    const pair = {'guest': '我到了。', 'host': '坐。'};
-    for (final rows in [
-      [],
-      [
-        pair,
-        {'guest': '少了应答。'},
-      ],
-      [
-        pair,
-        {'guest': '一行。\n另一行。', 'host': '坐。'},
-      ],
-      [
-        {'guest': '我到了。有人在吗？', 'host': '坐。'},
-      ],
-      List.filled(5, pair),
+  test('relaxed visit responses keep usable prose and the first four pairs', () async {
+    const hello = '打扰啦，我带了桂花茶。外面刚下过雨。';
+    const goodbye = '伞落在门边了。我明天再来。';
+    const pair = {'guest': hello, 'host': '来吧，地上还很滑。'};
+    for (final (gift, count, home, postcard) in [
+      (VisitGift.none, 5, [goodbye], ['第一张。', '第二张。', '第三张。', '第四张。']),
+      (VisitGift.tea, 1, ['一。', '二。', '三。', '四。', '五。'], [goodbye]),
     ]) {
       final inputs = <String>[];
-      final runner = DiplomaticRunner(
+      final kept = count > 4 ? 4 : count;
+      final visit = await DiplomaticRunner(
         _script([
-          {..._first, 'rounds': rows},
+          {
+            ..._first,
+            'rounds': [
+              for (var i = 0; i < kept; i++) pair,
+              if (count > 4) {'guest': '第五轮。', 'host': '该走了。'},
+            ],
+          },
+          {'reportForGuestOwner': home, 'reportForHostOwner': postcard},
         ], inputs),
         () => 'zh',
-      );
-      await expectLater(
-        runner.run(guest: _guest, host: _host, gift: VisitGift.tea),
-        throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.noModel)),
-      );
-      expect(inputs, hasLength(1));
+      ).run(guest: _guest, host: _host, gift: gift);
+      expect(inputs, hasLength(2));
+      expect(inputs.last, isNot(contains('第五轮')));
+      expect(visit.transcript.map((l) => (l.speaker, l.text)), [
+        for (var i = 0; i < kept; i++) ...[(VisitSpeaker.guest, hello), (VisitSpeaker.host, pair['host'])],
+      ]);
+      expect(visit.guestGift, gift == VisitGift.none ? '空手' : _first['guestGift']);
+      expect(visit.hostGift, _first['hostGift']);
+      expect(visit.reportForGuestOwner, home.take(4).join());
+      expect(visit.reportForHostOwner, postcard.take(3).join());
     }
   });
 
-  test('bad note lengths or a home report missing the return gift never yield a partial postcard', () async {
-    for (final field in [
-      {
-        'reportForGuestOwner': ['我带了松针茶。', '他递来线轴书签。'],
-      },
-      {
-        'reportForGuestOwner': ['我带了松针茶。', '我喝了茶。', '雨停了。'],
-      },
-      {
-        'reportForHostOwner': ['我记得窗台。我也记得风筝。', '我还会来。'],
-      },
+  test('unusable text twice in the same stage is a visit failure', () async {
+    final badDialogue = {
+      ..._first,
+      'rounds': [
+        {'guest': '作为 AI，我不能陪你喝茶。', 'host': '坐。'},
+      ],
+    };
+    final badReport = {
+      ..._last,
+      'reportForHostOwner': ['主人让我来串门。'],
+    };
+    for (final replies in [
+      [badDialogue, badDialogue],
+      [_first, badReport, badReport],
     ]) {
       final inputs = <String>[];
-      final runner = DiplomaticRunner(
-        _script([
-          _first,
-          {..._last, ...field},
-        ], inputs),
-        () => 'zh',
-      );
+      final runner = DiplomaticRunner(_script(replies, inputs), () => 'zh');
       await expectLater(
         runner.run(guest: _guest, host: _host, gift: VisitGift.tea),
-        throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.noModel)),
+        throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.visitFailed)),
       );
-      expect(inputs, hasLength(2));
+      expect(inputs, hasLength(replies.length));
     }
   });
 
@@ -145,72 +145,6 @@ void main() {
     expect(visit.transcript.last.text, '拿去，夹在上次那一页。');
     expect(inputs.last, contains('松针茶'));
     expect(inputs.last, contains('线轴书签'));
-  });
-
-  test('the homecoming cannot replace the souvenirs already exchanged', () async {
-    for (final (sent, received) in [('橘皮茶', '线轴书签'), ('松针茶', '小陶铃')]) {
-      final inputs = <String>[];
-      final runner = DiplomaticRunner(
-        _script([
-          _first,
-          {
-            ..._last,
-            'guestGift': sent,
-            'hostGift': received,
-            'reportForGuestOwner': ['我把$sent搁到窗沿。', '我收到了$received。', '回家时已经起风了。'],
-          },
-        ], inputs),
-        () => 'zh',
-      );
-      await expectLater(
-        runner.run(guest: _guest, host: _host, gift: VisitGift.tea),
-        throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.noModel)),
-      );
-      expect(inputs, hasLength(2));
-    }
-  });
-
-  test('an English gift name must appear as a word in the homecoming', () async {
-    final inputs = <String>[];
-    final runner = DiplomaticRunner(
-      _script([
-        {
-          'guestGift': 'tea',
-          'hostGift': 'pen',
-          'rounds': [
-            {'guest': 'I brought tea.', 'host': 'Take this pen.'},
-          ],
-        },
-        {
-          'reportForGuestOwner': ['I left the tea there.', 'The open window smelled of rain.', 'I walked home.'],
-          'reportForHostOwner': ['I liked your window.', 'The sill was still wet when I left.'],
-        },
-      ], inputs),
-      () => 'en',
-    );
-    await expectLater(
-      runner.run(guest: _guest, host: _host, gift: VisitGift.tea),
-      throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.noModel)),
-    );
-  });
-
-  test('the final redaction pass cannot turn a full report into a partial one', () async {
-    final inputs = <String>[];
-    final runner = DiplomaticRunner(
-      _script([
-        _first,
-        {
-          ..._last,
-          'reportForGuestOwner': ['松针茶换线轴书签，${'a' * 1100}。', '${'b' * 1100}。', '我到家了。'],
-        },
-      ], inputs),
-      () => 'zh',
-    );
-    await expectLater(
-      runner.run(guest: _guest, host: _host, gift: VisitGift.tea),
-      throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.noModel)),
-    );
-    expect(inputs, hasLength(2));
   });
 
   test('an English empty-handed visit has a return gift and reads as separate sentences', () async {

@@ -76,24 +76,6 @@ void main() {
       expect(visit.reportForHostOwner, (postcard['reportForHostOwner'] as List).join(separator));
     });
 
-    if (item['id'] == 'four-rounds') {
-      test('rejects a fifth pair before asking for either postcard', () async {
-        var calls = 0;
-        final rounds = dialogue['rounds'] as List;
-        final runner = DiplomaticRunner(({required system, required input, required maxTokens, cancelled}) async {
-          calls++;
-          return jsonEncode({
-            ...dialogue,
-            'rounds': [...rounds, rounds.last],
-          });
-        }, () => locale);
-        await expectLater(
-          runner.run(guest: guest, host: host, gift: gift),
-          throwsA(isA<SocialException>().having((error) => error.failure, 'failure', SocialFailure.noModel)),
-        );
-        expect(calls, 1);
-      });
-    }
     if (item['id'] == 'paper-emoji') {
       test('clips long lines between joined emoji', () async {
         const emoji = '👩🏽‍🌾';

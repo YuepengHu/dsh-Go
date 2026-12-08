@@ -67,26 +67,4 @@ void main() {
     }
     expect(requests.last, contains('Maple'));
   });
-
-  test('a missing speaker ends the comparison before another paid round', () async {
-    var calls = 0;
-    final result = compareVisitWriting(
-      visit: visit,
-      phase: (_) {},
-      ask: ({required system, required input, required maxTokens, cancelled}) async {
-        return switch (++calls) {
-          1 => jsonEncode({
-            ...gifts,
-            'rounds': [
-              {'guest': 'Tea?', 'host': 'Yes.'},
-            ],
-          }),
-          2 => jsonEncode(summary),
-          _ => '{"rounds":[{"host":"A loose spoon."}]}',
-        };
-      },
-    );
-    await expectLater(result, throwsA(isA<SocialException>()));
-    expect(calls, 3);
-  });
 }
