@@ -1075,6 +1075,14 @@ class _ScriptCoordinator implements TavernScriptBridge, TavernHelperGenerationCo
       final currentPreset = _scriptPresetViewNow(context, const TavernScriptPresetRef.current(), capturedChat: chat);
       final presetLibrary = _scriptPresetLibraryViewNow();
       final regexJson = _scriptRegexViewJson(regexView);
+      // A chat may override either global macro setting. An explicit null also overrides its global value.
+      final globalSettings = _scriptMapView(engine._document['settings']);
+      final chatSettings = chat?.settings;
+      Object? setting(String key) =>
+          chatSettings != null && chatSettings.containsKey(key) ? chatSettings[key] : globalSettings[key];
+      final macroEngine = setting('macroEngine');
+      final legacyRegexMacros =
+          macroEngine == 'legacy' || (macroEngine == null && setting('experimental_macro_engine') == false);
       final characterRevision = context.value.characterId == null
           ? null
           : '$epoch:card:${engine._directors._cardRevisions[context.value.characterId] ?? 0}';
@@ -1093,6 +1101,7 @@ class _ScriptCoordinator implements TavernScriptBridge, TavernHelperGenerationCo
         currentPreset.source,
         presetLibrary['version'],
         regexJson['version'],
+        legacyRegexMacros,
         scriptButtons?.version,
         bookDirectory.snapshot.version,
         [for (final view in bindingViews) view.snapshot.version],
@@ -1137,6 +1146,7 @@ class _ScriptCoordinator implements TavernScriptBridge, TavernHelperGenerationCo
           'preset': currentPreset.toJson(),
           'presetLibrary': presetLibrary,
           'regex': regexJson,
+          'legacyRegexMacros': legacyRegexMacros,
           'scriptButtons': ?scriptButtons?.toJson(),
           'bookDirectory': _scriptBookDirectoryJson(bookDirectory.snapshot),
           'bookBindings': [for (final view in bindingViews) _scriptBookBindingsJson(view.snapshot)],

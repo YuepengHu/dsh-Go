@@ -176,25 +176,39 @@ const _js = r'''
     if(!escaped||typeof value!=='string')return value;
     return value.replace(/[\\.^$*+?{}[\]\/|()\n\r\t\v\f\0]/g,function(c){return macroControls[c]||'\\'+c;});
   }
+  function variableMacro(value,escaped,legacy){
+    if(value===undefined)return '';
+    if(!escaped||legacy===undefined){
+      return typeof value==='object'?JSON.stringify(value):String(macroText(value,escaped));
+    }
+    // getvar reads numeric values (including numeric strings) before either engine's expansion hook.
+    if((value===null||typeof value!=='object'||Array.isArray(value))&&
+        !(typeof value==='string'&&value.trim()==='')){
+      var n=Number(value);if(!Number.isNaN(n))value=n;
+    }
+    if(legacy)return String(macroText(value,true));
+    return macroText(typeof value==='object'?JSON.stringify(value):String(value),true);
+  }
   function substitudeMacros(text){return expandMacros(text,false);}
   function expandMacros(text,escaped){
+    var legacy=escaped?res.legacyRegexMacros:undefined;
     var chat=getVariables({type:'chat'}),global=null;
     return String(text).replace(/\{\{([^{}]*)\}\}/g,function(all,inner){
       var at=inner.indexOf('::'),name=(at<0?inner:inner.slice(0,at)).trim().toLowerCase(),arg=at<0?'':inner.slice(at+2);
       if(name==='user')return macroText(getCurrentPersonaName()||'',escaped);
       if(name==='char')return macroText(getCurrentCharacterName()||'',escaped);
       if(name==='lastmessageid')return String(msgs.length-1);
-      if(name==='getvar'){var c=chat[arg.trim()];return c===undefined?'':typeof c==='object'?JSON.stringify(c):String(macroText(c,escaped));}
+      if(name==='getvar'){var c=chat[arg.trim()];return variableMacro(c,escaped,legacy);}
       if(name==='getglobalvar'){
         if(!global)global=getVariables({type:'global'});
-        var g=global[arg.trim()];return g===undefined?'':typeof g==='object'?JSON.stringify(g):String(macroText(g,escaped));
+        var g=global[arg.trim()];return variableMacro(g,escaped,legacy);
       }
       if(name==='get_message_variable'||name==='format_message_variable'){
         var v=dig(messageVariables(),macroPath(arg));
         if(v===undefined)return all;
         if(name==='format_message_variable')return macroText(toYaml(noDollar(v)),escaped);
-        if(typeof v==='string')return macroText(v,escaped);
-        return v===null?'null':JSON.stringify(v);
+        var text=typeof v==='string'?v:JSON.stringify(v);
+        return macroText(text,escaped&&(legacy!==undefined||typeof v==='string'));
       }
       return all;
     });
