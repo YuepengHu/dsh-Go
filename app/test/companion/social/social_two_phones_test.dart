@@ -11,6 +11,7 @@ import 'package:dsh_app/companion/social/social_models.dart';
 import 'package:dsh_app/companion/social/social_store.dart';
 import 'package:dsh_app/remote/secret_store.dart';
 import 'package:dsh_app/state/workshop_account_state.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -26,12 +27,20 @@ class _Worker {
   String? preserveNextAckFor;
   String? duplicateNextPostFor;
   String? loseNextPostResponseFor;
+  final pulseMethods = <String>[];
+  bool offlinePulse = false;
 
   Future<http.Response> handle(http.Request req) async {
     http.Response json(Object? value, [int code = 200]) => http.Response.bytes(utf8.encode(jsonEncode(value)), code);
     final path = req.url.pathSegments;
     final method = req.method;
     if (req.url.path == '/api/ocean/v1/pulse') {
+      expect(req.headers['X-Fish-Key'], isNull);
+      expect(req.headers['X-Fish-Sig'], isNull);
+      expect(req.headers['Authorization'], isNull);
+      expect(req.bodyBytes, isEmpty);
+      pulseMethods.add(method);
+      if (offlinePulse) throw http.ClientException('No connection');
       return json({'online': 2, 'today': 2, 'at': now.millisecondsSinceEpoch});
     }
     if (path.length < 5 || path.take(3).join('/') != 'api/fish/v1') throw StateError('Unexpected route ${req.url.path}');
@@ -184,7 +193,7 @@ Matcher _failsWith(SocialFailure reason) =>
     throwsA(isA<SocialException>().having((e) => e.failure, 'failure', reason));
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
   late _Worker worker;
   late _Phone guest, host;
 
@@ -316,6 +325,63 @@ void main() {
     await host.actions.sync();
     expect(host.state.neighbors, isEmpty);
     expect(worker.mail[host.id], isEmpty);
+  });
+
+  test('heartbeat is anonymous, consults persisted cadence and stops while sharing is disabled', () async {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    Future<OceanPulse?> openRoom() async {
+      final sub = guest.container.listen(oceanPulseProvider, (_, _) {});
+      try {
+        return await guest.container.read(oceanPulseProvider.future).timeout(const Duration(seconds: 10));
+      } finally {
+        sub.close();
+        await guest.container.pump();
+      }
+    }
+
+    // A failed POST may have arrived, so reopening must not send another.
+    worker.offlinePulse = true;
+    expect(await openRoom(), isNull);
+    worker.offlinePulse = false;
+    guest.restart();
+    await guest.actions.sync();
+    worker.now = worker.now.add(const Duration(seconds: 179));
+    expect((await openRoom())?.online, 2);
+    worker.now = worker.now.add(const Duration(seconds: 1));
+    expect((await openRoom())?.today, 2);
+    expect(worker.pulseMethods, ['POST', 'GET', 'POST']);
+
+    worker.now = worker.now.add(const Duration(minutes: 5));
+    await guest.actions.setSharePulse(false);
+    expect(await openRoom(), isNull);
+    await guest.actions.setHidden(true);
+    await guest.actions.setSharePulse(true);
+    expect(await openRoom(), isNull);
+    expect(worker.pulseMethods, hasLength(3));
+    await guest.actions.setHidden(false);
+    expect((await openRoom())?.online, 2);
+    expect(worker.pulseMethods, ['POST', 'GET', 'POST', 'POST']);
+  });
+
+  test('leaving foreground clears a watched pulse; closing the room cancels its next refresh', () async {
+    binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    final cleared = Completer<void>();
+    final sub = guest.container.listen(oceanPulseProvider, (_, next) {
+      if (next.hasValue && next.value == null && !cleared.isCompleted) cleared.complete();
+    });
+    try {
+      expect((await guest.container.read(oceanPulseProvider.future))?.online, 2);
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await cleared.future.timeout(const Duration(seconds: 10));
+      expect(worker.pulseMethods, ['POST']);
+    } finally {
+      sub.close();
+      await guest.container.pump();
+      worker.now = worker.now.add(const Duration(minutes: 5));
+      binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    }
+    await guest.actions.sync();
+    expect(worker.pulseMethods, ['POST']);
   });
 
   test('an empty inbox does not rebuild the room on repeated polls', () async {
