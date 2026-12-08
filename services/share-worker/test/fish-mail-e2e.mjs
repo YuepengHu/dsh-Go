@@ -1,5 +1,9 @@
-// Run after packages/dsh_remote has completed dart pub get:
-// TEST_DART=/path/to/dart node --test test/fish-mail-e2e.mjs
+// In packages/dsh_remote, set PUB_HOSTED_URL to pubspec.lock's hosted URL
+// (currently https://pub.flutter-io.cn); a different mirror fails locked setup.
+// Then run dart pub get --enforce-lockfile.
+// From services/share-worker, run:
+//   node --test test/fish-mail-e2e.mjs
+// If dart is not on PATH, set TEST_DART to the Dart executable path first.
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, createPublicKey, randomUUID, verify } from 'node:crypto';
