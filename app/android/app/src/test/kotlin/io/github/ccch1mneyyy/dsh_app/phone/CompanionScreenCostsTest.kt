@@ -117,6 +117,35 @@ class CompanionScreenCostsTest {
         checkCost(1.75, false)
     }
 
+    @Test fun aKnownRequestTakesItsPriceWhenTheNewTimestampFallsOutsideTheWindow() {
+        val at = System.currentTimeMillis()
+        val old = LocalDate.now().minusDays(7).atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        record("already-seen", at, null)
+        record("never-seen", old, 50.0)
+        record("already-seen", old, 0.875)
+        reopen()
+        checkCost(0.875, false)
+    }
+
+    @Test fun aRetainedLegacyRequestKeepsThePriceThatAnotherZoneDatesOneDayTooEarly() {
+        zone("GMT-12:00")
+        val today = LocalDate.now()
+        val retained = today.minusDays(6)
+        val at = retained.atTime(12, 0).atZone(ZoneId.of("GMT+12:00")).toInstant()
+        assertEquals(today.minusDays(7), at.atZone(ZoneId.systemDefault()).toLocalDate())
+        assertTrue(prefs.edit().putString("cost_day", retained.toString())
+            .putString("costs", """{"known-floor":1.5,"near-edge":null}""").commit())
+        reopen()
+        record("outside-window", at.toEpochMilli(), 40.0)
+        record("near-edge", at.toEpochMilli(), 0.875)
+        checkCost(0.0, false)
+        // Its day is hidden from the settings sheet. Check the durable receipt
+        // before it can be shown again, without depending on the date bucket key.
+        val stored = prefs.all.toString()
+        assertTrue(stored.contains("0.875"))
+        assertFalse(stored.contains("outside-window"))
+    }
+
     @Test fun currentLegacyAmountsAndEmptyNewDaysStillReadNormally() {
         assertTrue(prefs.edit().putString("cost_day", LocalDate.now().toString())
             .putString("costs", """{"unchanged":1.25}""").commit())
