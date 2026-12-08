@@ -358,7 +358,10 @@ const _storyJs = r'''
     if(t==='global')return clone(d.global)||{};
     if(t==='character')return clone(d.character)||{};
     if(t!=='message')return {};
-    return clone(floorData(floor(o&&o.message_id)))||{};
+    var id=o&&o.message_id;
+    // A visible sibling may share the selected tail's floor number.
+    if((id===undefined||id==='latest'||id===-1)&&d.latest!==undefined)return clone(d.latest)||{};
+    return clone(floorData(floor(id)))||{};
   }
   // 酒馆助手's getAllVariables: the global ones, the character's, the chat's,
   // then this floor's, each over the one before. Arrays are replaced, not
