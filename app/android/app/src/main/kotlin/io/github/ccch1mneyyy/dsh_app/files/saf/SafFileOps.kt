@@ -237,6 +237,7 @@ class SafFileOps(
         try {
             posix.createFile(temp, SafPermissionPolicy.SSH_FILE)
             if (preserve && source != null) {
+                checkTarget(source, write = false)
                 posix.input(source.file).use { input -> posix.output(temp).use { output -> input.copyTo(output) } }
             }
             posix.chmod(temp, SafPermissionPolicy.mode(path, false, mode, prefix(temp, path)))
@@ -254,7 +255,9 @@ class SafFileOps(
             SafNodeKind.REGULAR, SafNodeKind.DIRECTORY -> stat.permissionBits
             SafNodeKind.SYMLINK -> try {
                 val node = resolver.resolve(entry.id)
-                checkTarget(node, write = false)
+                // Remembering mode bits does not read the object's contents.
+                try { checkTarget(node, write = false) }
+                catch (_: SecurityException) { checkTarget(node, write = true) }
                 node.takeIf { it.stat.kind == SafNodeKind.REGULAR }?.stat?.permissionBits
             } catch (_: FileNotFoundException) { null } catch (_: SecurityException) { null } catch (_: IllegalArgumentException) { null }
             else -> null

@@ -359,4 +359,52 @@ class SafFileOpsTest {
         assertEquals("keep", kept.readText())
         assertEquals("shared", stored.readText())
     }
+
+    @Test fun preservingAPooledNameNeedsSourceReadAccessButPlainAppendDoesNot() {
+        val stored = tawc("5001", "preserved data")
+        val name = link("root/workspace/name", "tawcroot:link:5001")
+        val plain = file("root/workspace/plain")
+        val writeOnly = SafFileOps(resolver, permissions) { _, write ->
+            if (!write) throw SecurityException("No read grant")
+        }
+        for (mode in listOf(SafOpenMode.APPEND, SafOpenMode.READ_WRITE)) {
+            assertThrows(SecurityException::class.java) { writeOnly.prepareWrite(workspace("name"), mode) }
+            assertEquals(SafNodeKind.SYMLINK, posix.lstat(name)!!.kind)
+            assertEquals("preserved data", stored.readText())
+        }
+        assertEquals(plain, writeOnly.prepareWrite(workspace("plain"), SafOpenMode.APPEND).file)
+        val replaced = writeOnly.prepareWrite(workspace("name"), SafOpenMode.WRITE)
+        assertEquals("", replaced.file.readText())
+        assertEquals("preserved data", stored.readText())
+        assertEquals(setOf("name", "plain"), posix.list(name.parentFile).toSet())
+    }
+
+    @Test fun replacementModeMemoryAcceptsEitherTargetGrantWithoutReadingContents() {
+        val source = file("root/workspace/source", "keep", 0x180)
+        val stored = File(root.parentFile, "tawcroot/link/5002").apply { parentFile.mkdirs() }
+        Files.createSymbolicLink(stored.toPath(), Paths.get("../source"))
+        val metadataOnly = object : SafPosix by posix {
+            override fun input(file: File) = throw AssertionError("Mode memory must not read file contents")
+        }
+        for (targetGrant in listOf("read", "write", "neither")) {
+            val name = "replacement-$targetGrant"
+            val entry = workspace("allowed/$name")
+            link("root/workspace/allowed/$name", "tawcroot:link:5002")
+            val scoped = SafFileOps(SafPathResolver(root, metadataOnly), permissions) { document, write ->
+                val allowed = when (document) {
+                    entry, workspace("allowed") -> write
+                    workspace("source") -> targetGrant == if (write) "write" else "read"
+                    else -> false
+                }
+                if (!allowed) throw SecurityException("No matching grant")
+            }
+            scoped.delete(entry)
+            assertEquals(if (targetGrant == "neither") null else 0x180,
+                permissions.mode("/root/workspace/allowed/$name"))
+            scoped.create(workspace("allowed"), name, directory = false)
+            assertEquals(if (targetGrant == "neither") 0x1a4 else 0x180, mode("root/workspace/allowed/$name"))
+        }
+        assertEquals("keep", source.readText())
+        assertEquals("../source", posix.readlink(stored))
+    }
 }
