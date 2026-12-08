@@ -300,9 +300,12 @@ class SocialStore {
       _transaction(() {
         if (isBlocked(card.fishId)) return false;
         final at = now.millisecondsSinceEpoch;
+        final digest = _digest(token);
+        // A clock correction cannot revive a code we already saw expire.
+        _db.execute('DELETE FROM invites WHERE digest=? AND expires<=?', [digest, at]);
         _db.execute(
           'UPDATE invites SET used=1 WHERE digest=? AND used=0 AND expires>? AND expires<=?',
-          [_digest(token), at, at + inviteLifetime.inMilliseconds],
+          [digest, at, at + inviteLifetime.inMilliseconds],
         );
         if (_db.updatedRows == 0) return false;
         _insertNeighbor(card, wire, now);

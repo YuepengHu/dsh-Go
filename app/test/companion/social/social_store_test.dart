@@ -125,6 +125,8 @@ void main() {
     store.issueInvite('expired', end);
     expect(store.redeemInvite('used', other, _wire, _at.subtract(const Duration(milliseconds: 1)), _frame), isFalse);
     expect(store.redeemInvite('expired', other, _wire, end, _frame), isFalse);
+    reopen();
+    expect(store.redeemInvite('expired', other, _wire, end.subtract(const Duration(milliseconds: 1)), _frame), isFalse);
     expect(store.redeemInvite('used', _friend, _wire, _at, _frame), isTrue);
     final second = SocialStore.open(root.path);
     try {
