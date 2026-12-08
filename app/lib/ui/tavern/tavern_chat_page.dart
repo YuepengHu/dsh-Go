@@ -228,21 +228,14 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   /// chat's own script context, opened on its first call.
   TavernCanvasCalls? _calls;
   String? _canvasCharacter;
-  TavernCanvasCalls get _canvasCalls => _calls ??=
-      TavernCanvasCalls(
-          _tavern.scripts,
-          chatId: widget.chatId,
-          characterId: () => _canvasCharacter,
-          pages: ref.read(tavernScriptPagesProvider),
-          avatar: (id) async => tavernImageDataUrl((await _tavern.character(id))?.avatarPath),
-          interact: _interact,
-        )
-        ..liveButtons.addListener(_buttonsChanged)
-        ..hostButtons.addListener(_buttonsChanged);
-
-  void _buttonsChanged() {
-    if (mounted) setState(() {});
-  }
+  TavernCanvasCalls get _canvasCalls => _calls ??= TavernCanvasCalls(
+    _tavern.scripts,
+    chatId: widget.chatId,
+    characterId: () => _canvasCharacter,
+    pages: ref.read(tavernScriptPagesProvider),
+    avatar: (id) async => tavernImageDataUrl((await _tavern.character(id))?.avatarPath),
+    interact: _interact,
+  );
 
   /// Whether this page has looked at the card for MVU.
   bool _mvuAsked = false;
@@ -1787,22 +1780,11 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
         if (tavernUsesMvu(card.value)) _mvuOn = _turnOnMvu();
       }
     }
-    // The buttons the chat's scripts (global, preset, card) show, by each
-    // one's key: only where those scripts run (the canvas, scripts on).
-    // A script that changed its buttons (replaceScriptButtons…) shows those.
-    final live = _calls?.liveButtons.value ?? const <String, List<String>>{};
-    final scriptButtons = canvas && !ref.watch(tavernSettingsProvider.select((s) => s.islandNoScripts))
-        ? [
-            for (final s
-                in ref.watch(tavernChatScriptsProvider((widget.chatId, _canvasCharacter))).value?.scripts ??
-                    const <TavernRunnableScript>[])
-              if (s.buttonsEnabled)
-                for (final b in live[tavernScriptKey(s.owner)] ?? tavernScriptButtons(s)) (tavernScriptKey(s.owner), b),
-            // And what they put in ST's places for buttons (its QR bar…).
-            for (final b in _calls?.hostButtons.value ?? const <({String id, String label})>[])
-              ('$tavernHostButtonPrefix${b.id}', b.label),
-          ]
-        : const <(String, String)>[];
+    // Script buttons belong to the canvas while its scripts run. The tray reads their current labels.
+    final buttonScripts = canvas && !ref.watch(tavernSettingsProvider.select((s) => s.islandNoScripts))
+        ? ref.watch(tavernChatScriptsProvider((widget.chatId, _canvasCharacter))).value?.scripts ??
+              const <TavernRunnableScript>[]
+        : null;
     // The card's own scripts, where they wait on 整页画布 being on (off, and
     // not 视觉小说, which has no canvas): said over the composer with the way
     // to turn it on, until put away for this card. Not where the player chose
@@ -2167,7 +2149,8 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
                               replies: ref.watch(tavernQuickRepliesProvider),
                               onSend: _sendQuick,
                               onEdit: _editQuick,
-                              scriptButtons: scriptButtons,
+                              scripts: buttonScripts ?? const [],
+                              scriptCalls: buttonScripts == null ? null : _calls,
                               onScriptButton: _pressScriptButton,
                               onDice: () => unawaited(_dice()),
                               onAll: () => unawaited(_allQuick()),
@@ -2586,14 +2569,15 @@ class _QuickReplyRow extends StatelessWidget {
     required this.replies,
     required this.onSend,
     required this.onEdit,
-    this.scriptButtons = const [],
+    this.scripts = const [],
+    this.scriptCalls,
     this.onScriptButton,
     required this.onDice,
     required this.onAll,
   });
 
-  /// The buttons the card's own scripts show, by script and name, as given.
-  final List<(String, String)> scriptButtons;
+  final List<TavernRunnableScript> scripts;
+  final TavernCanvasCalls? scriptCalls;
   final void Function(String scriptId, String name)? onScriptButton;
 
   /// A group's members, before all else: a tap has that one speak next.
@@ -2621,7 +2605,27 @@ class _QuickReplyRow extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) => _TrayRow(
+  Widget build(BuildContext context) {
+    final calls = scriptCalls;
+    Widget row() {
+      final live = calls?.liveButtons.value ?? const <String, List<String>>{};
+      return _row([
+        for (final s in scripts)
+          if (s.buttonsEnabled)
+            for (final b in live[tavernScriptKey(s.owner)] ?? tavernScriptButtons(s)) (tavernScriptKey(s.owner), b),
+        for (final b in calls?.hostButtons.value ?? const <({String id, String label})>[])
+          ('$tavernHostButtonPrefix${b.id}', b.label),
+      ]);
+    }
+
+    if (calls == null) return row();
+    return ListenableBuilder(
+      listenable: Listenable.merge([calls.liveButtons, calls.hostButtons]),
+      builder: (context, _) => row(),
+    );
+  }
+
+  Widget _row(List<(String, String)> scriptButtons) => _TrayRow(
     child: ListView.separated(
       key: const ValueKey('tavern-quick-replies'),
       scrollDirection: Axis.horizontal,
@@ -2637,11 +2641,11 @@ class _QuickReplyRow extends StatelessWidget {
               selected: false,
               onSelected: () => onSpeak?.call(members[i].$1),
             )
-          : _directedOrReply(context, i - members.length),
+          : _directedOrReply(context, i - members.length, scriptButtons),
     ),
   );
 
-  Widget _directedOrReply(BuildContext context, int at) => at < directed.length
+  Widget _directedOrReply(BuildContext context, int at, List<(String, String)> scriptButtons) => at < directed.length
       ? TavernArrive(
           key: ValueKey(('tavern-directed-arrive', at, directed[at])),
           index: at,
@@ -2656,9 +2660,9 @@ class _QuickReplyRow extends StatelessWidget {
             ),
           ),
         )
-      : _item(context, at - directed.length);
+      : _item(context, at - directed.length, scriptButtons);
 
-  Widget _item(BuildContext context, int i) {
+  Widget _item(BuildContext context, int i, List<(String, String)> scriptButtons) {
     if (i < replies.length) {
       return GestureDetector(
         key: ValueKey('tavern-qr-$i'),
