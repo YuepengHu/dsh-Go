@@ -169,8 +169,9 @@ String _line(Object? value, int limit) {
 final _lineBreak = RegExp(r'[\r\n\u0085\u2028\u2029]');
 final _metaVoice = RegExp(
   r'作为\s*(一[个名]\s*)?AI|主人让我|\bas an AI\b'
-  r'|\bmy\s+owner\s+(?:asked|told|sent)\s+me\s+to\b'
-  r'|\bi\s+was\s+(?:asked|told|sent)\s+by\s+my\s+owner\s+to\b',
+  r'|\bmy\s+owner\s+(?:asked|told)\s+me\s+to\b'
+  r'|\bi\s+was\s+(?:asked|told)\s+by\s+my\s+owner\s+to\b'
+  r'|\b(?:my\s+owner\s+sent\s+me|i\s+was\s+sent\s+by\s+my\s+owner)\s+to\s+(?:visit|see\s+you)\b',
   caseSensitive: false,
 );
 final _end = RegExp(r'''[。！？!?]+|\.+(?=\s|$|[”’"')])''');
