@@ -37,6 +37,7 @@ Future<void> _mount(
   Stream<TavernIslandStory> Function() stories, {
   String html = _html,
   bool noScripts = false,
+  ValueNotifier<TavernMessage>? physical,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
@@ -55,12 +56,14 @@ Future<void> _mount(
       ],
       child: MaterialApp(
         home: Scaffold(
-          body: TavernIslandMessage(
-            chatId: 'chat',
-            nodeId: 'reply',
-            text: _text,
-            name: 'Speaker',
-            user: false,
+          body: ValueListenableBuilder<TavernMessage>(
+            valueListenable: physical ?? AlwaysStoppedAnimation(TavernMessage(
+              nodeId: 'reply', text: _text, speaker: 'Speaker', role: TavernRole.character, at: DateTime.utc(2026),
+            )),
+            builder: (context, message, child) => TavernIslandMessage(
+              chatId: 'chat', nodeId: message.nodeId, text: message.text, name: message.speaker,
+              user: message.role == TavernRole.user, child: child!,
+            ),
             child: TavernHtmlIsland(html: html),
           ),
         ),
@@ -84,6 +87,62 @@ void main() {
     // The platform interface forbids restoring null. Keep an unavailable
     // implementation in that case, rather than a working fake for later tests.
     addTearDown(() => WebViewPlatform.instance = previous ?? _UnavailableWebViewPlatform());
+  });
+
+  testWidgets('equal-length edits and metadata reload; a repeated story still reaches the page', (tester) async {
+    final feed = _StoryFeed();
+    final prefix = List.filled(44400, 'x').join();
+    TavernMessage message(String suffix) => TavernMessage(
+      nodeId: 'reply',
+      text: '$prefix$suffix',
+      speaker: 'Speaker',
+      role: TavernRole.character,
+      at: DateTime.utc(2026),
+    );
+    final physical = ValueNotifier(message('A'));
+    TavernIslandStory story(String character) => TavernIslandStory(
+      floors: const {'reply': (floor: 2, data: <String, Object?>{})},
+      chat: const {},
+      last: (floor: 2, data: const {}),
+      characterName: character,
+    );
+    Future<void> settle() async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+    }
+
+    try {
+      feed.controller.add(story('First'));
+      await _mount(tester, () => feed.controller.stream, physical: physical);
+      final controller = platform.controllers.single;
+      expect(_loadedStory(controller.documents.single)['message'], '${prefix}A');
+
+      physical.value = message('B');
+      await settle();
+      expect(controller.documents, hasLength(2));
+      expect(_loadedStory(controller.documents.last)['message'], '${prefix}B');
+
+      feed.controller.add(story('Second'));
+      await settle();
+      expect(controller.documents, hasLength(3));
+      expect(_loadedStory(controller.documents.last)['name2'], 'Second');
+
+      final generation = RegExp(r'window\.dshIslandPage=(\d+)').firstMatch(controller.documents.last);
+      controller.post(generation == null
+          ? '48'
+          : jsonEncode({'type': 'height', 'page': int.parse(generation[1]!), 'height': 48}));
+      final updates = controller.commands.where((js) => js.contains('dshStoryUpdate('));
+      final before = updates.length;
+      feed.controller.add(story('Second'));
+      await settle();
+      expect(controller.documents, hasLength(3));
+      expect(updates.length, before + 1);
+      expect(updates.last, contains('"name2":"Second"'));
+    } finally {
+      await _unmount(tester, [feed]);
+      physical.dispose();
+    }
   });
 
   testWidgets('an old ready story does not load a page before its own floor arrives', (tester) async {
@@ -228,6 +287,10 @@ class _Controller extends PlatformWebViewController {
   _Controller(super.params) : super.implementation();
 
   final documents = <String>[];
+  final commands = <String>[];
+  late JavaScriptChannelParams channel;
+
+  void post(String value) => channel.onMessageReceived(JavaScriptMessage(message: value));
   final baseUrls = <String?>[];
 
   @override
@@ -243,13 +306,17 @@ class _Controller extends PlatformWebViewController {
   Future<void> setBackgroundColor(Color color) async {}
 
   @override
-  Future<void> addJavaScriptChannel(JavaScriptChannelParams javaScriptChannelParams) async {}
+  Future<void> addJavaScriptChannel(JavaScriptChannelParams javaScriptChannelParams) async {
+    channel = javaScriptChannelParams;
+  }
 
   @override
   Future<void> setPlatformNavigationDelegate(PlatformNavigationDelegate handler) async {}
 
   @override
-  Future<void> runJavaScript(String javaScript) async {}
+  Future<void> runJavaScript(String javaScript) async {
+    commands.add(javaScript);
+  }
 }
 
 class _Navigation extends PlatformNavigationDelegate {
