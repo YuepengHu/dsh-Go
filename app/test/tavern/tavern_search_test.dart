@@ -174,46 +174,60 @@ void main() {
     });
   }
 
-  testWidgets('a later swipe keeps its branch when search returns late', (tester) async {
-    final tavern = _DelayedSelectionReply();
-    final (chat, left, middle, right) = (await tester.runAsync(() async {
-      final chat = await tavern.createChat('sample-innkeeper');
-      await tavern.send(chat, 'which version?').drain<void>();
-      final left = (await tavern.path(chat)).last.nodeId;
-      await tavern.edit(chat, left, 'search alternative one');
-      await tavern.regenerate(chat, left).drain<void>();
-      final middle = (await tavern.path(chat)).last.nodeId;
-      await tavern.edit(chat, middle, 'search alternative two');
-      await tavern.regenerate(chat, middle).drain<void>();
-      return (chat, left, middle, (await tavern.path(chat)).last.nodeId);
-    }))!;
-    await _pump(tester, tavern, TavernChatPage(chatId: chat));
-    final navigator = Navigator.of(tester.element(find.byType(TavernChatPage)));
-    unawaited(navigator.push(TavernSearchPage.route(chat)));
-    await tester.pumpAndSettle();
-    await _type(tester, 'search alternative');
-    tavern.held = middle;
-    for (final node in [middle, left]) {
-      await tester.tap(find.byKey(ValueKey('tavern-chat-search-hit-$node')));
+  for (final action in ['swipe', 'narration']) {
+    testWidgets('a later $action keeps its branch when search returns late', (tester) async {
+      final tavern = _DelayedSelectionReply();
+      final (chat, left, middle, right) = (await tester.runAsync(() async {
+        final chat = await tavern.createChat('sample-innkeeper');
+        await tavern.send(chat, 'which version?').drain<void>();
+        final left = (await tavern.path(chat)).last.nodeId;
+        await tavern.edit(chat, left, 'search alternative one');
+        await tavern.regenerate(chat, left).drain<void>();
+        final middle = (await tavern.path(chat)).last.nodeId;
+        await tavern.edit(chat, middle, 'search alternative two');
+        await tavern.regenerate(chat, middle).drain<void>();
+        return (chat, left, middle, (await tavern.path(chat)).last.nodeId);
+      }))!;
+      await _pump(tester, tavern, TavernChatPage(chatId: chat));
+      final navigator = Navigator.of(tester.element(find.byType(TavernChatPage)));
+      unawaited(navigator.push(TavernSearchPage.route(chat)));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('tavern-chat-search-go')));
+      await _type(tester, 'search alternative');
+      tavern.held = middle;
+      for (final node in [middle, left]) {
+        await tester.tap(find.byKey(ValueKey('tavern-chat-search-hit-$node')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('tavern-chat-search-go')));
+        await tester.pumpAndSettle();
+      }
+      navigator.pop();
       await tester.pumpAndSettle();
-    }
-    navigator.pop();
-    await tester.pumpAndSettle();
-    // Move to the rightmost alternative, whether search has applied one or both choices.
-    for (var i = 0; i < 2 && (await tavern.path(chat)).last.nodeId != right; i++) {
-      final next = find.byKey(const ValueKey('tavern-next')).last;
-      await tester.ensureVisible(next);
-      await tester.tap(next);
+      String expected;
+      if (action == 'swipe') {
+        // Move to the rightmost alternative after the search sheet and page are gone.
+        for (var i = 0; i < 2 && (await tavern.path(chat)).last.nodeId != right; i++) {
+          final next = find.byKey(const ValueKey('tavern-next')).last;
+          await tester.ensureVisible(next);
+          await tester.tap(next);
+          await tester.pumpAndSettle();
+        }
+        expected = right;
+      } else {
+        await tester.enterText(find.byType(TextField), '/sys the curtain falls');
+        await tester.pumpAndSettle();
+        await tester.tap(find.bySemanticsLabel('发送'));
+        await tester.pumpAndSettle();
+        final line = (await tavern.path(chat)).last;
+        expect(line.text, 'the curtain falls');
+        expected = line.nodeId;
+      }
+      expect((await tavern.path(chat)).last.nodeId, expected);
+      tavern.reply.complete();
       await tester.pumpAndSettle();
-    }
-    expect((await tavern.path(chat)).last.nodeId, right);
-    tavern.reply.complete();
-    await tester.pumpAndSettle();
-    expect((await tavern.path(chat)).last.nodeId, right);
-    expect(find.byType(TavernChatPage), findsOneWidget);
-  });
+      expect((await tavern.path(chat)).last.nodeId, expected);
+      expect(find.byType(TavernChatPage), findsOneWidget);
+    });
+  }
 
   test('a hit shows the words around the match, cut before it', () {
     expect(tavernSearchSnippet('她说：\n去地下室看看。', '地下室'), ('她说： 去', '地下室', '看看。'));
