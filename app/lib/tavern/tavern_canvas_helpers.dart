@@ -224,7 +224,8 @@ const _js = r'''
       if(depth!==null&&((typeof x.minDepth==='number'&&x.minDepth>=-1&&depth<x.minDepth)||
         (typeof x.maxDepth==='number'&&x.maxDepth>=0&&depth>x.maxDepth)))return;
       var mode=x.substituteRegex,pattern=x.findRegex||'';
-      if(mode)pattern=expandMacros(pattern,mode===2||(typeof mode==='string'&&Number(mode)===2));
+      if(typeof mode==='string')mode=Number(mode);
+      if(mode===true||mode===1||mode===2)pattern=expandMacros(pattern,mode===2);
       var find=regexFrom(pattern);
       if(!find)return;
       var replace=String(x.replaceString||'').replace(/\{\{match\}\}/gi,'$0');
