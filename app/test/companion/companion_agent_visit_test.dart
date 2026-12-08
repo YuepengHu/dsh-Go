@@ -2512,6 +2512,76 @@ void main() {
     }
   }
 
+  for (final (pressure, sourceChange) in [
+    ('usage', 'keep'), ('reply', 'keep'), ('both', 'keep'),
+    ('both', 'correct'), ('both', 'delete'), ('both and journal', 'keep'),
+  ]) {
+    test('a displayed chat reopens after the archive fills ($pressure, $sourceChange)', () async {
+      final room = Directory.systemTemp.createTempSync('full-displayed-chat-');
+      addTearDown(() => room.deleteSync(recursive: true));
+      final path = '${room.path}/memory.sqlite';
+      const question = '是鲸吗？';
+      const reply = '我看见灰鲸从水面露出尾巴。';
+      Database? lockedJournal;
+      addTearDown(() => lockedJournal?.close());
+      late _Visit visit;
+      visit = await _Visit.open([_message(words: reply)], memoryPath: path, beforeReply: (_) async {
+        final db = visit.database;
+        db.execute('CREATE TABLE pressure(data BLOB)');
+        if (pressure != 'reply') {
+          db.execute('CREATE TEMP TRIGGER full_usage BEFORE UPDATE OF raw_usage ON memory_requests '
+              'BEGIN INSERT INTO pressure VALUES(zeroblob(4194304)); END');
+        }
+        if (pressure != 'usage') {
+          db.execute('CREATE TEMP TRIGGER full_reply BEFORE INSERT ON memory_messages '
+              "WHEN NEW.role='assistant' BEGIN INSERT INTO pressure VALUES(zeroblob(4194304)); END");
+        }
+        final pages = db.select('PRAGMA page_count').single.values.single as int;
+        db.execute('PRAGMA max_page_count=${pages + 8}');
+        expect(() => db.execute('INSERT INTO pressure VALUES(zeroblob(4194304))'),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'code', SqlError.SQLITE_FULL)));
+        if (pressure == 'both and journal') {
+          lockedJournal = sqlite3.open('$path.screen-usage.sqlite')..execute('BEGIN EXCLUSIVE');
+        }
+      });
+      final visible = <String>[];
+      visit.agent.addListener(() => visible.add(visit.attachment.text));
+      await visit.attachment.submit(question);
+      expect(visible, contains(reply));
+      expect(visit.requests, hasLength(1));
+      final sent = visit.memory.store.requests().single;
+      final source = visit.userSource;
+      final id = source['id']! as String;
+      final rev = source['source_rev']! as int;
+      if (sourceChange == 'correct') visit.memory.store.editMessage(id: id, expectedSourceRev: rev, text: '其实是海鸥。');
+      if (sourceChange == 'delete') visit.memory.store.deleteMessage(id: id, expectedSourceRev: rev);
+      await visit.close();
+      lockedJournal?.close();
+      lockedJournal = null;
+      for (var i = 0; i < 2; i++) {
+        final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
+        try {
+          final receipt = cold.requests().single;
+          expect([receipt['id'], receipt['sent_at_ms']], [sent['id'], sent['sent_at_ms']]);
+          final messages = cold.messages();
+          if (pressure == 'both and journal') {
+            expect(receipt['terminal'], isNot('complete'));
+            expect([receipt['raw_usage'], receipt['input_uncached'], receipt['output_tokens']], [null, null, null]);
+            expect(messages.map((row) => row['text']), [question]);
+          } else {
+            expect([receipt['terminal'], receipt['input_uncached'], receipt['output_tokens']], ['complete', 12, 8]);
+            expect(messages.map((row) => row['text']), [
+              if (sourceChange == 'keep') ...[question, reply], if (sourceChange == 'correct') '其实是海鸥。',
+            ]);
+            if (sourceChange == 'keep') expect(messages.last['id'], 'reply:$id:${sent['id']}');
+          }
+        } finally {
+          cold.close();
+        }
+      }
+    });
+  }
+
   for (final change in ['keep', 'correct', 'delete', 'account after words', 'lock after billing']) {
     test('a cold chat restores only a completed reply that still has its original source ($change)', () async {
       final room = Directory.systemTemp.createTempSync('completed-chat-');
