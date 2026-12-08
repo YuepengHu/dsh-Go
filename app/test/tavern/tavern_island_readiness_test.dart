@@ -36,6 +36,7 @@ Future<void> _mount(
   WidgetTester tester,
   Stream<TavernIslandStory> Function() stories, {
   String html = _html,
+  Widget? child,
   bool noScripts = false,
 }) async {
   await tester.pumpWidget(
@@ -61,7 +62,7 @@ Future<void> _mount(
             text: _text,
             name: 'Speaker',
             user: false,
-            child: TavernHtmlIsland(html: html),
+            child: child ?? TavernHtmlIsland(html: html),
           ),
         ),
       ),
@@ -149,6 +150,36 @@ void main() {
       expect(find.textContaining('Synthetic story read failure'), findsNothing);
     } finally {
       await _unmount(tester, [first, next]);
+    }
+  });
+
+  testWidgets('changing the HTML on a live island updates its story subscription', (tester) async {
+    const plain = '<script>document.title = "ready";</script><p>eventEmit</p>';
+    final html = ValueNotifier(plain);
+    try {
+      var reads = 0;
+      await _mount(
+        tester,
+        () {
+          reads++;
+          return Stream.value(_story(current: true));
+        },
+        child: ValueListenableBuilder<String>(
+          valueListenable: html,
+          builder: (_, value, _) => TavernHtmlIsland(html: value),
+        ),
+      );
+      expect(reads, 0);
+      html.value = '<script>eventMakeFirst("paint", () => {});</script>';
+      await tester.pumpAndSettle();
+      expect(reads, 1);
+      expect(_loadedStory(platform.controllers.single.documents.last)['messageId'], 2);
+      html.value = plain;
+      await tester.pumpAndSettle();
+      expect(platform.controllers.single.documents.last, isNot(contains('var dshStory=')));
+    } finally {
+      await _unmount(tester, []);
+      html.dispose();
     }
   });
 
