@@ -171,23 +171,29 @@ const _js = r'''
     return lines;
   }
   function toYaml(v){var flat=yamlValue(v);return (flat!==null?flat:yamlLines(v,'').join('\n')).replace(/\s+$/,'');}
-  function substitudeMacros(text){
+  var macroControls={'\n':'\\n','\r':'\\r','\t':'\\t','\v':'\\v','\f':'\\f','\0':'\\0'};
+  function macroText(value,escaped){
+    if(!escaped||typeof value!=='string')return value;
+    return value.replace(/[\\.^$*+?{}[\]\/|()\n\r\t\v\f\0]/g,function(c){return macroControls[c]||'\\'+c;});
+  }
+  function substitudeMacros(text){return expandMacros(text,false);}
+  function expandMacros(text,escaped){
     var chat=getVariables({type:'chat'}),global=null;
     return String(text).replace(/\{\{([^{}]*)\}\}/g,function(all,inner){
       var at=inner.indexOf('::'),name=(at<0?inner:inner.slice(0,at)).trim().toLowerCase(),arg=at<0?'':inner.slice(at+2);
-      if(name==='user')return getCurrentPersonaName()||'';
-      if(name==='char')return getCurrentCharacterName()||'';
+      if(name==='user')return macroText(getCurrentPersonaName()||'',escaped);
+      if(name==='char')return macroText(getCurrentCharacterName()||'',escaped);
       if(name==='lastmessageid')return String(msgs.length-1);
-      if(name==='getvar'){var c=chat[arg.trim()];return c===undefined?'':typeof c==='object'?JSON.stringify(c):String(c);}
+      if(name==='getvar'){var c=chat[arg.trim()];return c===undefined?'':typeof c==='object'?JSON.stringify(c):String(macroText(c,escaped));}
       if(name==='getglobalvar'){
         if(!global)global=getVariables({type:'global'});
-        var g=global[arg.trim()];return g===undefined?'':typeof g==='object'?JSON.stringify(g):String(g);
+        var g=global[arg.trim()];return g===undefined?'':typeof g==='object'?JSON.stringify(g):String(macroText(g,escaped));
       }
       if(name==='get_message_variable'||name==='format_message_variable'){
         var v=dig(messageVariables(),macroPath(arg));
         if(v===undefined)return all;
-        if(name==='format_message_variable')return toYaml(noDollar(v));
-        if(typeof v==='string')return v;
+        if(name==='format_message_variable')return macroText(toYaml(noDollar(v)),escaped);
+        if(typeof v==='string')return macroText(v,escaped);
         return v===null?'null':JSON.stringify(v);
       }
       return all;
@@ -217,7 +223,9 @@ const _js = r'''
       if(!legacy&&(destination==='display'?!x.markdownOnly:!x.promptOnly))return;
       if(depth!==null&&((typeof x.minDepth==='number'&&x.minDepth>=-1&&depth<x.minDepth)||
         (typeof x.maxDepth==='number'&&x.maxDepth>=0&&depth>x.maxDepth)))return;
-      var find=regexFrom(x.substituteRegex?substitudeMacros(x.findRegex||''):x.findRegex||'');
+      var mode=x.substituteRegex,pattern=x.findRegex||'';
+      if(mode)pattern=expandMacros(pattern,mode===2||(typeof mode==='string'&&Number(mode)===2));
+      var find=regexFrom(pattern);
       if(!find)return;
       var replace=String(x.replaceString||'').replace(/\{\{match\}\}/gi,'$0');
       out=out.replace(find,function(){
