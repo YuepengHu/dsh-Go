@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import test from 'node:test';
+import vm from 'node:vm';
+
+const html = fs.readFileSync(process.env.DSH_SWIPE_PAGE, 'utf8');
+const start = html.indexOf('>', html.lastIndexOf('<script nonce=')) + 1;
+const body = html.slice(start, html.lastIndexOf('</script></body>'));
+const tick = () => new Promise(done => setImmediate(done));
+const ref = nodeId => ({chatId:'chat', nodeId});
+
+function snapshot(node, seq, siblings = ['A','B']) {
+  const choices = siblings.map((id, i) => ({ref:ref(id), swipeId:i, text:'Same words', data:{author:id}}));
+  return {lastSeq:seq, pathRevision:'r'+seq, variables:[], messages:[{
+    messageId:0, ref:ref(node), name:'Writer', role:'assistant', hidden:false, message:'Same words',
+    data:{author:node}, swipeId:siblings.indexOf(node), swipes:choices
+  }]};
+}
+
+// Only the message elements used here. InnerHTML scripts start inert and run
+// when the production renderer replaces them with an actual script element.
+function documentFor(execute) {
+  const root = element('body'), chat = element('div');
+  root.appendChild(chat);
+  function element(tag) {
+    const attrs = new Map();
+    const e = {tag, children:[], className:'', dataset:{}, style:{}, textContent:'',
+      classList:{contains:c => e.className.split(' ').includes(c), add(){}, remove(){}},
+      setAttribute(k,v){attrs.set(k,String(v));}, getAttribute:k => attrs.get(k) ?? null,
+      hasAttribute:k => attrs.has(k), get attributes(){return Array.from(attrs, ([name,value])=>({name,value}));},
+      addEventListener(){}, getBoundingClientRect:()=>({top:0,bottom:50,height:50}),
+      get firstChild(){return this.children[0] || null;}, get firstElementChild(){return this.firstChild;},
+      get lastElementChild(){return this.children.at(-1) || null;},
+      get nextElementSibling(){return this.parentNode?.children[this.parentNode.children.indexOf(this)+1] || null;},
+      get isConnected(){return this===root || !!this.parentNode?.isConnected;},
+      appendChild(c){return this.insertBefore(c,null);},
+      insertBefore(c,at){
+        c.remove();this.children.splice(at===null?this.children.length:this.children.indexOf(at),0,c);
+        c.parentNode=this;return c;
+      },
+      remove(){
+        if(this.parentNode)this.parentNode.children.splice(this.parentNode.children.indexOf(this),1);
+        this.parentNode=null;
+      },
+      replaceChild(c,old){
+        this.insertBefore(c,old);old.remove();
+        if(c.tag==='script' && c.isConnected)execute(c.text);
+        return old;
+      },
+      querySelectorAll(s){
+        const matches = n => s.startsWith('.')?n.classList.contains(s.slice(1)):n.tag===s;
+        return this.children.flatMap(c=>[...(matches(c)?[c]:[]),...c.querySelectorAll(s)]);
+      },
+      querySelector(s){return this.querySelectorAll(s)[0] || null;},
+      set innerHTML(value){
+        while(this.lastElementChild)this.lastElementChild.remove();
+        for(const match of value.matchAll(/<script>([\s\S]*?)<\/script>/g)){
+          const s=element('script');s.text=match[1];this.appendChild(s);
+        }
+      }
+    };
+    return e;
+  }
+  return {body:root,createElement:element,getElementById:k=>k==='chat'?chat:null,
+    documentElement:root,querySelectorAll:()=>[],addEventListener(){}};
+}
+
+function page() {
+  const pending=[], journal=[], observer=class{observe(){}unobserve(){}disconnect(){}takeRecords(){return[];}};
+  const w={document:documentFor(code=>vm.runInContext(code,w)),scrollY:0,innerHeight:700,journal,
+    addEventListener(){},removeEventListener(){},scrollTo(){},requestAnimationFrame(){},cancelAnimationFrame(){},
+    setTimeout(){},clearTimeout(){},customElements:{get:()=>true},IntersectionObserver:observer,ResizeObserver:observer,
+    DshTavern:{postMessage(s){const r=JSON.parse(s);if(r.method==='snapshot')pending.push(r.id);}}};
+  w.window=w;vm.createContext(w);vm.runInContext(body,w);
+  function draw(node,label) {
+    const js=label?`<script>journal.push([${JSON.stringify(label)},getChatMessages(getCurrentMessageId())[0].data.author]);</script>`:'';
+    w.dsh.render([{mesid:0,node,name:'Writer',user:false,system:false,html:'Same words'+js}]);
+  }
+  function answer(node,seq,siblings) {
+    assert.equal(pending.length,1,'one snapshot request');
+    w.dsh.answer({id:pending.shift(),ok:true,result:snapshot(node,seq,siblings)});
+  }
+  function cache(from,to,seq,siblings) {
+    const m=snapshot(to,seq,siblings).messages[0];
+    w.dsh.scripts.deliver({kind:'cache',seq,delta:{baseRevision:'r'+(seq-1),newRevision:'r'+seq,
+      removedRefs:[ref(from)],indexChanges:{0:m.ref},upsertMessages:[m],variables:[]}});
+  }
+  async function initial() {
+    draw('A');const r=w.dsh.scripts.ready();answer('A',1);await r;
+  }
+  function reject() {
+    assert.equal(pending.length,1);
+    w.dsh.answer({id:pending.shift(),ok:false,error:{code:'unavailable',message:'Read unavailable'}});
+  }
+  return {pending,journal,draw,answer,cache,initial,reject};
+}
+
+test('a newly drawn sibling waits for its selected data and starts once',async()=>{
+  const p=page();await p.initial();p.draw('B','B card');await tick();
+  assert.deepEqual(Array.from(p.journal),[]);p.answer('B',2);await tick();
+  p.draw('B','B card');await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['B card','B']]);
+});
+
+test('the latest selection wins when a drawn sibling is retired before the answer',async()=>{
+  const p=page();await p.initial();p.draw('B','retired');p.draw('A','current');await tick();
+  p.answer('A',3);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['current','A']]);
+});
+
+test('another selection in the first answer cannot initialize a still visible sibling',async()=>{
+  const p=page();await p.initial();p.draw('B','waiting');p.answer('A',2);await tick();
+  assert.deepEqual(Array.from(p.journal),[]);assert.deepEqual(p.pending,[]);
+  p.cache('A','B',3);p.answer('B',3);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['waiting','B']]);
+});
+
+test('an edit to the already selected row starts without another snapshot',async()=>{
+  const p=page();await p.initial();p.draw('A','edit');await tick();
+  assert.deepEqual(p.pending,[]);
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['edit','A']]);
+});
+
+test('a temporary read failure waits for the next cache delivery without polling',async()=>{
+  const p=page();await p.initial();p.draw('B','B card');p.reject();await tick();
+  assert.deepEqual(Array.from(p.journal),[]);assert.deepEqual(p.pending,[]);
+  p.cache('A','B',2);p.answer('B',2);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['B card','B']]);
+});
+
+test('a cache delivery that arrived first and a genuinely new node still work',async()=>{
+  const p=page();await p.initial();p.cache('A','B',2);p.draw('B','B card');
+  p.answer('B',2);await tick();p.draw('C','C card');p.answer('C',3,['C']);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['B card','B'],['C card','C']]);
+});
