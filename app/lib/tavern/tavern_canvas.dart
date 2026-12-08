@@ -1230,7 +1230,7 @@ ${lowPower ? tavernCalmJs : ''}
     var entry={seen:false,failed:null,done:null};
     var out=new Watched(function(ok,no){p.then(ok,no);});
     out.w=entry;
-    entry.done=Promise.prototype.then.call(out,null,function(e){entry.failed=e||new Error('failed');});
+    entry.done=Promise.prototype.then.call(out,function(){},function(e){entry.failed=e||new Error('failed');});
     watching.forEach(function(w){w.entries.push(entry);});
     return out;
   }
