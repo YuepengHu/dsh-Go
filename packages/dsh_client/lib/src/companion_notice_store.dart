@@ -54,7 +54,7 @@ extension CompanionNoticeStore on CompanionMemoryStore {
           observedAtMs,
           at,
           at,
-          start + _noticeLifetimeMs,
+          observedAtMs + _noticeLifetimeMs,
         ],
       );
       _db.execute(
