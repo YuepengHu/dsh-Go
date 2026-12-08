@@ -26,6 +26,8 @@ class TavernJump extends Notifier<String?> {
 
 /// Bounds learned from the laid-out rows while locating one message.
 class TavernJumpBounds {
+  static const probeLimit = 60;
+
   double? _newer;
   double? _older;
   double _stride = 0;
@@ -43,7 +45,7 @@ class TavernJumpBounds {
   }
 
   /// Advances the search only when its target is outside the laid-out child range.
-  double? nextOffset(ScrollMetrics position, RenderSliverMultiBoxAdaptor list, int target, {required bool initial}) {
+  double? nextOffset(ScrollMetrics position, RenderSliverMultiBoxAdaptor list, int target, {required int probe}) {
     final head = list.firstChild;
     final tail = list.lastChild;
     if (head == null || tail == null) return null;
@@ -74,7 +76,7 @@ class TavernJumpBounds {
       final leading = list.childScrollOffset(toOlder ? tail : head) ?? origin;
       final known = toOlder ? leading + tail.size.height - origin - position.viewportDimension : origin - leading;
       final cap = local > known ? local : known;
-      _stride = (initial || _stride == 0 ? unit : _stride * 2).clamp(0.0, cap);
+      _stride = (probe == 0 || _stride == 0 ? unit : _stride * 2).clamp(0.0, cap);
       next = pixels + delta.clamp(-_stride, _stride);
     }
     return next.clamp(position.minScrollExtent, position.maxScrollExtent);

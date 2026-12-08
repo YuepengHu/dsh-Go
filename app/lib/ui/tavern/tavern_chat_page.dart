@@ -619,7 +619,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     setState(() => _jumpTarget = nodeId);
     RenderSliverMultiBoxAdaptor? sliver;
     final bounds = TavernJumpBounds();
-    for (var i = 0; i < 60; i++) {
+    for (var i = 0; i < TavernJumpBounds.probeLimit; i++) {
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
       if (_jumpKey.currentContext case final row? when row.mounted) {
@@ -637,7 +637,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
       if (chronological < 0) continue;
       final target = keys.length - 1 - chronological; // This list is reversed.
       final pixels = position.pixels;
-      final offset = bounds.nextOffset(position, list, target, initial: i == 0);
+      final offset = bounds.nextOffset(position, list, target, probe: i);
       if (offset == null) continue;
       if (offset == pixels) {
         if (i > 2) break;

@@ -19,18 +19,20 @@ import '../support/test_fonts.dart';
 
 /// Records a materialized row's sizing pass without assuming how many Widgets the parent constructed.
 class _CountLine extends SingleChildLayoutDelegate {
-  _CountLine(this.note);
+  _CountLine(this.height, this.note);
+
+  final double height;
 
   final VoidCallback note;
 
   @override
   Size getSize(BoxConstraints constraints) {
     note();
-    return constraints.constrain(const Size(400, 100));
+    return constraints.constrain(Size(400, height));
   }
 
   @override
-  bool shouldRelayout(_CountLine oldDelegate) => false;
+  bool shouldRelayout(_CountLine oldDelegate) => height != oldDelegate.height;
 }
 
 /// The preview, its selectSibling calls noted.
@@ -55,40 +57,48 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 void main() {
-  testWidgets('locating a nearby missing row only lays out its neighbourhood', (tester) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(400, 640);
-    addTearDown(tester.view.reset);
-    final controller = ScrollController();
-    addTearDown(controller.dispose);
-    final laidOut = <int>{};
-    await tester.pumpWidget(Directionality(
-      textDirection: TextDirection.ltr,
-      child: ListView(
-        controller: controller,
-        reverse: true,
-        padding: EdgeInsets.zero,
-        children: [
-          for (var i = 0; i < 600; i++)
-            CustomSingleChildLayout(key: ValueKey(i), delegate: _CountLine(() => laidOut.add(i))),
-        ],
-      ),
-    ));
-    final list = tester.renderObject<RenderSliverList>(find.byType(SliverList));
-    final bounds = TavernJumpBounds();
-    const target = 16;
-    expect(find.byKey(const ValueKey(target)), findsNothing);
-    laidOut.clear();
-    for (var i = 0; i < 60; i++) {
-      final offset = bounds.nextOffset(controller.position, list, target, initial: i == 0);
-      if (offset == null) break;
-      controller.jumpTo(offset);
-      await tester.pump();
-      // One adjacent viewport beyond this target is ample room to materialise it.
-      expect(laidOut.where((index) => index >= target + 10), isEmpty);
-    }
-    expect(find.byKey(const ValueKey(target)), findsOneWidget);
-  });
+  for (final (tallCount, tallHeight, shortHeight, target) in [
+    (0, 100.0, 100.0, 16),
+    (6, 800.0, 48.0, 16),
+    (4, 4000.0, 48.0, 28),
+  ]) {
+    testWidgets('locating nearby row $target after $tallCount tall rows measures only its neighbourhood', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(400, 640);
+      addTearDown(tester.view.reset);
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      final laidOut = <int>{};
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: ListView(
+          controller: controller,
+          reverse: true,
+          padding: EdgeInsets.zero,
+          children: [
+            for (var i = 0; i < 600; i++)
+              CustomSingleChildLayout(
+                key: ValueKey(i),
+                delegate: _CountLine(i < tallCount ? tallHeight : shortHeight, () => laidOut.add(i)),
+              ),
+          ],
+        ),
+      ));
+      final list = tester.renderObject<RenderSliverList>(find.byType(SliverList));
+      final bounds = TavernJumpBounds();
+      expect(find.byKey(ValueKey(target)), findsNothing);
+      laidOut.clear();
+      for (var i = 0; i < TavernJumpBounds.probeLimit; i++) {
+        final offset = bounds.nextOffset(controller.position, list, target, probe: i);
+        if (offset == null) break;
+        controller.jumpTo(offset);
+        await tester.pump();
+        // One adjacent viewport beyond this target is ample room to materialise it.
+        expect(laidOut.where((index) => index >= target + 10), isEmpty);
+      }
+      expect(find.byKey(const ValueKey(target)), findsOneWidget);
+    });
+  }
 
   test('jump bounds narrow until a measured target crosses an old edge', () {
     final bounds = TavernJumpBounds();
