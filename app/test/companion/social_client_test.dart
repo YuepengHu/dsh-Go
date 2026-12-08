@@ -48,6 +48,26 @@ void main() {
       'POST $base/mail/ack {"ids":["17"]}', 'DELETE $base/card ']);
   });
 
+  test('small clock corrections cannot repeat a live request signature', () async {
+    var clock = DateTime.utc(2026, 12, 9, 12);
+    final start = clock.millisecondsSinceEpoch;
+    final times = <int>[];
+    final api = SocialClient(origin: origin, now: () => clock, httpClient: MockClient((req) async {
+      times.add(int.parse(req.headers['X-Fish-Time']!));
+      return http.Response('{"frames":[]}', 200);
+    }));
+    await api.fetchMail(self);
+    clock = clock.add(const Duration(milliseconds: 1));
+    await api.fetchMail(self);
+    clock = clock.subtract(const Duration(milliseconds: 1));
+    await api.fetchMail(self);
+    // A clock corrected beyond the Worker's freshness window uses the new
+    // wall clock immediately, rather than sending an out-of-window timestamp.
+    clock = clock.subtract(const Duration(hours: 1));
+    await api.fetchMail(self);
+    expect(times, [start, start + 1, start + 2, clock.millisecondsSinceEpoch]);
+  });
+
   test('public GET verifies the bound fish ID, and 404 is absence', () async {
     final api = client((req) async {
       expect(req.headers['X-Fish-Key'], isNull);

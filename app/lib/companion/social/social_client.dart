@@ -33,7 +33,6 @@ class SocialClient {
   final http.Client httpClient;
   final SocialCardCodec codec;
   final DateTime Function() _now;
-  int? _lastClock;
   int? _lastSignatureTime;
 
   static String _fishPath(String fishId) {
@@ -130,8 +129,11 @@ class SocialClient {
   int _signatureTime() {
     final now = _now().millisecondsSinceEpoch;
     final last = _lastSignatureTime;
-    final time = last != null && now >= _lastClock! && now <= last ? last + 1 : now;
-    _lastClock = now;
+    // Keep small backward clock adjustments from reusing a still-live
+    // signature. On a larger reset the previous timestamp is already stale.
+    final time = last != null && now <= last && last - now < const Duration(minutes: 5).inMilliseconds
+        ? last + 1
+        : now;
     _lastSignatureTime = time;
     return time;
   }
