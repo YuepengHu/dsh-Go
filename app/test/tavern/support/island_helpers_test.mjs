@@ -45,6 +45,31 @@ test('zod and YAML are there, and waitGlobalInitialized gives them', async () =>
   assert.equal(await later, 7);
 });
 
+for (const name of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
+  test('custom island events accept the name ' + name, async () => {
+    const { run, posted } = island();
+    const key = JSON.stringify(name);
+    run('window.seen=[];window.listener=function(value){seen.push(value);};');
+    run('eventRemoveListener(' + key + ', listener)');
+    assert.equal(await run('eventEmit(' + key + ', "unknown")'), undefined);
+
+    run('window.subscription=eventOn(' + key + ', listener)');
+    await run('eventEmit(' + key + ', "first")');
+    run('subscription.stop()');
+    await run('eventEmit(' + key + ', "stopped")');
+    assert.deepEqual(plain(run('seen')), ['first']);
+
+    run('eventMakeFirst(' + key + ', listener)');
+    run('eventOnce(' + key + ', function(value){seen.push("once:"+value);})');
+    await run('eventEmit(' + key + ', "second")');
+    await run('eventEmit(' + key + ', "third")');
+    run('eventRemoveListener(' + key + ', listener)');
+    await run('eventEmit(' + key + ', "removed")');
+    assert.deepEqual(plain(run('seen')), ['first', 'second', 'once:second', 'third']);
+    assert.deepEqual(posted, []);
+  });
+}
+
 test('getAllVariables: global, character, chat, then this floor, each over the last', () => {
   const { run } = island();
   assert.deepEqual(plain(run('getAllVariables()')), {
