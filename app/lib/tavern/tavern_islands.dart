@@ -208,19 +208,32 @@ List<TavernPart> tavernParts(String text, {bool islands = true}) {
   return parts;
 }
 
+final _inlineTag = RegExp(r'''<!--[\s\S]*?(?:-->|$)|</?[A-Za-z](?:[^<>"']|"[^"]*"|'[^']*')*>''');
+
+/// Format the text between inline HTML tags, leaving attributes and comments as written.
+String tavernFormatInlineText(String text, String Function(String) format) {
+  if (!text.contains('<')) return format(text);
+  final out = StringBuffer();
+  var at = 0;
+  for (final tag in _inlineTag.allMatches(text)) {
+    out.write(format(text.substring(at, tag.start)));
+    out.write(tag[0]!);
+    at = tag.end;
+  }
+  return (out..write(format(text.substring(at)))).toString();
+}
+
 /// Text with HTML in it, as a page: HTML blocks as they are, code blocks as
 /// code, each other paragraph a <p> with its line breaks and *actions* in
 /// italics.
 String _htmlOf(String segment) {
   final out = <String>[];
+  final emphasis = RegExp(r'\*([^*\n]+)\*');
+  String words(String text) => text.replaceAllMapped(emphasis, (m) => '<em>${m[1]}</em>').replaceAll('\n', '<br>');
   void blocks(String text) {
     for (final block in tavernHtmlBlocks(text.trim())) {
       if (block.trim().isEmpty) continue;
-      out.add(
-        block.trimLeft().startsWith('<')
-            ? block
-            : '<p>${block.trim().replaceAllMapped(RegExp(r'\*([^*\n]+)\*'), (m) => '<em>${m[1]}</em>').replaceAll('\n', '<br>')}</p>',
-      );
+      out.add(block.trimLeft().startsWith('<') ? block : '<p>${tavernFormatInlineText(block.trim(), words)}</p>');
     }
   }
 
