@@ -21,8 +21,8 @@ class ModelSocialCardDrafter implements SocialCardDrafter {
   @override
   Future<SocialCard> draft({required SocialCard base, required String persona, required int variant}) async {
     final english = !language().toLowerCase().startsWith('zh');
-    final fishName = socialVisibleField(socialOutput(base.fishName));
-    final alias = socialVisibleField(socialOutput(base.ownerAlias).trim());
+    final fishName = socialIdentityField(socialOutput(base.fishName));
+    final alias = socialIdentityField(socialOutput(base.ownerAlias).trim());
     final island = base.island;
     // Identity and attestation fields come from the published base. Only prose
     // crosses the generator boundary; numeric account names are valid handles.

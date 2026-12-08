@@ -90,8 +90,17 @@ String socialOutput(String text) {
   return value;
 }
 
-/// A required name or sentence must keep some visible content after masking and clipping.
+/// Keep the owner's existing public identity, including an empty alias for the writer to fill.
+String socialIdentityField(String text) => _fieldAfterMasking(text);
+
+/// Required model text needs some visible writing after masking and clipping. A spoken pause is valid.
 String socialVisibleField(String text, [int? limit]) {
+  final shown = _fieldAfterMasking(text, limit);
+  if (!_writtenCharacter.hasMatch(shown)) throw const FormatException('empty text');
+  return shown;
+}
+
+String _fieldAfterMasking(String text, [int? limit]) {
   final shown = limit == null ? text : socialClip(text, limit);
   if (text.contains(redactionMark)) {
     // A clip may stop in the middle of a mask or discard the mark at a punctuation boundary.
@@ -109,7 +118,11 @@ final _credentialMarks = RegExp(
   '(?:${diagnosticCredentialPrefixes.map(RegExp.escape).join('|')}|(?:Bearer|Basic)\\s+)?$redactionMark',
   caseSensitive: false,
 );
-final _visibleCharacter = RegExp(r'[^\p{P}\p{C}\s\uFE0E\uFE0F]|\p{Extended_Pictographic}', unicode: true);
+final _writtenCharacter = RegExp(r'[^\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]', unicode: true);
+final _visibleCharacter = RegExp(
+  r'[^\p{P}\p{C}\s\p{Default_Ignorable_Code_Point}]|\p{Extended_Pictographic}',
+  unicode: true,
+);
 
 String socialClip(String text, int limit) {
   final chars = text.characters;
