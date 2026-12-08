@@ -47,7 +47,7 @@ class Storage extends SqliteDoStorage {
   };
   async setAlarm(at: number) { this.alarm = at; }
   async deleteAll() {
-    this.db.exec('DELETE FROM kv; DROP TABLE IF EXISTS frames; DROP TABLE IF EXISTS seen');
+    this.db.exec('DELETE FROM kv; DROP TABLE IF EXISTS frame_sources; DROP TABLE IF EXISTS frames; DROP TABLE IF EXISTS seen');
     this.alarm = null;
   }
 }
@@ -232,13 +232,70 @@ describe('fish cards and blind mail', () => {
     expect((await call(fish.signed('GET', 'mail', undefined, Date.now() - FIVE_MIN))).status).toBe(200);
   });
 
+  it('limits one IP group to eight queued frames per recipient across restart and ack', async () => {
+    const { fish, boxes, post, get, call } = setup();
+    const one = Uint8Array.of(1), source = '2001:db8::1';
+    const attempts = await Promise.all(Array.from({ length: 9 }, (_, i) => post(one, i % 2 ? source : '2001:db8::2')));
+    expect(attempts.filter(r => r.status === 204)).toHaveLength(8);
+    await expectError(attempts.find(r => r.status === 429)!, 429, 'mailbox_full');
+    expect((await post(one, '2001:db8:0:1::1')).status).toBe(204);
+    expect((await post(one, source, identity())).status).toBe(204);
+    boxes.restart(fish.id);
+    await expectError(await post(one, source), 429, 'mailbox_full');
+    const { frames } = await (await get()).json();
+    expect(frames).toHaveLength(9);
+    const ack = () => call(fish.signed('POST', 'mail/ack', JSON.stringify({ ids: [frames[0].id, frames[0].id] })));
+    expect((await ack()).status).toBe(204);
+    expect((await post(one, source)).status).toBe(204);
+    vi.setSystemTime(START + 1);
+    expect((await ack()).status).toBe(204);
+    await expectError(await post(one, source), 429, 'mailbox_full');
+  });
+
+  it('limits one IP group to 16 KiB of queued raw bytes and frees that share on expiry', async () => {
+    let now = START;
+    const { fish, post, boxes, get, call } = setup(() => now);
+    const bytes = new Uint8Array(8192), source = '192.0.2.10';
+    expect((await post(bytes, source)).status).toBe(204);
+    expect((await post(bytes, source)).status).toBe(204);
+    await expectError(await post(Uint8Array.of(1), source), 429, 'mailbox_full');
+    expect((await post(bytes, '192.0.2.11')).status).toBe(204);
+    const { frames } = await (await get()).json();
+    expect((await call(fish.signed('POST', 'mail/ack', JSON.stringify({ ids: [frames[0].id] })))).status).toBe(204);
+    expect((await post(bytes, source)).status).toBe(204);
+    await expectError(await post(Uint8Array.of(1), source), 429, 'mailbox_full');
+    boxes.restart(fish.id);
+    now = START + WEEK - 1;
+    await expectError(await post(Uint8Array.of(1), source), 429, 'mailbox_full');
+    now++;
+    await boxes.entry(fish.id).object.alarm();
+    expect(boxes.entry(fish.id).storage.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name <> 'kv'").all()).toEqual([]);
+    boxes.restart(fish.id);
+    expect((await post(bytes, source)).status).toBe(204);
+    expect((await post(bytes, source)).status).toBe(204);
+    await expectError(await post(Uint8Array.of(1), source), 429, 'mailbox_full');
+  });
+
+  it('counts older unattributed frames in total capacity while assigning only new deliveries to a source', async () => {
+    const { fish, boxes, post, get } = setup();
+    const { db } = boxes.entry(fish.id).storage;
+    db.exec('CREATE TABLE frames (id TEXT PRIMARY KEY, at INTEGER NOT NULL, body TEXT NOT NULL, bytes INTEGER NOT NULL)');
+    const bytes = new Uint8Array(8192);
+    for (let i = 0; i < 7; i++) db.prepare('INSERT INTO frames VALUES (?, ?, ?, ?)').run('legacy-' + i, START, Buffer.from(bytes).toString('base64url'), bytes.length);
+    boxes.restart(fish.id);
+    expect((await post(bytes)).status).toBe(204);
+    await expectError(await post(Uint8Array.of(1), '192.0.2.2'), 413, 'mailbox_full');
+    expect((await (await get()).json()).frames).toHaveLength(8);
+    expect(db.prepare('SELECT source FROM frame_sources').all()).toEqual([{ source: expect.stringMatching(/^[a-f0-9]{64}$/) }]);
+  });
+
   it('holds at most 64 KiB of opaque frame bytes across simultaneous posts and deletes only acknowledged ids', async () => {
     const { fish, post, call, get } = setup();
     const bytes = new Uint8Array(8192).fill(255);
     await expectError(await post(new Uint8Array(8193)), 413, 'too_large');
     await expectError(await call(fish.signed('PUT', 'card', ' '.repeat(8193))), 400, 'bad_request');
     await expectError(await post(new Uint8Array()), 400, 'bad_request');
-    const attempts = await Promise.all(Array.from({ length: 9 }, () => post(bytes)));
+    const attempts = await Promise.all(Array.from({ length: 9 }, (_, i) => post(bytes, '192.0.2.' + (i + 10))));
     expect(attempts.filter(r => r.status === 204)).toHaveLength(8);
     await expectError(attempts.find(r => r.status === 413)!, 413, 'mailbox_full');
     const received = await get();
@@ -260,7 +317,7 @@ describe('fish cards and blind mail', () => {
   it('frees expired capacity on access and cleans abandoned frames at the scheduled alarm after eviction', async () => {
     const { fish, post, boxes, get } = setup();
     const bytes = new Uint8Array(8192);
-    for (let i = 0; i < 8; i++) await post(bytes);
+    for (let i = 0; i < 8; i++) await post(bytes, '192.0.2.' + (i + 10));
     const box = boxes.entry(fish.id);
     expect(box.storage.alarm).toBe(START + WEEK);
     vi.setSystemTime(START + WEEK - 1);
@@ -280,7 +337,7 @@ describe('fish cards and blind mail', () => {
     // Build an old-format data set with live and soon-to-expire rows, no cached total.
     await post(bytes);
     vi.setSystemTime(START + 60_000);
-    for (let i = 0; i < 7; i++) await post(bytes);
+    for (let i = 0; i < 7; i++) await post(bytes, '192.0.2.' + (i + 10));
     const { storage } = boxes.entry(fish.id);
     boxes.restart(fish.id);
     await expectError(await post(Uint8Array.of(1)), 413, 'mailbox_full');
@@ -300,14 +357,14 @@ describe('fish cards and blind mail', () => {
     vi.setSystemTime(START + WEEK + 1);
     expect((await ack()).status).toBe(204);
     expect((await post(bytes)).status).toBe(204);
-    expect((await post(bytes)).status).toBe(204);
-    await expectError(await post(Uint8Array.of(1)), 413, 'mailbox_full');
+    expect((await post(bytes, '192.0.2.2')).status).toBe(204);
+    await expectError(await post(Uint8Array.of(1), '192.0.2.3'), 413, 'mailbox_full');
   });
 
   it('recounts prior-version inserts and deletes after a rollback and redeployment', async () => {
     const { fish, boxes, post } = setup();
     const bytes = new Uint8Array(8192);
-    for (let i = 0; i < 7; i++) await post(bytes);
+    for (let i = 0; i < 7; i++) await post(bytes, '192.0.2.' + (i + 10));
     const { db } = boxes.entry(fish.id).storage;
     // The prior version operates on frame rows while the current code is off-line.
     db.prepare('INSERT INTO frames VALUES (?, ?, ?, ?)').run('old-id', START, Buffer.from(bytes).toString('base64url'), bytes.length);
@@ -355,7 +412,7 @@ describe('fish cards and blind mail', () => {
     for (let i = 0; i < 32; i++) {
       now = START + i;
       const res = await post(bytes, i % 2 ? '2001:db8::1' : '2001:db8::2', i % 2 ? fish : fish2);
-      expect(res.status).toBe(i < 16 ? 204 : 413); // Full-box attempts still reserve capacity.
+      expect(res.status).toBe(i < 4 ? 204 : 429); // Recipient-share rejections still reserve the hourly allowance.
     }
     expect(quotas.objects.size).toBe(1);
     const name = [...quotas.objects.keys()][0]!;
@@ -373,24 +430,24 @@ describe('fish cards and blind mail', () => {
     let now = START;
     const { post, quotas } = setup(() => now);
     const later = START + 600_000;
-    const boxes = Array.from({ length: 5 }, identity);
+    const boxes = Array.from({ length: 17 }, identity);
     const bytes = new Uint8Array(8192);
-    // Commit 256 KiB across four recipients, with a backward clock correction in between.
+    // Commit 256 KiB across sixteen recipients, with a backward clock correction in between.
     for (let i = 0; i < 32; i++) {
       now = i < 16 ? later : START;
-      expect((await post(bytes, undefined, boxes[Math.floor(i / 8)])).status).toBe(204);
+      expect((await post(bytes, undefined, boxes[Math.floor(i / 2)])).status).toBe(204);
     }
     const [name] = quotas.objects.keys();
     quotas.restart(name!);
     now = START + HOUR;
     await quotas.entry(name!).object.alarm();
     expect(quotas.entry(name!).storage.alarm).toBe(later + HOUR);
-    await expectError(await post(Uint8Array.of(1), undefined, boxes[4]), 429, 'rate_limited');
+    await expectError(await post(Uint8Array.of(1), undefined, boxes[16]), 429, 'rate_limited');
     now = later + HOUR - 1;
-    await expectError(await post(bytes, undefined, boxes[4]), 429, 'rate_limited');
+    await expectError(await post(bytes, undefined, boxes[16]), 429, 'rate_limited');
     now = later + HOUR;
     await quotas.entry(name!).object.alarm();
-    expect((await post(bytes, undefined, boxes[4])).status).toBe(204);
+    expect((await post(bytes, undefined, boxes[16])).status).toBe(204);
   });
 
   it('restores the admission order of an older client quota before pruning and scheduling', async () => {
