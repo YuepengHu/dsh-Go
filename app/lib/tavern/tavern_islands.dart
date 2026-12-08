@@ -9,6 +9,8 @@
 import 'dart:convert';
 import 'dart:ui' show Color;
 
+import 'package:html/parser.dart' show parse;
+
 import 'tavern_components.dart';
 import 'tavern_page_perf.dart';
 
@@ -238,7 +240,34 @@ String _htmlOf(String segment) {
 /// Whether [html]'s scripts read the story or use 酒馆助手's interfaces (a
 /// status bar drawing its floor's variables, a notice by toastr): then its
 /// island is told the story and given them (tavern_island_story.dart).
-bool tavernIslandReadsStory(String html) => _readsStory.hasMatch(html);
+bool tavernIslandReadsStory(String html) => _readsStory.hasMatch(html) || _usesEventHelpers(html);
+
+// These names also occur in ordinary card text. Only code needs the story.
+final _eventHelper = RegExp(r'\beventClear(?:Event|Listener|All)\b');
+// Numeric character references can spell a helper name inside a handler.
+final _encodedHandler = RegExp(
+  r'''\son[a-z]+\s*=\s*(?:"[^"]*&#|'[^']*&#|(?!["'])[^\t\n\f\r >]*&#)''',
+  caseSensitive: false,
+);
+final _jsType = RegExp(
+  r'^(?:module|(?:text|application)/(?:x-)?(?:java|ecma)script|text/(?:javascript1\.[0-5]|jscript|livescript))$',
+  caseSensitive: false,
+);
+
+bool _usesEventHelpers(String html) {
+  if (!_eventHelper.hasMatch(html) && !(html.contains('&#') && _encodedHandler.hasMatch(html))) return false;
+  for (final el in parse(html).querySelectorAll('*')) {
+    if (el.localName == 'script' && !el.attributes.containsKey('src') && _eventHelper.hasMatch(el.text)) {
+      final language = el.attributes['language'] ?? '';
+      final type = (el.attributes['type'] ?? (language.isEmpty ? '' : 'text/$language')).trim();
+      if (type.isEmpty || _jsType.hasMatch(type)) return true;
+    }
+    if (el.attributes.entries.any((a) => a.key.toString().startsWith('on') && _eventHelper.hasMatch(a.value))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 final _readsStory = RegExp(
   r'(<script\b|\son[a-z]+\s*=)[\s\S]*\b(getVariables|getAllVariables|Mvu|getChatMessages|getCurrentMessageId|'
@@ -441,14 +470,25 @@ const _storyJs = r'''
     chatMetadata:{enumerable:true,get:function(){return {variables:clone(d.chat)||{}};}}
   });
   // Events: kept by name; MVU's update events fire when the story moves.
-  var listeners={};
+  var listeners={},onceListeners=new WeakMap();
   function eventOn(name,fn){(listeners[name]||(listeners[name]=[])).push(fn);return {stop:function(){eventRemoveListener(name,fn);}};}
   function eventMakeFirst(name,fn){(listeners[name]||(listeners[name]=[])).unshift(fn);return {stop:function(){eventRemoveListener(name,fn);}};}
   function eventOnce(name,fn){
     function once(){eventRemoveListener(name,once);return fn.apply(this,arguments);}
+    onceListeners.set(once,fn);
     return eventOn(name,once);
   }
   function eventRemoveListener(name,fn){var l=listeners[name],i=l?l.indexOf(fn):-1;if(i>=0)l.splice(i,1);}
+  function eventClearEvent(name){delete listeners[name];}
+  function eventClearListener(fn){
+    Object.keys(listeners).forEach(function(name){
+      var rest=listeners[name].filter(function(listener){
+        return listener!==fn&&onceListeners.get(listener)!==fn;
+      });
+      if(rest.length)listeners[name]=rest;else delete listeners[name];
+    });
+  }
+  function eventClearAll(){Object.keys(listeners).forEach(eventClearEvent);}
   function eventEmit(name){
     var args=[].slice.call(arguments,1);
     return (listeners[name]||[]).slice().reduce(function(p,fn){
@@ -509,6 +549,7 @@ const _storyJs = r'''
     waitGlobalInitialized:waitGlobalInitialized,initializeGlobal:initializeGlobal,
     eventOn:eventOn,eventOnce:eventOnce,eventMakeFirst:eventMakeFirst,eventMakeLast:eventOn,
     eventRemoveListener:eventRemoveListener,eventEmit:eventEmit,
+    eventClearEvent:eventClearEvent,eventClearListener:eventClearListener,eventClearAll:eventClearAll,
     tavern_events:{},replaceVariables:readOnly,insertOrAssignVariables:readOnly,insertVariables:readOnly,
     updateVariablesWith:readOnly,deleteVariable:readOnly};
   for(var k in api)if(window[k]===undefined)window[k]=api[k];
