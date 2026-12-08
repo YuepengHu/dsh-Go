@@ -251,9 +251,20 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   /// variables are counted from the first.
   Future<void>? _mvuOn;
 
-  Stream<TavernEvent> _afterMvu(Stream<TavernEvent> Function() start) {
+  // The turn's draft until send hands it to the engine.
+  String? _waitingMvuDraft;
+
+  Stream<TavernEvent> _sendAfterMvu(String text) {
+    Stream<TavernEvent> send() {
+      _waitingMvuDraft = null;
+      _countMessage();
+      return _tavern.send(widget.chatId, text);
+    }
+
     final on = _mvuOn;
-    return on == null ? start() : Stream.fromFuture(on.catchError((_) {})).asyncExpand((_) => start());
+    if (on == null) return send();
+    _waitingMvuDraft = text;
+    return Stream.fromFuture(on.catchError((_) {})).asyncExpand((_) => send());
   }
 
   /// Turns the engine's MVU on for this chat, once: the card's [initvar]
@@ -634,6 +645,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   void _run(Stream<TavernEvent> Function() start, {String? draft, bool rejoin = false, bool continuing = false}) {
     // A rejoin still listening for nothing must not end this turn when it closes.
     unawaited(_turn?.cancel());
+    _waitingMvuDraft = null;
     _immersive.value = false;
     _rejoining = rejoin;
     _continuing = continuing;
@@ -1116,13 +1128,17 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     }
     final text = _input.text;
     _input.clear();
-    _countMessage();
+    _sendDraft(text);
+  }
+
+  void _sendDraft(String text) {
     // A group: the line goes to all of them, who answer in turn.
     if (_groupChat) {
+      _countMessage();
       _runGroup(() => _tavern.sendGroup(widget.chatId, text), draft: text);
       return;
     }
-    _run(() => _afterMvu(() => _tavern.send(widget.chatId, text)), draft: text);
+    _run(() => _sendAfterMvu(text), draft: text);
   }
 
   /// /continue, /regen, /imp: as the message menu and 帮我写 do them, on the
@@ -1151,6 +1167,11 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   /// Stop, as ST's button: the reply, and the scripts' generations that are
   /// not silent (silent ones go on).
   void _stop() {
+    if (_waitingMvuDraft case final draft?) {
+      _waitingMvuDraft = null;
+      if (_input.text.isEmpty) _input.text = draft;
+      _finish();
+    }
     _tavern.stop(widget.chatId);
     if (_tavern.scripts case final TavernHelperGenerationControl helper) {
       unawaited(helper.stopNonSilentHelperGenerations());
@@ -1252,12 +1273,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   void _sendQuick(String text) {
     if (_running) return;
     Feel.tick();
-    _countMessage();
-    if (_groupChat) {
-      _runGroup(() => _tavern.sendGroup(widget.chatId, text), draft: text);
-      return;
-    }
-    _run(() => _afterMvu(() => _tavern.send(widget.chatId, text)), draft: text);
+    _sendDraft(text);
   }
 
   /// Long-press: the quick reply goes into the box to change first.
