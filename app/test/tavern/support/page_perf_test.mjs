@@ -194,47 +194,6 @@ test('dshPerf: frames, those over 50 ms, the longest, every 5 s; nothing for a s
   assert.equal(posted.length, 1);
 });
 
-test("dshScope: a page's html, body and :root styles stay in its message", () => {
-  const w = page();
-  const rule = (selectorText, inner) => ({ selectorText, ...(inner ? { cssRules: inner } : {}) });
-  const rules = [
-    rule('html, body'),
-    rule('body'),
-    rule('body.dark .card > p'),
-    rule(':root'),
-    rule('.tbody, #body, .x body-y'),
-    { cssRules: [rule('body')] }, // an @media block
-    rule('html body .card'),
-    rule('html > body'),
-    rule(':root body, body'),
-    rule('body, dsh-letter::part(body)'),
-    rule(':is(body) .x'),
-  ];
-  const box = {
-    dataset: {},
-    classList: { contains: (c) => c === 'mes_text' },
-    querySelectorAll: () => [{ sheet: { cssRules: rules } }],
-  };
-  vm.runInContext('dshScope', w)(box);
-  const at = `.mes_text[data-dsh-scope="${box.dataset.dshScope}"]`;
-  assert.equal(rules[0].selectorText, `${at}, ${at}`);
-  assert.equal(rules[1].selectorText, at);
-  assert.equal(rules[2].selectorText, `${at}.dark .card > p`);
-  assert.equal(rules[3].selectorText, at);
-  assert.equal(rules[4].selectorText, '.tbody, #body, .x body-y'); // not the element names
-  assert.equal(rules[5].cssRules[0].selectorText, at);
-  // html body, html > body and :root body are one root here, not one inside another.
-  assert.equal(rules[6].selectorText, `${at} .card`);
-  assert.equal(rules[7].selectorText, at);
-  assert.equal(rules[8].selectorText, `${at}, ${at}`);
-  // A ::part() argument is a part's name, not the page's body.
-  assert.equal(rules[9].selectorText, `${at}, dsh-letter::part(body)`);
-  assert.equal(rules[10].selectorText, `:is(${at}) .x`);
-  // A sheet already done is left as it is.
-  vm.runInContext('dshScope', w)(box);
-  assert.equal(rules[1].selectorText, at);
-});
-
 test('styles added or replaced after a draw keep their message root', () => {
   const w = page();
   const listeners = new Map();
@@ -279,4 +238,45 @@ test('styles added or replaced after a draw keep their message root', () => {
   later.sheet = sheet();
   report('load', later);
   assert.equal(later.sheet.cssRules[0].selectorText, 'body .weather');
+});
+
+test("dshScope: a page's html, body and :root styles stay in its message", () => {
+  const w = page();
+  const rule = (selectorText, inner) => ({ selectorText, ...(inner ? { cssRules: inner } : {}) });
+  const rules = [
+    rule('html, body'),
+    rule('body'),
+    rule('body.dark .card > p'),
+    rule(':root'),
+    rule('.tbody, #body, .x body-y'),
+    { cssRules: [rule('body')] }, // an @media block
+    rule('html body .card'),
+    rule('html > body'),
+    rule(':root body, body'),
+    rule('body, dsh-letter::part(body)'),
+    rule(':is(body) .x'),
+  ];
+  const box = {
+    dataset: {},
+    classList: { contains: (c) => c === 'mes_text' },
+    querySelectorAll: () => [{ sheet: { cssRules: rules } }],
+  };
+  vm.runInContext('dshScope', w)(box);
+  const at = `.mes_text[data-dsh-scope="${box.dataset.dshScope}"]`;
+  assert.equal(rules[0].selectorText, `${at}, ${at}`);
+  assert.equal(rules[1].selectorText, at);
+  assert.equal(rules[2].selectorText, `${at}.dark .card > p`);
+  assert.equal(rules[3].selectorText, at);
+  assert.equal(rules[4].selectorText, '.tbody, #body, .x body-y'); // not the element names
+  assert.equal(rules[5].cssRules[0].selectorText, at);
+  // html body, html > body and :root body are one root here, not one inside another.
+  assert.equal(rules[6].selectorText, `${at} .card`);
+  assert.equal(rules[7].selectorText, at);
+  assert.equal(rules[8].selectorText, `${at}, ${at}`);
+  // A ::part() argument is a part's name, not the page's body.
+  assert.equal(rules[9].selectorText, `${at}, dsh-letter::part(body)`);
+  assert.equal(rules[10].selectorText, `:is(${at}) .x`);
+  // A sheet already done is left as it is.
+  vm.runInContext('dshScope', w)(box);
+  assert.equal(rules[1].selectorText, at);
 });
