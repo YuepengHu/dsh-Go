@@ -212,7 +212,11 @@ if (page.label !== 'unset') throw Error('coordinate label changed');
       expect(tavernIslandNeeds('zod', html), isTrue, reason: html);
     }
     expect(tavernIslandNeeds('zod', "<script>label=window['z']?.string()?.parse('ready') ?? 'unset'</script>"), isFalse);
-    expect(tavernIslandNeeds('zod', "<script type='text/plain'>const make=() => (window['z']?.string)()</script>"), isFalse);
+    const guide = "<script type='text/plain'>const make=() => (window['z']?.string)()</script>";
+    const card = "<script>const make=() => (window['z']?.string)(); label=make().parse('ready')</script>";
+    expect(tavernIslandNeeds('zod', guide), isFalse);
+    expect(tavernIslandNeeds('zod', '$guide$card'), isTrue);
+    expect(tavernIslandNeeds('zod', '$card$guide'), isTrue);
     expect(tavernIslandNeeds('zod', "<script>const axis='z'; window[axis] ??= {string:()=>3}; label=window['z'].string()</script>"), isFalse);
   });
 
