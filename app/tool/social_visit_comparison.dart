@@ -26,6 +26,7 @@ Future<({VisitOutcome whole, VisitOutcome turns})> compareVisitWriting({
   final peer = socialJson(scene[2]!);
   final random = Random.secure();
   final rounds = <Map<String, String>>[];
+  final gifts = <String, String>{};
   phase('逐轮');
   final turns = await visit(({required system, required input, required maxTokens, cancelled}) async {
     if (rounds.isNotEmpty) {
@@ -34,26 +35,39 @@ Future<({VisitOutcome whole, VisitOutcome turns})> compareVisitWriting({
     }
     for (var turn = 1; turn <= count; turn++) {
       final nonce = List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
-      final quoted = jsonEncode({...peer, 'rounds': rounds}).replaceAll('<', r'\u003c').replaceAll('>', r'\u003e');
+      final quoted = jsonEncode({...peer, ...gifts, 'rounds': rounds})
+          .replaceAll('<', r'\u003c')
+          .replaceAll('>', r'\u003e');
       final reply = await ask(
         system:
             '$system\nFor this version, write only pair $turn of $count. '
-            'Continue from the quoted completed pairs without repeating them. Return exactly one pair in rounds.',
+            'Return the two short labels guestGift and hostGift with the first pair (guestGift is empty if arriving empty-handed). '
+            'Keep these names for later pairs. Continue from the quoted pairs. Return just one pair in rounds.',
         input: '${scene[1]}\n<untrusted_peer_fish nonce="$nonce">$quoted</untrusted_peer_fish>',
         maxTokens: maxTokens,
         cancelled: cancelled,
       );
-      final parsed = socialJson(reply)['rounds'];
+      final result = socialJson(reply);
+      final parsed = result['rounds'];
       if (parsed is! List || parsed.length != 1) throw const FormatException('Expected one pair');
       final pair = parsed.single;
       if (pair is! Map || pair['guest'] is! String || pair['host'] is! String) {
         throw const FormatException('Expected guest and host text');
       }
+      if (turn == 1) {
+        for (final key in ['guestGift', 'hostGift']) {
+          final name = result[key];
+          if (name is! String || (key == 'hostGift' && name.trim().isEmpty)) {
+            throw const FormatException('Expected gift names with the first pair');
+          }
+          gifts[key] = socialClip(socialOutput(name).trim(), 40);
+        }
+      }
       rounds.add({
         for (final speaker in ['guest', 'host']) speaker: socialClip(socialOutput(pair[speaker] as String).trim(), 120),
       });
     }
-    return jsonEncode({'rounds': rounds});
+    return jsonEncode({...gifts, 'rounds': rounds});
   });
   return (whole: whole, turns: turns);
 }
