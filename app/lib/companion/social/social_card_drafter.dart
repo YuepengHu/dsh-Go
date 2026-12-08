@@ -24,14 +24,12 @@ class ModelSocialCardDrafter implements SocialCardDrafter {
     final fishName = socialOutput(base.fishName);
     final alias = socialOutput(base.ownerAlias).trim();
     final island = base.island;
-    // A redacted account or attestation would no longer identify the same neighbor.
-    for (final id in [base.fishId, base.githubLogin, island?.handle].whereType<String>()) {
-      if (socialOutput(id) != id) throw const SocialException(SocialFailure.privateText);
-    }
+    // Identity and attestation fields come from the published base. Only prose
+    // crosses the generator boundary; numeric account names are valid handles.
     final input = jsonEncode({
       'fishName': fishName,
       'ownerAlias': alias,
-      if (base.githubLogin != null) 'githubLogin': base.githubLogin,
+      if (base.githubLogin != null) 'githubLogin': socialInput(base.githubLogin!),
       if (island != null) 'island': island.dna.summaryTags(english: english),
       'persona': socialClip(socialInput(persona), 1200),
     });

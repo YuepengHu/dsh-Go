@@ -58,6 +58,18 @@ void main() {
     expect(first.island, same(_base.island));
   });
 
+  test('keeps public numeric identifiers while masking contact-like model input', () async {
+    const base = SocialCard(fishId: '12345678', fishName: 'Sprig', ownerAlias: 'Fern', githubLogin: 'reeds-12345678');
+    final inputs = <String>[];
+    final draft = await ModelSocialCardDrafter(
+      _replies([jsonEncode(_reply)], inputs),
+      () => 'en',
+    ).draft(base: base, persona: '', variant: 0);
+    expect(draft.fishId, base.fishId);
+    expect(draft.githubLogin, base.githubLogin);
+    expect(inputs.single, isNot(contains('12345678')));
+  });
+
   test('scrubs before sending and again after parsing the reply', () async {
     final inputs = <String>[];
     final response = jsonEncode({..._reply, 'publicPersona': 'Leaves a note at twig@example.org.'});
