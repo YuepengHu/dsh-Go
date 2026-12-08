@@ -484,7 +484,7 @@ void main() {
     ('上半场落后的客队下半场进了二十球，主队上半场以', '31:2十分'),
     ('上半场落后的客队进了二十球，主队上半场以', '31:2十分'),
     ('有人误报客队进了两球，主队以', '31:20分'),
-    for (final reported in ['有人误报', '据说'])
+    for (final reported in ['有人误报', '据说', '传闻', '按照解说员的猜测'])
       for (final digits in ['31:2十分', '31:20分'])
         for (final update in ['$reported后来共进', '但$reported后来共进', '但$reported客队后来共进'])
           ('客队进了两球，$update二十球，主队以', digits),
@@ -543,6 +543,20 @@ void main() {
       expect(pace.quipIsNew(full, now: 1000, earlierRepeats: () => true), isFalse);
     }
   });
+
+  for (final marker in ['比分为', '比分是']) {
+    test('a labeled score belongs to its stated match period: $marker', () {
+      final half = '上半场客队进了二十球，主队上半场${marker}三十一比二十分领先';
+      final full = '上半场客队进了二十球，主队全场${marker}三十一比二十分获胜';
+      for (final end in ['', '，球迷们仍在看台等着颁奖。']) {
+        for (final (old, next) in [(half + end, full + end), (full + end, half + end)]) {
+          expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isFalse, reason: '$old → $next');
+          final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+          expect(pace.quipIsNew(next, now: 1000), isTrue);
+        }
+      }
+    });
+  }
 
   test('short tally clauses distinguish a degree from a point total', () {
     for (final (before, after, repeats) in [
