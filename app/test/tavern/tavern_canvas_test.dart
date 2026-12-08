@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_app/tavern/tavern_canvas.dart';
@@ -31,6 +32,72 @@ class _Canvas {
   var builds = 0;
 }
 
+/// The selected path publishes a role-only edit. The display pass models a
+/// character-only replacement for 乙; its raw text and depth stay unchanged.
+class _RoleDisplay extends PreviewTavern {
+  late final String target;
+  var targetRole = TavernRole.user;
+  final passes = <String>[];
+  final inputs = <(String?, TavernRole?)>[];
+  final paths = <List<(String, TavernRole, String)>>[];
+  Completer<void>? hold;
+
+  @override
+  Future<String> createChat(String characterId, {int greeting = 0}) async {
+    final chat = await super.createChat(characterId, greeting: greeting);
+    target = (await sendOnly(chat, '乙')).nodeId;
+    return chat;
+  }
+
+  @override
+  Future<List<TavernMessage>> path(String chatId, {int limit = 60, String? beforeNodeId}) async {
+    final rows = await super.path(chatId, limit: limit, beforeNodeId: beforeNodeId);
+    final projected = [
+      for (final row in rows)
+        if (row.nodeId == target && row.role != targetRole)
+          TavernMessage(
+            nodeId: row.nodeId,
+            parentId: row.parentId,
+            role: targetRole,
+            speaker: row.speaker,
+            text: row.text,
+            reasoning: row.reasoning,
+            at: row.at,
+            siblingIndex: row.siblingIndex,
+            siblingCount: row.siblingCount,
+            hidden: row.hidden,
+            speakerCharacterId: row.speakerCharacterId,
+          )
+        else
+          row,
+    ];
+    paths.add([for (final row in projected) (row.nodeId, row.role, row.text)]);
+    return projected;
+  }
+
+  @override
+  Future<TavernDisplayResult> displayText(
+    String chatId, {
+    String? nodeId,
+    String? text,
+    TavernRole? role,
+    String? speaker,
+    num? depth,
+    bool reasoning = false,
+  }) async {
+    if (nodeId != null) passes.add(nodeId);
+    if (nodeId == target) inputs.add((text, role));
+    final character = nodeId == target && (role ?? targetRole) == TavernRole.character;
+    final gate = hold;
+    if (nodeId == target && gate != null) {
+      hold = null;
+      await gate.future;
+    }
+    final stored = await super.displayText(chatId, nodeId: nodeId, text: text);
+    return TavernDisplayResult(text: character ? stored.text.replaceAll('乙', '**命中**') : stored.text);
+  }
+}
+
 /// A script the chat runs: the card's, unless [kind] says otherwise.
 TavernRunnableScript _script(
   String id, {
@@ -59,9 +126,10 @@ Future<(PreviewTavern, String, _Canvas)> _chat(
   Duration tick = Duration.zero,
   List<Override> overrides = const [],
   int lines = 0,
+  PreviewTavern? source,
 }) async {
   SharedPreferences.setMockInitialValues({TavernSettingsController.canvasKey: true, ...prefs});
-  final tavern = PreviewTavern(tick: tick);
+  final tavern = source ?? PreviewTavern(tick: tick);
   final String chat;
   if (group) {
     chat = (await tester.runAsync(
@@ -433,6 +501,96 @@ void main() {
       {'mesid': 0, 'node': 'n1', 'name': '林晚', 'html': '<p>好</p>', 'user': false, 'system': false},
       {'mesid': 1, 'node': 'n2', 'name': '你', 'html': '<p>嗯</p>', 'user': true, 'system': false},
     ]);
+  });
+
+  testWidgets('a role edit refreshes the shown text of the same physical floor only', (tester) async {
+    final source = _RoleDisplay();
+    final (_, chat, canvas) = await _chat(tester, source: source);
+    TavernCanvasEntry floor() => canvas.entries.singleWhere((e) => e.nodeId == source.target);
+    expect((floor().isUser, floor().html), (true, tavernStoryHtml('乙')));
+    for (final role in [TavernRole.character, TavernRole.user]) {
+      source.passes.clear();
+      source.inputs.clear();
+      source.targetRole = role;
+      // Preview publishes pathChanges on edit, even when the stored text stays the same.
+      await source.edit(chat, source.target, '乙');
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(floor().isUser, role == TavernRole.user);
+      expect(floor().html, tavernStoryHtml(role == TavernRole.character ? '**命中**' : '乙'));
+      expect(source.passes, [source.target]);
+      expect(source.inputs, [('乙', role)]);
+    }
+
+    source.passes.clear();
+    await source.edit(chat, source.target, '乙');
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(source.passes, isEmpty);
+
+    // Adopt two paths without a frame: the original text provider is still observed.
+    source.paths.clear();
+    source.targetRole = TavernRole.character;
+    await source.edit(chat, source.target, '丙');
+    await tester.idle();
+    expect(source.paths.last, contains((source.target, TavernRole.character, '丙')));
+    await source.edit(chat, source.target, '乙');
+    await tester.idle();
+    expect(source.paths.last, contains((source.target, TavernRole.character, '乙')));
+    await tester.pumpAndSettle();
+    expect(floor().html, tavernStoryHtml('**命中**'));
+
+    // Leave this branch, then return to its same node and text with a different role.
+    final root = canvas.entries.first.nodeId;
+    final builds = canvas.builds;
+    await source.selectSibling(chat, root, 1);
+    await tester.idle();
+    expect(source.paths.last.any((r) => r.$1 == source.target), isFalse);
+    source.targetRole = TavernRole.user;
+    await source.selectSibling(chat, root, 0);
+    await tester.idle();
+    expect(source.paths.last, contains((source.target, TavernRole.user, '乙')));
+    expect(canvas.builds, builds);
+    await tester.pumpAndSettle();
+    expect((floor().isUser, floor().html), (true, tavernStoryHtml('乙')));
+
+    // A delayed display pass for the intermediate role must not win after switching back.
+    final gate = Completer<void>();
+    addTearDown(() {
+      if (!gate.isCompleted) gate.complete();
+    });
+    source.hold = gate;
+    source.inputs.clear();
+    source.passes.clear();
+    source.targetRole = TavernRole.character;
+    await source.edit(chat, source.target, '乙');
+    for (var i = 0; i < 12 && source.hold != null; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(source.hold, isNull);
+    source.targetRole = TavernRole.user;
+    await source.edit(chat, source.target, '乙');
+    await tester.pump();
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect((floor().isUser, floor().html), (true, tavernStoryHtml('乙')));
+    expect(source.passes, [source.target, source.target]);
+    expect(source.inputs, [('乙', TavernRole.character), ('乙', TavernRole.user)]);
+
+    // A new text key and a new physical floor each make their own first pass.
+    source.passes.clear();
+    source.targetRole = TavernRole.character;
+    source.inputs.clear();
+    await source.edit(chat, source.target, '新乙');
+    await tester.pumpAndSettle();
+    expect(floor().html, tavernStoryHtml('新**命中**'));
+    expect(source.passes.where((id) => id != source.target), isEmpty);
+    expect(source.inputs.where((call) => call.$1 == '新乙'), [('新乙', TavernRole.character)]);
+    source.passes.clear();
+    final added = await source.sendOnly(chat, '新楼');
+    await tester.pumpAndSettle();
+    expect(canvas.entries.last.nodeId, added.nodeId);
+    expect(source.passes, [added.nodeId]);
   });
 
   testWidgets('with 整页画布 on, the story is the canvas, each message as shown', (tester) async {
