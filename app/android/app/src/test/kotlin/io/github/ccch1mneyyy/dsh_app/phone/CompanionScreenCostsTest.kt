@@ -32,7 +32,7 @@ class CompanionScreenCostsTest {
         context = RuntimeEnvironment.getApplication()
         prefs = context.getSharedPreferences("companion_screen", Context.MODE_PRIVATE)
         assertTrue(prefs.edit().clear().commit())
-        zone(12)
+        zone("GMT+12:00")
         reopen()
     }
 
@@ -41,7 +41,7 @@ class CompanionScreenCostsTest {
         assertTrue(prefs.edit().clear().commit())
     }
 
-    private fun zone(hours: Int) = TimeZone.setDefault(TimeZone.getTimeZone("GMT" + if (hours < 0) "-12:00" else "+12:00"))
+    private fun zone(id: String) = TimeZone.setDefault(TimeZone.getTimeZone(id))
     private fun reopen() { settings = open.newInstance(context) }
     private fun record(id: String, at: Long, amount: Double?) { cost.invoke(settings, id, at, amount) }
     private fun checkCost(estimated: Double, partial: Boolean) {
@@ -60,13 +60,13 @@ class CompanionScreenCostsTest {
         record("priced", at, 2.5)
         record("not-priced-yet", at, null)
         checkCost(2.5, true)
-        zone(-12)
+        zone("GMT-12:00")
         assertEquals(day.minusDays(1), LocalDate.now())
         checkCost(0.0, false)
         if (cold) reopen()
         record("other-day", at, 1.0)
         checkCost(1.0, false)
-        zone(12)
+        zone("GMT+12:00")
         checkCost(2.5, true)
         record("not-priced-yet", at, 0.75)
         record("not-priced-yet", at, 0.75)
@@ -78,32 +78,43 @@ class CompanionScreenCostsTest {
     @Test fun aRevisionOnAnotherDateUpdatesTheOriginalRequestOnly() {
         val at = System.currentTimeMillis()
         record("being-priced", at, null)
-        zone(-12)
+        zone("GMT-12:00")
         checkCost(0.0, false)
         record("new-day", at, 4.0)
         record("being-priced", at, 1.25)
         checkCost(4.0, false)
         reopen()
-        zone(12)
+        zone("GMT+12:00")
         checkCost(1.25, false)
-        zone(-12)
+        zone("GMT-12:00")
         checkCost(4.0, false)
     }
 
     @Test fun oldStoredCostsSurviveOpeningOnTheFollowingDate() {
-        zone(-12)
+        zone("GMT-12:00")
         val day = LocalDate.now()
         assertTrue(prefs.edit().putString("cost_day", day.toString())
             .putString("costs", """{"settled":3.5,"unknown":null}""").commit())
-        zone(12)
+        zone("GMT+12:00")
         assertEquals(day.plusDays(1), LocalDate.now())
         reopen()
         checkCost(0.0, false)
-        zone(-12)
+        zone("GMT-12:00")
         reopen()
         checkCost(3.5, true)
         record("unknown", System.currentTimeMillis(), 0.5)
         checkCost(4.0, false)
+    }
+
+    @Test fun aFirstLatePriceCanStillBeReadOnItsDispatchDate() {
+        val yesterday = LocalDate.now().minusDays(1)
+        val at = yesterday.atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        record("late-first-report", at, 1.75)
+        checkCost(0.0, false)
+        zone("GMT-12:00")
+        assertEquals(yesterday, LocalDate.now())
+        reopen()
+        checkCost(1.75, false)
     }
 
     @Test fun currentLegacyAmountsAndEmptyNewDaysStillReadNormally() {
@@ -114,7 +125,7 @@ class CompanionScreenCostsTest {
         val old = LocalDate.now().minusDays(20).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
         record("ancient", old, 50.0)
         checkCost(1.25, false)
-        zone(-12)
+        zone("GMT-12:00")
         checkCost(0.0, false)
     }
 }
