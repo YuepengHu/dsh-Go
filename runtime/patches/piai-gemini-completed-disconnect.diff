@@ -42,59 +42,93 @@
                          }
                      }
                  }
-@@ -15126,6 +15142,46 @@
-  * Copyright 2025 Google LLC
-  * SPDX-License-Identifier: Apache-2.0
-  */
-+// A candidate STOP ends its tokens. A later usage-only packet may still revise
-+// the bill, so keep reading until EOF or a confirmed between-event socket loss.
-+async function* completedTextGeneration(stream, signal) {
-+    let id, hasText = false, stopped = false, plain = true;
-+    try {
-+        for await (const chunk of stream) {
-+            if (plain) {
-+                if (chunk.responseId != null) {
-+                    plain = id === undefined || id === chunk.responseId;
-+                    id = chunk.responseId;
-+                }
-+                const candidates = chunk.candidates ?? [];
-+                if (chunk.promptFeedback?.blockReason) plain = false;
-+                if (!Array.isArray(candidates)) plain = false;
-+                else if (candidates.length === 0) {
-+                    if (!chunk.usageMetadata) plain = false;
-+                } else {
-+                    const candidate = candidates[0];
-+                    const content = candidate?.content;
-+                    if (candidates.length !== 1 || stopped || candidate?.index != null && candidate.index !== 0 ||
-+                        content?.role != null && content.role !== 'model' || candidate?.safetyRatings != null &&
-+                        (!Array.isArray(candidate.safetyRatings) || candidate.safetyRatings.some(rating => rating?.blocked))) plain = false;
-+                    const parts = content?.parts ?? [];
-+                    if (!Array.isArray(parts)) plain = false;
-+                    else for (const part of parts) {
-+                        if (typeof part?.text !== 'string' || Object.keys(part).some(key => key !== 'text')) plain = false;
-+                        else if (part.text.trim()) hasText = true;
-+                    }
-+                    if (candidate?.finishReason) {
-+                        stopped = candidate.finishReason === 'STOP';
-+                        if (!stopped) plain = false;
-+                    }
-+                }
+@@ -15767,6 +15783,49 @@
+     }
+     async generateContentStreamInternal(params) {
+         var _a, _b, _c, _d;
++        // A STOP ends candidate tokens. Keep consuming later usage snapshots. Read
++        // the original packet before conversion, which omits provider extensions.
++        let plain = shouldDisableAfc(params.config), id, hasText = false, stopped = false;
++        function observe(packet) {
++            if (!plain) return;
++            if (!packet || packet.error != null || packet.promptFeedback?.blockReason ||
++                packet.responseId != null && id !== undefined && id !== packet.responseId) {
++                plain = false;
++                return;
 +            }
-+            yield chunk;
++            if (packet.responseId != null) id = packet.responseId;
++            const candidates = packet.candidates ?? [];
++            if (Array.isArray(candidates) && candidates.length === 0) {
++                const metadata = ['usageMetadata', 'responseId', 'modelVersion', 'createTime', 'candidates'];
++                plain = !!packet.usageMetadata && Object.keys(packet).every(key => metadata.includes(key));
++                return;
++            }
++            const candidate = candidates[0];
++            const parts = candidate?.content?.parts ?? [];
++            const ratings = candidate?.safetyRatings ?? [];
++            if (!Array.isArray(candidates) || candidates.length !== 1 || !candidate || stopped ||
++                candidate.index != null && candidate.index !== 0 ||
++                candidate.content?.role != null && candidate.content.role !== 'model' ||
++                !Array.isArray(ratings) || ratings.some(rating => rating?.blocked) || !Array.isArray(parts)) {
++                plain = false;
++                return;
++            }
++            for (const part of parts) {
++                if (typeof part?.text !== 'string' || Object.keys(part).some(key =>
++                    key !== 'text' && !(key === 'thought' && part.thought === false))) {
++                    plain = false;
++                    return;
++                }
++                if (part.text.trim()) hasText = true;
++            }
++            if (candidate.finishReason) {
++                stopped = candidate.finishReason === 'STOP';
++                plain = stopped;
++            }
 +        }
-+    } catch (error) {
-+        if (!plain || !stopped || !hasText || signal?.aborted || !socketDisconnectsBetweenEvents.has(error)) throw error;
-+    }
-+}
- class Models extends BaseModule {
-     constructor(apiClient) {
-         super();
-@@ -15311,7 +15367,7 @@
-             this.maybeMoveToResponseJsonSchema(params);
-             if (shouldDisableAfc(params.config)) {
-                 const transformedParams = await this.processParamsMaybeAddMcpUsage(params);
--                return await this.generateContentStreamInternal(transformedParams);
-+                return completedTextGeneration(await this.generateContentStreamInternal(transformedParams), transformedParams.config?.abortSignal);
-             }
-             const incompatibleToolIndexes = findAfcIncompatibleToolIndexes(params);
-             if (incompatibleToolIndexes.length > 0) {
++        function completedBeforeDisconnect(error) {
++            return plain && stopped && hasText && !params.config?.abortSignal?.aborted && socketDisconnectsBetweenEvents.has(error);
++        }
+         let response;
+         let path = '';
+         let queryParams = {};
+@@ -15793,7 +15852,9 @@
+                             _c = apiResponse_1_1.value;
+                             _d = false;
+                             const chunk = _c;
+-                            const resp = generateContentResponseFromVertex((yield __await(chunk.json())), params);
++                            const packet = yield __await(chunk.json());
++                            observe(packet);
++                            const resp = generateContentResponseFromVertex(packet, params);
+                             resp['sdkHttpResponse'] = {
+                                 headers: chunk.headers,
+                             };
+@@ -15802,7 +15863,7 @@
+                             yield yield __await(typedResp);
+                         }
+                     }
+-                    catch (e_2_1) { e_2 = { error: e_2_1 }; }
++                    catch (e_2_1) { if (!completedBeforeDisconnect(e_2_1)) e_2 = { error: e_2_1 }; }
+                     finally {
+                         try {
+                             if (!_d && !_a && (_b = apiResponse_1.return)) yield __await(_b.call(apiResponse_1));
+@@ -15835,7 +15896,9 @@
+                             _c = apiResponse_2_1.value;
+                             _d = false;
+                             const chunk = _c;
+-                            const resp = generateContentResponseFromMldev((yield __await(chunk.json())), params);
++                            const packet = yield __await(chunk.json());
++                            observe(packet);
++                            const resp = generateContentResponseFromMldev(packet, params);
+                             resp['sdkHttpResponse'] = {
+                                 headers: chunk.headers,
+                             };
+@@ -15844,7 +15907,7 @@
+                             yield yield __await(typedResp);
+                         }
+                     }
+-                    catch (e_3_1) { e_3 = { error: e_3_1 }; }
++                    catch (e_3_1) { if (!completedBeforeDisconnect(e_3_1)) e_3 = { error: e_3_1 }; }
+                     finally {
+                         try {
+                             if (!_d && !_a && (_b = apiResponse_2.return)) yield __await(_b.call(apiResponse_2));
