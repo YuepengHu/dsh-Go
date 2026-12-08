@@ -247,9 +247,17 @@ final _readsStory = RegExp(
 );
 
 /// Whether [html] carries a script of its own, or an inline handler.
-bool tavernIslandHasScript(String html) => _script.hasMatch(html);
+bool tavernIslandHasScript(String html) => _script.hasMatch(html) && !_printedCodeOnly.hasMatch(html);
 
 final _script = RegExp(r'<script\b|\son[a-z]+\s*=', caseSensitive: false);
+
+// A plain code example can print onclick="..." as prose. This full-document
+// match only skips helper loading for text inside unadorned presentation tags.
+final _printedCodeOnly = RegExp(
+  r'^\s*<(div|p|pre|section|article)>\s*(?:<code>[^<]*</code>|<pre>\s*<code>[^<]*</code>\s*</pre>)'
+  r'\s*</\1>\s*$',
+  caseSensitive: false,
+);
 
 /// The page an island loads: [html] in the story's colours and size on a
 /// see-through ground, and a small script of ours (allowed by [nonce]) that
