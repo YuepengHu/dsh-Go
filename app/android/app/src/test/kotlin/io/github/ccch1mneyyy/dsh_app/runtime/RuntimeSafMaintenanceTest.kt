@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.runtime
 
 import io.github.ccch1mneyyy.dsh_app.files.saf.RootMaintenanceActiveException
+import io.github.ccch1mneyyy.dsh_app.files.saf.SafShareSaveException
 import io.github.ccch1mneyyy.dsh_app.files.saf.SafShareState
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -19,6 +20,7 @@ class RuntimeSafMaintenanceTest {
         cleanup: () -> Boolean = { true },
         persist: (Boolean) -> Boolean = { true },
         revoke: () -> Unit = {},
+        onEnabled: () -> Unit = {},
     ) {
         share.beginRootChange()
         try {
@@ -27,7 +29,7 @@ class RuntimeSafMaintenanceTest {
                     RuntimeRecoveryGate.check(RuntimeRecoveryGate.State(phase, process, safe, resetting),
                         mainProfileOnly = false, cleanup)
                 },
-                persist, revoke, changed = {},
+                persist, revoke, changed = {}, onEnabled = onEnabled,
             )
         } finally { share.endRootChange() }
     }
@@ -86,6 +88,7 @@ class RuntimeSafMaintenanceTest {
         change(share, false, RuntimeController.Phase.ERROR,
             cleanup = { throw AssertionError("disable must not require process cleanup") },
             revoke = { revoked++ },
+            onEnabled = { fail("disable must not clear pending starts") },
         )
         assertEquals(1, revoked)
         assertFalse(share.rootMaintenanceEnabled)
@@ -98,20 +101,51 @@ class RuntimeSafMaintenanceTest {
         recovery.request(RuntimeServiceRecovery.Snapshot(true, false), false)
         assertNotNull(recovery.optionsForStart(recreated = false))
         val share = SafShareState()
-        share.beginRootChange()
-        try {
-            share.setRootMaintenance(true, checkStopped = {
-                RuntimeRecoveryGate.check(RuntimeRecoveryGate.State(
-                    RuntimeController.Phase.INSTALLED, false, false, false,
-                ), mainProfileOnly = false) { true }
-                recovery.clear()
-            }, persist = { true }, revoke = {}, changed = {})
-        } finally { share.endRootChange() }
+        change(share, true, onEnabled = { recovery.clear() })
         assertNull(recovery.optionsForStart(recreated = false))
         assertFalse(recovery.canRecreate)
         change(share, false)
         assertNull(recovery.optionsForStart(recreated = true))
         share.requireRuntimeAvailable()
+    }
+
+    @Test fun failedMaintenanceCommitPreservesTheAcceptedStartAndRecoveryHint() {
+        val options = RuntimeServiceRecovery.Snapshot(true, false)
+        val published = mutableListOf<RuntimeServiceRecovery.Snapshot?>()
+        val recovery = RuntimeServiceRecovery(null) { published += it; true }
+        recovery.request(options, false)
+        val share = SafShareState()
+        assertThrows(SafShareSaveException::class.java) {
+            change(share, true, persist = { false }, onEnabled = { recovery.clear() })
+        }
+        assertEquals(options, recovery.optionsForStart(recreated = false))
+        assertEquals(options, recovery.optionsForStart(recreated = true))
+        assertEquals(listOf(options), published)
+        assertFalse(share.rootMaintenanceEnabled)
+        share.requireRuntimeAvailable()
+    }
+
+    @Test fun successfulCommitClearsRecoveryOutsideDocumentAccessBeforeReleasingAdmission() {
+        val recovery = RuntimeServiceRecovery(null) { true }
+        recovery.request(RuntimeServiceRecovery.Snapshot(false, true), false)
+        val share = SafShareState(workspace = true)
+        var committed = false
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            change(share, true, persist = { committed = it; true }, onEnabled = {
+                assertTrue(committed)
+                assertTrue(share.rootMaintenanceEnabled)
+                assertTrue(share.runtimeBlocked)
+                assertFalse(share.rootMaintenanceReady)
+                // A separate document caller can take access; this callback may take the runtime monitor.
+                val workspace = pool.submit<Int> { share.withAccess("workspace", { false }) { 9 } }
+                assertEquals(9, workspace.get(5, TimeUnit.SECONDS))
+                recovery.clear()
+            })
+            assertTrue(share.rootMaintenanceReady)
+            assertNull(recovery.optionsForStart(recreated = false))
+            assertFalse(recovery.canRecreate)
+        } finally { pool.shutdownNow() }
     }
 
     @Test fun theStopSweepRefusesConcurrentStartWithoutHoldingDocumentAccess() {

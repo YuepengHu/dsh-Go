@@ -25,12 +25,13 @@ class SafSharePrefs private constructor(private val app: Context) {
         changed = { notifyRootsChanged(app) },
     )
 
-    fun setRootMaintenance(enabled: Boolean, checkStopped: () -> Unit) = state.setRootMaintenance(
+    fun setRootMaintenance(enabled: Boolean, checkStopped: () -> Unit, onEnabled: () -> Unit) = state.setRootMaintenance(
         enabled,
         checkStopped = checkStopped,
         persist = { prefs.edit().putBoolean("safRootMaintenance", it).commit() },
         revoke = { revokeScopePermissions(app, "rootfs") },
         changed = {}, // RuntimeController publishes after releasing its admission barrier.
+        onEnabled = onEnabled,
     )
 
     companion object {

@@ -69,9 +69,13 @@ class SafShareState(workspace: Boolean = false, rootMaintenance: Boolean = false
         persist: (Boolean) -> Boolean,
         revoke: () -> Unit,
         changed: () -> Unit,
+        onEnabled: () -> Unit = {},
     ) {
         if (enabled) checkStopped()
         synchronized(access) { update("rootfs", enabled, persist, revoke, changed) }
+        // Only discard pending starts after a successful commit, without holding access.
+        // The caller keeps its root-change admission barrier until this callback returns.
+        if (enabled) onEnabled()
     }
 
     fun confirmRootStopped() = synchronized(access) {

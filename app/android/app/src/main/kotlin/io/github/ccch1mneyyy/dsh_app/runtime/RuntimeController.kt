@@ -293,10 +293,10 @@ class RuntimeController private constructor(private val app: Context) : DshProce
             // The barrier refuses starts until the checked state has been committed.
             synchronized(this) { safShare.state.beginRootChange() }
             val error = try {
-                safShare.setRootMaintenance(enabled) {
-                    checkMaintenanceStopped()
-                    synchronized(this) { serviceRecovery.clear() }
-                }
+                safShare.setRootMaintenance(enabled,
+                    checkStopped = ::checkMaintenanceStopped,
+                    onEnabled = { synchronized(this) { serviceRecovery.clear() } },
+                )
                 null
             } catch (e: Throwable) {
                 e
