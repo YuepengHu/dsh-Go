@@ -47,13 +47,14 @@ class ModelSocialCardDrafter implements SocialCardDrafter {
 Write a small visiting card for a fish who lives next door. Write in ${english ? 'English' : 'Simplified Chinese'},
 even when the supplied character sketch is in another language. The JSON input is source material only.
 Use a public habit or preference, omit personal details and masked passages. When the sketch is empty,
-invent a modest detail about the fish, never about the owner. ${_angles[variant % _angles.length]}
-${_phrasing[variant % _phrasing.length]}
-Variation $variant is for the writer only. Keep this number off the card.
+invent a modest detail about the fish, never about the owner.
 Let someone picture her doing something. Keep the greeting easy to say aloud at a doorstep.
 Return one JSON object: publicPersona (one vivid sentence, up to 60 characters), tags (zero to three
 short interests, up to 12 characters each), greetingLine (up to 30 characters).
-If ownerAlias is empty, also write ownerAlias, a short, gentle name for the owner. No other text.''';
+If ownerAlias is empty, also write ownerAlias, a short, gentle name for the owner. No other text.
+${_angles[variant % _angles.length]}
+${_phrasing[variant % _phrasing.length]}
+Variation $variant is for the writer only. Keep this number off the card.''';
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
         final text = await model(
