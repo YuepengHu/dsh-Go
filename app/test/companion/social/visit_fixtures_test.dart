@@ -3,7 +3,6 @@ import 'dart:io';
 
 import 'package:dsh_app/companion/social/diplomatic_runner.dart';
 import 'package:dsh_app/companion/social/social_card_drafter.dart';
-import 'package:dsh_app/companion/social/social_generation.dart';
 import 'package:dsh_app/companion/social/social_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -32,11 +31,16 @@ void main() {
       final prompts = <String>[];
       final inputs = <String>[];
       final replies = [item['draftReply'], dialogue, postcard];
-      final SocialModel model = ({required system, required input, required maxTokens, cancelled}) async {
+      Future<String> model({
+        required String system,
+        required String input,
+        required int maxTokens,
+        Future<void>? cancelled,
+      }) async {
         prompts.add(system);
         inputs.add(input);
         return jsonEncode(replies[prompts.length - 1]);
-      };
+      }
 
       final draft = await ModelSocialCardDrafter(
         model,
