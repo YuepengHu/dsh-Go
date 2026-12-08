@@ -368,7 +368,7 @@ void main() {
   }
 
   for (final side in ['host', 'screen']) {
-    testWidgets('a cold owner retries a damaged $side journal after its local reader closes', (tester) async {
+    test('a cold owner retries a damaged $side journal after its local reader closes', () async {
       final dir = Directory.systemTemp.createTempSync('local-journal-reader-');
       addTearDown(() => dir.deleteSync(recursive: true));
       final path = '${dir.path}/archive.sqlite';
@@ -378,15 +378,27 @@ void main() {
       final peer = sqlite3.open(journal.path, mode: OpenMode.readOnly);
       var peerClosed = false;
       final cold = _Fixture(path: path);
-      final owner = cold.owner;
+      final retries = <void Function()>[];
+      final owner = runZoned(() => cold.owner, zoneSpecification: ZoneSpecification(
+        createTimer: (self, parent, zone, delay, callback) {
+          final timer = parent.createTimer(zone, delay, callback);
+          if (delay == const Duration(seconds: 1) || delay == const Duration(seconds: 15)) {
+            retries.add(() {
+              timer.cancel();
+              zone.run(callback);
+            });
+          }
+          return timer;
+        },
+      ));
       try {
         expect(journal.existsSync(), isTrue);
         expect(cold.store.hasPendingHostChatUsage, isTrue);
-        await tester.pump(const Duration(seconds: 1));
+        retries.removeAt(0)();
         expect(journal.existsSync(), isTrue);
         peer.close();
         peerClosed = true;
-        await tester.pump(const Duration(seconds: 15));
+        retries.removeAt(0)();
         expect(journal.existsSync(), isFalse);
         expect(cold.store.hasPendingHostChatUsage, isFalse);
         final saved = dir.listSync().whereType<File>().where((file) =>
