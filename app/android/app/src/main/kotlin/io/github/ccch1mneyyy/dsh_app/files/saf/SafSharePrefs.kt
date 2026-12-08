@@ -91,8 +91,8 @@ class SafSharePrefs private constructor(private val app: Context) {
         }
 
         private fun openDirectory(path: String): ParcelFileDescriptor {
-            val fd = Os.open(path, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY or
-                OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0)
+            val fd = Os.open(path, OsConstants.O_RDONLY or SafLinuxFlags.directory(OsConstants.O_NOFOLLOW) or
+                OsConstants.O_NOFOLLOW or SafLinuxFlags.O_CLOEXEC, 0)
             return try { ParcelFileDescriptor.dup(fd) } finally { Os.close(fd) }
         }
 

@@ -5,10 +5,8 @@ import android.app.Activity
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.ApplicationInfo
-import android.provider.DocumentsContract
 import io.github.ccch1mneyyy.dsh_app.files.saf.RootMaintenanceActiveException
-import io.github.ccch1mneyyy.dsh_app.files.saf.SafSharePrefs
+import io.github.ccch1mneyyy.dsh_app.files.saf.SafDocumentsUi
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -134,7 +132,8 @@ class RuntimePlugin :
                 }
                 result.success(null)
             }
-            "install" -> {
+            "install" -> synchronized(controller) {
+                // Reserve the same monitor as maintenance before starting its foreground service.
                 if (controller.rootMaintenanceBlocksRuntime()) return result.error("root_maintenance_active", null, null)
                 // A second call must not end the running unpack's foreground service.
                 if (controller.phase == RuntimeController.Phase.INSTALLING) return result.error("install_busy", null, null)
@@ -219,7 +218,7 @@ class RuntimePlugin :
                 val scope = raw ?: "workspace"
                 if (scope != "workspace" && scope != "rootfs") {
                     result.error("saf_share_invalid", "unknown document scope", null)
-                } else result.success(openDocumentsUi(scope as String))
+                } else result.success(SafDocumentsUi.open(appContext, activity?.activity, scope as String))
             }
             "setDirectEngine" -> {
                 try {
@@ -279,24 +278,6 @@ class RuntimePlugin :
         is RootMaintenanceActiveException -> "root_maintenance_active"
         is RuntimeNotStoppedException -> "runtime_not_stopped"
         else -> fallback
-    }
-
-    private fun openDocumentsUi(scope: String): Boolean {
-        val authority = SafSharePrefs.authority(appContext)
-        val host = activity?.activity
-        fun launch(intent: Intent): Boolean = runCatching {
-            if (host != null) host.startActivity(intent)
-            else appContext.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }.isSuccess
-        val view = Intent(Intent.ACTION_VIEW).setDataAndType(
-            DocumentsContract.buildRootUri(authority, scope), DocumentsContract.Root.MIME_TYPE_ITEM,
-        )
-        val resolved = runCatching { view.resolveActivityInfo(appContext.packageManager, 0) }.getOrNull()
-        val system = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
-        if (resolved?.exported == true && resolved.applicationInfo.flags and system != 0 && launch(view)) return true
-        return launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).putExtra(
-            DocumentsContract.EXTRA_INITIAL_URI, DocumentsContract.buildDocumentUri(authority, "$scope:/"),
-        ))
     }
 
     /** The system's "ignore battery optimizations" dialog, else the closest settings page that opens. */
