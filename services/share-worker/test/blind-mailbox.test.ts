@@ -1,0 +1,210 @@
+import { createHash, generateKeyPairSync, sign } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import worker, { BlindMailbox, FishMailQuota } from '../src/index';
+import { canonicalJson } from '../src/fish-canonical';
+import { FakeLimiter, makeCtx, makeEnv } from './fakes';
+import { SqliteDoStorage } from './sqlite-do-storage';
+
+const ORIGIN = 'https://go.chimneys.ai';
+const START = 1800000000000;
+const FIVE_MIN = 300_000;
+const HOUR = 3_600_000;
+const WEEK = 7 * 86_400_000;
+
+function identity() {
+  const { publicKey, privateKey } = generateKeyPairSync('ed25519');
+  const signingKey = publicKey.export({ format: 'jwk' }).x!;
+  const id = createHash('sha256').update('dsh.fish.id.v1\n').update(Buffer.from(signingKey, 'base64url')).digest('hex').slice(0, 20);
+  const path = (action: string) => `/api/fish/v1/${id}/${action}`;
+  const signed = (method: string, action: string, body?: string, time = Date.now()) => {
+    const payload = ['dsh.fish.req.v1', method, path(action), time, createHash('sha256').update(body ?? '').digest('hex')].join('\n');
+    return new Request(ORIGIN + path(action), { method, body, headers: {
+      'X-Fish-Time': String(time), 'X-Fish-Key': signingKey, 'X-Fish-Sig': sign(null, Buffer.from(payload), privateKey).toString('base64url'),
+    } });
+  };
+  const unsigned = { schema: 'dsh.fish.card.v2', fishId: id, signingKey,
+    publicKey: generateKeyPairSync('x25519').publicKey.export({ format: 'jwk' }).x!, fishName: '汐🐟',
+    ownerAlias: '', publicPersona: '远游', greetingLine: '你好', tags: [], whaleIsland: null, updatedAtMs: START };
+  const card = { ...unsigned, signature: sign(null, Buffer.from(canonicalJson(unsigned)), privateKey).toString('base64url') };
+  return { id, path, signed, card };
+}
+
+class Storage extends SqliteDoStorage {
+  alarm: number | null = null;
+  // Synchronous KV shares the same SQLite transaction/rollback as SQL.
+  constructor() { super(); this.db.exec('CREATE TABLE kv (k TEXT PRIMARY KEY, v TEXT)'); }
+  readonly kv = {
+    get: (k: string) => {
+      const row = this.db.prepare('SELECT v FROM kv WHERE k=?').get(k);
+      return row ? JSON.parse(row.v as string) : undefined;
+    },
+    put: (k: string, v: unknown) => this.db.prepare('INSERT OR REPLACE INTO kv VALUES (?,?)').run(k, JSON.stringify(v)),
+    delete: (k: string) => this.db.prepare('DELETE FROM kv WHERE k=?').run(k),
+  };
+  async setAlarm(at: number) { this.alarm = at; }
+  async deleteAll() { this.db.exec('DELETE FROM kv'); }
+}
+
+function namespace<T extends BlindMailbox | FishMailQuota>(Type: new(s: DurableObjectState) => T) {
+  const objects = new Map<string, { object: T; storage: Storage }>();
+  function create(storage: Storage) { return new Type({ storage } as unknown as DurableObjectState); }
+  function entry(name: string) {
+    let item = objects.get(name);
+    if (!item) {
+      const storage = new Storage();
+      item = { object: create(storage), storage };
+      objects.set(name, item);
+    }
+    return item;
+  }
+  return {
+    binding: {
+      idFromName: (name: string) => name,
+      get: (id: string) => ({ fetch: (url: string, init?: RequestInit) => entry(id).object.fetch(new Request(url, init)) }),
+    } as unknown as DurableObjectNamespace,
+    entry, objects,
+    restart(name: string) { const item = entry(name); item.object = create(item.storage); },
+  };
+}
+
+function setup() {
+  const boxes = namespace(BlindMailbox), quotas = namespace(FishMailQuota), burst = new FakeLimiter();
+  const { env } = makeEnv({ BLIND_MAILBOX: boxes.binding, FISH_MAIL_QUOTA: quotas.binding, FISH_MAIL_LIMIT: burst });
+  const call = (req: Request) => worker.fetch(req, env, makeCtx().ctx);
+  const fish = identity();
+  const post = (body: Uint8Array, ip = '192.0.2.1', target = fish) => call(new Request(ORIGIN + target.path('mail'), {
+    method: 'POST', headers: { 'CF-Connecting-IP': ip }, body,
+  }));
+  const get = () => call(fish.signed('GET', 'mail'));
+  return { boxes, quotas, fish, post, call, get, burst };
+}
+
+async function expectError(r: Response, status: number, code: string) {
+  expect(r.status).toBe(status);
+  expect(await r.json()).toEqual({ error: code });
+}
+
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(START); });
+afterEach(() => vi.useRealTimers());
+
+describe('fish cards and blind mail', () => {
+  it('publishes the signed card, validates its author and withdraws it without touching mail', async () => {
+    const { fish, call, post, get, boxes } = setup();
+    const read = () => call(new Request(ORIGIN + fish.path('card')));
+    const put = (card: unknown) => call(fish.signed('PUT', 'card', JSON.stringify(card)));
+    await expectError(await read(), 404, 'not_found');
+    expect((await put(fish.card)).status).toBe(204);
+    const published = await read();
+    expect(await published.json()).toEqual(fish.card);
+    expect(published.headers.get('Cache-Control')).toBe('public, max-age=60');
+    await expectError(await put({ ...fish.card, fishName: '伪造' }), 401, 'bad_signature');
+    await expectError(await put(identity().card), 401, 'bad_signature');
+    expect((await post(Uint8Array.of(0, 255))).status).toBe(204);
+    boxes.restart(fish.id);
+    expect((await call(fish.signed('DELETE', 'card'))).status).toBe(204);
+    const hidden = await read();
+    expect(hidden.headers.get('Cache-Control')).toBe('public, max-age=60');
+    await expectError(hidden, 404, 'not_found');
+    expect((await (await get()).json()).frames[0].body).toBe('AP8');
+  });
+
+  it('binds the signed method, path, clock and exact body bytes before using the mailbox', async () => {
+    const { fish, call, boxes } = setup();
+    await expectError(await call(new Request(ORIGIN + fish.path('mail'))), 401, 'bad_signature');
+    const forged = fish.signed('PUT', 'card', JSON.stringify(fish.card));
+    forged.headers.set('X-Fish-Sig', Buffer.alloc(64).toString('base64url'));
+    await expectError(await call(forged), 401, 'bad_signature');
+    const wrongBody = fish.signed('PUT', 'card', JSON.stringify(fish.card));
+    await expectError(await call(new Request(wrongBody.url, {
+      method: 'PUT', headers: wrongBody.headers, body: ' ' + JSON.stringify(fish.card),
+    })), 401, 'bad_signature');
+    const get = fish.signed('GET', 'mail');
+    await expectError(await call(new Request(ORIGIN + fish.path('card'), { method: 'DELETE', headers: get.headers })), 401, 'bad_signature');
+    await expectError(await call(new Request(ORIGIN + identity().path('mail'), { headers: get.headers })), 401, 'bad_signature');
+    for (const time of [START - FIVE_MIN - 1, START + FIVE_MIN + 1]) {
+      await expectError(await call(fish.signed('GET', 'mail', undefined, time)), 401, 'stale_request');
+    }
+    expect(boxes.objects.size).toBe(0);
+  });
+
+  it('accepts just one concurrent mutation and remembers a future-dated signature for its entire valid life', async () => {
+    const { fish, call, boxes } = setup();
+    const time = START + FIVE_MIN;
+    const run = () => call(fish.signed('DELETE', 'card', undefined, time));
+    expect((await Promise.all([run(), run()])).map(r => r.status).sort()).toEqual([204, 401]);
+    boxes.restart(fish.id);
+    vi.setSystemTime(time + FIVE_MIN);
+    await boxes.entry(fish.id).object.alarm();
+    await expectError(await run(), 401, 'bad_signature');
+    vi.setSystemTime(time + FIVE_MIN + 1);
+    await boxes.entry(fish.id).object.alarm();
+    await expectError(await run(), 401, 'stale_request');
+    expect((await call(fish.signed('GET', 'mail', undefined, Date.now() - FIVE_MIN))).status).toBe(200);
+  });
+
+  it('holds at most 64 KiB of opaque frame bytes across simultaneous posts and deletes only acknowledged ids', async () => {
+    const { fish, post, call, get } = setup();
+    const bytes = new Uint8Array(8192).fill(255);
+    await expectError(await post(new Uint8Array(8193)), 413, 'too_large');
+    await expectError(await call(fish.signed('PUT', 'card', ' '.repeat(8193))), 413, 'too_large');
+    await expectError(await post(new Uint8Array()), 400, 'bad_request');
+    const attempts = await Promise.all(Array.from({ length: 9 }, () => post(bytes)));
+    expect(attempts.filter(r => r.status === 204)).toHaveLength(8);
+    await expectError(attempts.find(r => r.status === 413)!, 413, 'mailbox_full');
+    const received = await get();
+    expect(received.headers.get('Cache-Control')).toBe('no-store');
+    const { frames } = await received.json();
+    expect(frames).toHaveLength(8);
+    expect(new Set(frames.map(f => f.id)).size).toBe(8);
+    expect(frames.every(f => f.at === START && f.body === Buffer.from(bytes).toString('base64url'))).toBe(true);
+    await expectError(await call(fish.signed('POST', 'mail/ack', '{"ids":[0]}')), 400, 'bad_request');
+    const ack = fish.signed('POST', 'mail/ack', JSON.stringify({ ids: [frames[0].id, frames[0].id, 'unknown'] }));
+    expect((await call(ack)).status).toBe(204);
+    vi.setSystemTime(START + 1);
+    expect((await post(Uint8Array.of(42))).status).toBe(204);
+    const remaining = (await (await get()).json()).frames;
+    expect(remaining.map(f => f.id).slice(0, 7)).toEqual(frames.slice(1).map(f => f.id));
+    expect(remaining.at(-1)).toMatchObject({ at: START + 1, body: 'Kg' });
+  });
+
+  it('frees expired capacity on access and cleans abandoned frames at the scheduled alarm after eviction', async () => {
+    const { fish, post, boxes, get } = setup();
+    const bytes = new Uint8Array(8192);
+    for (let i = 0; i < 8; i++) await post(bytes);
+    const box = boxes.entry(fish.id);
+    expect(box.storage.alarm).toBe(START + WEEK);
+    vi.setSystemTime(START + WEEK - 1);
+    await expectError(await post(bytes), 413, 'mailbox_full');
+    vi.setSystemTime(START + WEEK);
+    boxes.restart(fish.id);
+    expect((await post(Uint8Array.of(1))).status).toBe(204);
+    expect((await (await get()).json()).frames).toEqual([{ id: expect.any(String), at: START + WEEK, body: 'AQ' }]);
+    vi.setSystemTime(START + 2 * WEEK);
+    await box.object.alarm();
+    expect((await (await get()).json()).frames).toEqual([]);
+  });
+
+  it('enforces both per-minute admission and a rolling per-client byte quota shared by all recipients', async () => {
+    const { burst, fish, post, quotas } = setup();
+    const fish2 = identity(), bytes = new Uint8Array(8192);
+    burst.allow = 0;
+    await expectError(await post(bytes), 429, 'rate_limited');
+    expect(quotas.objects.size).toBe(0);
+    burst.allow = Infinity;
+    for (let i = 0; i < 32; i++) {
+      vi.setSystemTime(START + i);
+      const res = await post(bytes, i % 2 ? '2001:db8::1' : '2001:db8::2', i % 2 ? fish : fish2);
+      expect(res.status).toBe(i < 16 ? 204 : 413); // Full-box attempts still reserve capacity.
+    }
+    expect(quotas.objects.size).toBe(1);
+    const name = [...quotas.objects.keys()][0]!;
+    quotas.restart(name);
+    vi.setSystemTime(START + HOUR - 1);
+    await expectError(await post(Uint8Array.of(1), '2001:db8::3', identity()), 429, 'rate_limited');
+    expect((await post(bytes, '2001:db8:0:1::1', identity())).status).toBe(204);
+    vi.setSystemTime(START + HOUR);
+    await quotas.entry(name).object.alarm();
+    expect((await post(bytes, '2001:db8::4', identity())).status).toBe(204);
+    await expectError(await post(Uint8Array.of(1), '2001:db8::4', identity()), 429, 'rate_limited');
+  });
+});
