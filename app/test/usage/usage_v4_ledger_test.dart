@@ -5,6 +5,27 @@ import 'package:dsh_app/usage/usage_v4_ledger.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final reopen in [false, true]) {
+    test('a recreated engine day adds its new counts after an eight-day jump (reopen: $reopen)', () {
+      final now = DateTime.utc(2026, 12, 1);
+      final later = now.add(const Duration(days: 8));
+      final date = usageV4Day(now);
+      Map<String, dynamic> row(int n) => {
+        'counts': List<int>.filled(13, 0)..[0] = n,
+        'values': List<int>.filled(10, 0),
+        'plugins': List<int>.filled(16, 0),
+      };
+      var ledger = UsageV4Ledger()..engineSnapshot(now, 'same-engine', {date: row(20)});
+      ledger.engineSnapshot(later, 'same-engine', {usageV4Day(later): row(0)});
+      if (reopen) ledger = UsageV4Ledger.decode(ledger.encode());
+      int total() => ledger.days[date]!.tokens[UsageTokenSource.engine]!.counts.first;
+      ledger.engineSnapshot(now, 'same-engine', {date: row(11)});
+      final first = total();
+      ledger.engineSnapshot(now, 'same-engine', {date: row(25)});
+      expect([first, total()], [31, 45]);
+    });
+  }
+
   group('cumulative engine rows', () {
     final midnight = DateTime.utc(2026, 12, 7, 16, 0, 0, 100);
     final justBefore = midnight.subtract(const Duration(milliseconds: 200));
