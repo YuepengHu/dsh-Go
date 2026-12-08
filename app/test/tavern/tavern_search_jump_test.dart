@@ -133,7 +133,7 @@ void main() {
       final page = platform.controller;
       expect(page.document, isNotEmpty);
 
-      Future<Map<String, dynamic>> replay({String? target, bool beforeDraw = false, List<String?>? commands}) async =>
+      Future<Map<String, dynamic>> replay({String? target, bool beforeDraw = false, List<Object?>? commands}) async =>
           (await tester.runAsync(() => page.replay(target: target, beforeDraw: beforeDraw, commands: commands)))!;
 
       Future<void> ready() async {
@@ -181,16 +181,38 @@ void main() {
           // render already on its way may land just after the smaller window
           // first showed the requested row. No second jump is sent to rescue it.
           final small = [...page.operations];
+          await _pickHit(tester, chat, 72);
+          await tester.tap(find.byKey(const ValueKey('tavern-chat-search-go')));
+          await _settle(tester);
+          final nearTail = tavern.selected.last.$1;
+          final centered = await replay(target: nearTail);
+          expect(centered['y'], 3286);
+          final recent = [...page.operations];
+
           await _pickHit(tester, chat, 3);
           await tester.tap(find.byKey(const ValueKey('tavern-chat-search-go')));
           await _settle(tester);
           final growing = page.operations
-              .skip(small.length)
+              .skip(recent.length)
               .whereType<String>()
               .where((cmd) => cmd.contains('dsh.render('));
           final after = await replay(target: target, commands: [...small, ...growing]);
           expect(after['rows'], 81);
           expect(after['visible'], isTrue, reason: 'The chosen row disappeared when the larger window landed');
+
+          // Opening the viewport can clamp the reader back to exactly the
+          // saved offset. The actual earlier scroll still belongs to the reader.
+          const resize = {'viewport': 1034};
+          const move = {'scroll': 3386};
+          final held = await replay(target: nearTail, commands: [...recent, resize, ...growing]);
+          expect(held['rows'], 81);
+          expect(held['y'], 4703, reason: 'An untouched selection stays centered');
+          final clamped = await replay(target: nearTail, commands: [...recent, move, resize]);
+          expect(clamped['y'], 3286, reason: 'The viewport clamps 3386 back to the saved number');
+          final reading = await replay(target: nearTail, commands: [...recent, move, resize, ...growing]);
+          expect(reading['y'], 4798, reason: 'The reader is following the bottom after their own scroll');
+          final expired = await replay(target: nearTail, commands: [...recent, {'wait': 1601}, move, resize, ...growing]);
+          expect(expired['y'], 4798, reason: 'The old selection has also expired');
         } else {
           page.receive(jumps.last);
         }

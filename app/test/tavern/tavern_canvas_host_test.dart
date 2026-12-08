@@ -24,6 +24,18 @@ String _canvas({bool noScripts = false}) => tavernCanvasDocument(
 );
 
 void main() {
+  test('a search highlight follows its physical message through a draw (under Node)', () async {
+    final dir = Directory.systemTemp.createTempSync('canvas-search-edit-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/page.html')..writeAsStringSync(_canvas(noScripts: true));
+    final result = await Process.run(
+      'node',
+      ['--test', 'test/tavern/support/canvas_search_jump_edits.mjs'],
+      environment: {'DSH_SEARCH_DOCUMENT': file.path},
+    );
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+  });
+
   test('the piece does what it says (under Node)', () async {
     final dir = Directory.systemTemp.createTempSync('dsh-canvas-host-');
     addTearDown(() => dir.deleteSync(recursive: true));
