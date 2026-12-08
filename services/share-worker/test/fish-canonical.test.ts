@@ -44,6 +44,13 @@ describe('fish card v2 shared vectors', () => {
     expect(await verifyFishCard(reSign({ ...card, extra: 'a'.repeat(8192) }), card.fishId)).toBe(false);
     expect(await verifyFishCard(reSign(card), '0'.repeat(20))).toBe(false);
   });
+  it('allows a shared value twice and rejects cycles and non-JSON leaves', () => {
+    const leaf = { b: 2, a: 1 };
+    expect(canonicalJson([leaf, leaf])).toBe('[{"a":1,"b":2},{"a":1,"b":2}]');
+    const cycle: unknown[] = [];
+    cycle.push({ parent: cycle });
+    for (const bad of [cycle, [undefined], { x: 1n }]) expect(() => canonicalJson(bad)).toThrow(TypeError);
+  });
   it('rejects numbers that cannot be represented as exact JSON integers', () => {
     for (const value of [0.5, NaN, Infinity, 2**53]) expect(() => canonicalJson({ value })).toThrow(TypeError);
   });
