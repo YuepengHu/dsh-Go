@@ -114,6 +114,10 @@ import '../speech/voice_call_page.dart' show openVoiceCall;
 import 'companion_voice_page.dart';
 import 'companion_stage.dart';
 import 'companion_tasks_page.dart';
+import '../../companion/social/social_models.dart';
+import 'social/porch_page.dart';
+import 'social/porch_sheets.dart';
+import 'social/postcard.dart';
 
 /// The person removed her pack: the one inside the app waits to be asked for.
 const _packRemovedKey = 'companion_pack_removed';
@@ -1795,11 +1799,46 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     if (mounted) _queueObserve();
   }
 
+  // ── 门廊: back from a visit ───────────────────────────────────────────────
+
+  /// The postcard of the trip she last told the owner about, and the words she
+  /// said: its pill shows only while those words are still on screen.
+  String? _homecomingId;
+  String? _homecomingLine;
+
+  void _welcomeHome(VisitPostcard postcard) {
+    _homecomingId = postcard.id;
+    _homecomingLine = postcard.report;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _say(postcard.report);
+      ref.read(companionSocialProvider.notifier).acknowledgeHomecoming();
+    });
+  }
+
+  void _openPostcard(String id) {
+    final postcard = ref.read(companionSocialProvider).postcards.where((p) => p.id == id).firstOrNull;
+    if (postcard == null) return;
+    final sheetContext = _themedContext ?? context;
+    unawaited(
+      showPostcardSheet(
+        sheetContext,
+        postcard: postcard,
+        onVisitIsland: (card) => openNeighborIsland(sheetContext, card),
+        onVisitBack: (neighbor) {
+          Navigator.of(sheetContext).pop();
+          unawaited(showVisitSendSheet(sheetContext, neighbor));
+        },
+      ),
+    );
+  }
+
   CompanionActivity get _activity {
     if (_asleep) return CompanionActivity.sleeping;
     if (_sending || (_running && _bubble == null)) return CompanionActivity.thinking;
     if (_running) return CompanionActivity.speaking;
     if (_focus.hasFocus || _voice.active) return CompanionActivity.listening;
+    if (ref.read(companionSocialProvider).outing != null) return CompanionActivity.away;
     return switch (_home) {
       'snack' => CompanionActivity.snacking,
       'play' => CompanionActivity.playing,
@@ -4358,6 +4397,13 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final navSpace = navShown ? CompanionSectionNav.height + 10 : 0.0;
     final appearance = ref.watch(companionAppearanceProvider);
     final roomSurfaces = DshSurfaces.of(context);
+    final social = ref.watch(companionSocialProvider);
+    if (social.homecoming case final postcard?
+        when showStage && _stageReady && _tab == _CompanionTab.room && _homecomingId != postcard.id) {
+      _welcomeHome(postcard);
+    }
+    final activity = _activity;
+    final awayAt = social.outing?.neighbor.card;
     final topBar = Row(
       children: [
         CompanionRoundButton(
@@ -4378,7 +4424,10 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
             child: _stageReady
                 ? CompanionNamePlate(
                     name: name,
-                    activity: _activity,
+                    activity: activity,
+                    status: activity == CompanionActivity.away && awayAt != null
+                        ? l10n.porchAwayStatus(awayAt.ownerAlias.trim().isEmpty ? awayAt.fishName : awayAt.ownerAlias)
+                        : null,
                     onTap: () => unawaited(_openAppearance()),
                   )
                 : const SizedBox.shrink(),
@@ -4534,6 +4583,15 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                             onPullBack: _openLog,
                           ),
                         ),
+                        if (_homecomingId case final id? when _bubble != null && _bubble == _homecomingLine)
+                          CompanionPill(
+                            icon: AppIcons.postcards,
+                            label: l10n.porchHomecomingOpen,
+                            onTap: () {
+                              _acted();
+                              _openPostcard(id);
+                            },
+                          ),
                         if (_bubble != null)
                           for (final result in _lookupResults)
                             CompanionPill(
@@ -4688,23 +4746,32 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     }
     final tabDuration = AppMotion.of(context, AppMotion.quick);
     final navDuration = AppMotion.of(context, AppMotion.standard);
+    final tabs = [
+      for (final tab in _CompanionTab.values)
+        if (tab != _CompanionTab.porch || social.ready) tab,
+    ];
     final sectionNav = CompanionSectionNav(
-      selected: _tab.index,
+      selected: max(0, tabs.indexOf(_tab)),
       overNativeView: _tab == _CompanionTab.room && showStage,
-      onSelect: (index) => _selectTab(_CompanionTab.values[index]),
+      onSelect: (index) => _selectTab(tabs[index]),
+      dots: {if (social.unread > 0) tabs.indexOf(_CompanionTab.porch)},
       items: [
-        (icon: AppIcons.home, activeIcon: null, label: l10n.companionTabRoom),
-        (
-          icon: AppIcons.bookmark,
-          activeIcon: AppIcons.bookmarkActive,
-          label: l10n.companionTabMemory,
-        ),
-        (icon: AppIcons.reminder, activeIcon: null, label: l10n.companionTabTasks),
-        (
-          icon: AppIcons.postLike,
-          activeIcon: AppIcons.postLikeActive,
-          label: l10n.companionTabHer,
-        ),
+        for (final tab in tabs)
+          switch (tab) {
+            _CompanionTab.room => (icon: AppIcons.home, activeIcon: null, label: l10n.companionTabRoom),
+            _CompanionTab.memory => (
+              icon: AppIcons.bookmark,
+              activeIcon: AppIcons.bookmarkActive,
+              label: l10n.companionTabMemory,
+            ),
+            _CompanionTab.tasks => (icon: AppIcons.reminder, activeIcon: null, label: l10n.companionTabTasks),
+            _CompanionTab.porch => (icon: AppIcons.porch, activeIcon: AppIcons.porchActive, label: l10n.porchTab),
+            _CompanionTab.her => (
+              icon: AppIcons.postLike,
+              activeIcon: AppIcons.postLikeActive,
+              label: l10n.companionTabHer,
+            ),
+          },
       ],
     );
     return Scaffold(
@@ -4776,6 +4843,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   final _visited = <_CompanionTab>{};
 
   Widget _sectionPage(BuildContext context, _CompanionTab tab) {
+    if (tab == _CompanionTab.porch) return PorchPage(herName: _name(context.l10n));
     if (tab == _CompanionTab.her) {
       final l10n = context.l10n;
       final groups = _panel(l10n, (action, {stage = false}) {
@@ -4819,8 +4887,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   }
 }
 
-/// The pages of the 伙伴小屋 section, in the order of its bar.
-enum _CompanionTab { room, memory, tasks, her }
+/// The pages of the 伙伴小屋 section, in the order of its bar. 门廊 only
+/// once this phone's social side is up.
+enum _CompanionTab { room, memory, tasks, porch, her }
 
 /// The original Page's real pickers, captured for one submitted turn. An
 /// unrelated route or lifecycle exit retires it even if the room returns.
