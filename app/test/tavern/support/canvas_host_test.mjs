@@ -398,9 +398,10 @@ test('a copied menu button has its own action while the original keeps its tray 
   const made = dom(w);
   w.hostAnchors();
   const host = made[0];
+  const changed = () => observers[0].fn([{ type: 'childList', target: host }]);
   const original = button('名单');
   host.found = [original];
-  observers[0].fn();
+  changed();
   const originalId = posts.at(-1).buttons[0].id;
 
   // cloneNode(true) copies attributes, including a host-written data attribute.
@@ -410,7 +411,7 @@ test('a copied menu button has its own action while the original keeps its tray 
   w.press(originalId); // The new DOM order precedes the observer notification.
   assert.deepEqual([original.clicks, copy.clicks], [1, 0]);
 
-  observers[0].fn();
+  changed();
   const [copyEntry, originalEntry] = posts.at(-1).buttons;
   assert.equal(originalEntry.id, originalId);
   assert.notEqual(copyEntry.id, originalId);
@@ -419,11 +420,11 @@ test('a copied menu button has its own action while the original keeps its tray 
 
   host.found = [copy];
   w.press(originalId);
-  observers[0].fn();
+  changed();
   assert.deepEqual(posts.at(-1).buttons, [copyEntry]);
   assert.deepEqual([original.clicks, copy.clicks], [1, 1]);
 
   host.found = [original, copy];
-  observers[0].fn();
+  changed();
   assert.deepEqual(posts.at(-1).buttons, [originalEntry, copyEntry]);
 });
