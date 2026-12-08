@@ -102,7 +102,7 @@ internal class NoticeInbox(
         val wall = wallMs()
         return entries.values.map {
             val age = (elapsed - it.queuedElapsedMs).coerceAtLeast(0L)
-            mapOf("pkg" to it.pkg, "key" to it.key, "atMs" to wall - age)
+            mapOf("pkg" to it.pkg, "key" to it.key, "atMs" to wall - age, "queuedElapsedMs" to it.queuedElapsedMs)
         }
     }
 

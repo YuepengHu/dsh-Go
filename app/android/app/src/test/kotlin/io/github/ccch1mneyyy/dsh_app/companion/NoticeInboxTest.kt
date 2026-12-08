@@ -106,7 +106,9 @@ class NoticeInboxTest {
         inbox.add("chat", "key", elapsed(), publishedBeforeClockCorrection + 1L, "follow-up")
         val wallBefore = System.currentTimeMillis()
         val ticksBefore = elapsed()
-        val projected = inbox.pending().single()["atMs"] as Long
+        val pending = inbox.pending().single()
+        assertEquals(firstArrival, pending["queuedElapsedMs"])
+        val projected = pending["atMs"] as Long
         val ticksAfter = elapsed()
         val wallAfter = System.currentTimeMillis()
         val earliest = wallBefore - (ticksAfter - firstArrival)

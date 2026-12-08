@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:ffi';
-import 'dart:io';
 
 import 'package:dsh_app/companion/companion_elapsed_clock.dart';
 import 'package:dsh_app/companion/companion_notice_triage.dart';
@@ -92,5 +91,56 @@ void main() {
         messenger.setMockMethodCallHandler(_PendingChannel.wire, null);
       }
     }, skip: !CompanionBootTimeClock.supportsAbi(Abi.current()) ? 'Requires native Android/Linux BOOTTIME' : false);
+  }
+
+  for (final sample in [
+    (name: 'long reply after rollback', stamp: 1000, elapsed: 36_000, wallDelay: -3_600_000, age: 1_000, ready: true),
+    (name: 'one millisecond before ready', stamp: 1000, elapsed: 20_999, wallDelay: 0, age: 2_000, ready: false),
+    (name: 'exactly ready', stamp: 1000, elapsed: 21_000, wallDelay: 0, age: 2_000, ready: true),
+    (name: 'older native reply', stamp: null, elapsed: 2000, wallDelay: 0, age: 21_000, ready: true),
+    (name: 'elapsed clock unavailable', stamp: 1000, elapsed: -1, wallDelay: 0, age: 21_000, ready: true),
+    (name: 'elapsed origin in the future', stamp: 9000, elapsed: 2000, wallDelay: 0, age: 1000, ready: false),
+  ]) {
+    test('notices keep their first-arrival window with ${sample.name}', () async {
+      final channel = _PendingChannel();
+      final model = _Counter();
+      var wall = DateTime(2026, 12, 9);
+      final published = wall.subtract(Duration(milliseconds: sample.age));
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      var firstRead = true;
+      messenger.setMockMethodCallHandler(_PendingChannel.wire, (call) async {
+        final at = wall.millisecondsSinceEpoch - sample.age;
+        if (firstRead) {
+          firstRead = false;
+          wall = wall.add(Duration(milliseconds: sample.wallDelay));
+        }
+        return [
+          if (channel.inbox.isNotEmpty)
+            {'pkg': 'a', 'key': 'key', 'atMs': at, if (sample.stamp != null) 'queuedElapsedMs': sample.stamp},
+        ];
+      });
+      final triage = CompanionNoticeTriage(
+        channel: channel,
+        rate: CompanionNoticeRate(sqlite3.openInMemory()),
+        model: model,
+        deliver: (_) {},
+        onFailure: (_) {},
+        now: () => wall,
+        elapsedMilliseconds: () => sample.elapsed,
+      );
+      try {
+        channel.post('a', 'key', published, '消息');
+        triage.start();
+        await pumpEventQueue();
+        expect(model.calls, sample.ready ? ['key'] : isEmpty);
+        triage.wake();
+        await pumpEventQueue();
+        expect(model.calls, sample.ready ? ['key'] : isEmpty);
+      } finally {
+        await triage.close();
+        await channel.events.close();
+        messenger.setMockMethodCallHandler(_PendingChannel.wire, null);
+      }
+    });
   }
 }
