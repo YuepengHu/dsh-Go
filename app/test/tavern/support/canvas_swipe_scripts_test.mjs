@@ -25,7 +25,7 @@ function documentFor(execute) {
   function element(tag) {
     const attrs = new Map();
     const e = {tag, children:[], className:'', dataset:{}, style:{}, textContent:'',
-      classList:{contains:c => e.className.split(' ').includes(c), add(){}, remove(){}},
+      classList:{contains:c => e.className.split(' ').includes(c), add(){}, remove(){}, toggle(){}},
       setAttribute(k,v){attrs.set(k,String(v));}, getAttribute:k => attrs.get(k) ?? null,
       hasAttribute:k => attrs.has(k), get attributes(){return Array.from(attrs, ([name,value])=>({name,value}));},
       addEventListener(){}, getBoundingClientRect:()=>({top:0,bottom:50,height:50}),
@@ -55,8 +55,8 @@ function documentFor(execute) {
       querySelector(s){return this.querySelectorAll(s)[0] || null;},
       set innerHTML(value){
         while(this.lastElementChild)this.lastElementChild.remove();
-        for(const match of value.matchAll(/<script>([\s\S]*?)<\/script>/g)){
-          const s=element('script');s.text=match[1];this.appendChild(s);
+        for(const match of value.matchAll(/<script(?: type="([^"]*)")?>([\s\S]*?)<\/script>/g)){
+          const s=element('script');if(match[1])s.setAttribute('type',match[1]);s.text=match[2];this.appendChild(s);
         }
       }
     };
@@ -74,7 +74,8 @@ function page(mixed = false) {
     DshTavern:{postMessage(s){const r=JSON.parse(s);if(r.method==='snapshot')pending.push(r.id);}}};
   w.window=w;vm.createContext(w);vm.runInContext(body,w);
   function entry(node,label,mesid) {
-    const js=label?`<script>journal.push([${JSON.stringify(label)},getChatMessages(getCurrentMessageId())[0].data.author]);</script>`:'';
+    const js=label==='json'?'<script type="application/json">{"album":[]}</script>':
+      label?`<script>journal.push([${JSON.stringify(label)},getChatMessages(getCurrentMessageId())[0].data.author]);</script>`:'';
     return {mesid,node,name:'Writer',user:false,system:false,html:'Same words'+js};
   }
   function draw(node,label,before,after) {
@@ -101,7 +102,7 @@ function page(mixed = false) {
     assert.equal(pending.length,1);
     w.dsh.answer({id:pending.shift(),ok:false,error:{code:'unavailable',message:'Read unavailable'}});
   }
-  return {pending,journal,draw,answer,cache,initial,reject};
+  return {pending,journal,draw,answer,cache,initial,reject,redraw:id=>w.renderOneMessage(id)};
 }
 
 test('a newly drawn sibling waits for its selected data and starts once',async()=>{
@@ -162,5 +163,17 @@ test('retiring the unresolved sibling lets an already queued later row run',asyn
   p.draw('A',null,'first','last');await tick();
   assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['last','T']]);
   p.answer('A',2);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['last','T']]);
+});
+
+test('redrawing the same pending physical row keeps its place before later scripts',async()=>{
+  const p=page(true);await p.initial();p.draw('B','center','first','last');await tick();
+  p.redraw(1);await tick();p.answer('B',2);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['center','B'],['last','T']]);
+});
+
+test('an inert data tag on an alternate needs no extra snapshot',async()=>{
+  const p=page(true);await p.initial();p.draw('B','json','first','last');await tick();
+  assert.deepEqual(p.pending,[]);
   assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['last','T']]);
 });
