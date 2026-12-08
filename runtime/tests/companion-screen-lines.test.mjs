@@ -744,8 +744,11 @@ test('a restored legacy direction accepts only its first visible words and keeps
   const matching = screenEvents(agent.session).filter(event => event.data.message.id === marker.id);
   assert.deepEqual(matching.map(event => event.data.message.content[0].text), [marker.text, words]);
   await f.send(agent, '刚才说了什么？');
-  const sent = JSON.stringify(f.requests.at(-1).body.messages);
-  assert(sent.includes(words));
+  const outgoing = f.requests.at(-1).body.messages;
+  const spoken = outgoing.filter(message => message.role === 'assistant')
+    .flatMap(message => message.content.map(part => part.text));
+  assert.deepEqual(spoken.filter(text => text === words || text === seen.text), [words, seen.text]);
+  const sent = JSON.stringify(outgoing);
   assert(!sent.includes(marker.text));
   assert(!sent.includes(changed));
 });
