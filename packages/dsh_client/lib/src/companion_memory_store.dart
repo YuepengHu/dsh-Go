@@ -789,7 +789,7 @@ class CompanionMemoryStore {
             position: position, replay: replay, valid: () => verified));
       }
     }
-    var useTableOrder = false;
+    var keepSlots = false;
     if (unreadable != null) {
       // A readable key can still locate the live callback when its payload is invalid.
       candidates.removeWhere((receipt) => !receipt.valid() && (tracked || receipt.message != throughId));
@@ -797,7 +797,17 @@ class CompanionMemoryStore {
     final recorded = candidates.where((receipt) => receipt.sequence != null).toList();
     // The first upgraded writer numbers new inserts only. All older receipts
     // precede those inserts and still need the legacy merge across tables.
-    if (unreadable == null) candidates.removeWhere((receipt) => receipt.sequence != null);
+    if (unreadable == null) {
+      if (throughId != null && recorded.isNotEmpty && recorded.length < candidates.length) {
+        final anchors = candidates.where((receipt) =>
+            receipt.message == throughId && receipt.valid() && receipt.pendingTime() != null).toList();
+        // A stale legacy copy must not stop a live callback before its numbered confirmation.
+        if (anchors.any((receipt) => receipt.sequence != null)) {
+          callbackPositions = anchors.map((receipt) => receipt.position).toSet();
+        }
+      }
+      candidates.removeWhere((receipt) => receipt.sequence != null);
+    }
     final legacyAcrossTables = candidates.isNotEmpty && candidates.first.table != candidates.last.table;
     if (unreadable != null || legacyAcrossTables) {
       // On a healthy read, keep invalid copies available for ordinary cleanup.
@@ -824,7 +834,7 @@ class CompanionMemoryStore {
             final at = receipt.pendingTime();
             if (at != null) pending[receipt.position] = at;
           }
-          if (liveCopies != null && liveCopies.isNotEmpty) {
+          if (callbackPositions == null && liveCopies != null && liveCopies.isNotEmpty) {
             final anchors = liveCopies.map((receipt) => receipt.position).where(pending.containsKey).toSet();
             if (anchors.isEmpty) {
               anchors.add(liveCopies.first.position);
@@ -849,10 +859,9 @@ class CompanionMemoryStore {
             return byTime != 0 ? byTime : a.position.compareTo(b.position);
           });
         }
-        useTableOrder = true;
+        keepSlots = unreadable != null;
       }
     }
-    final keepSlots = useTableOrder && unreadable != null;
     if (!keepSlots) recorded.sort((a, b) => a.sequence!.compareTo(b.sequence!));
     final ordered = (keepSlots ? candidates :
         candidates.where((receipt) => receipt.sequence == null).followedBy(recorded)).iterator;
