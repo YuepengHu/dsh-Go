@@ -25,6 +25,7 @@ import 'package:dsh_app/companion/companion_pack.dart';
 import 'package:dsh_app/companion/companion_public_lookup.dart';
 import 'package:dsh_app/companion/companion_screen_observer.dart';
 import 'package:dsh_app/companion/companion_screen_pace.dart';
+import 'package:dsh_app/companion/companion_session_tools.dart';
 import 'package:dsh_app/companion/companion_signal_consent.dart';
 import 'package:dsh_app/companion/companion_signals.dart';
 import 'package:dsh_app/companion/companion_state.dart';
@@ -6991,7 +6992,8 @@ void main() {
   for (final testCase in [
     (name: 'unchanged clock', initialAge: 30000, shift: 0, keep: true),
     (name: 'clock moved backwards across midnight', initialAge: 30000, shift: -86400000, keep: true),
-    (name: 'one millisecond left after a forward clock correction', initialAge: 604759999, shift: 86400000, keep: true),
+    (name: 'one millisecond before the published deadline', initialAge: 604759999, shift: 0, keep: true),
+    (name: 'a forward correction crosses the published deadline', initialAge: 604759999, shift: 86400000, keep: null),
     (name: 'exactly seven days after a backwards correction', initialAge: 604760000, shift: -86400000, keep: false),
     (name: 'over seven days after a backwards correction', initialAge: 604760001, shift: -86400000, keep: false),
     (name: 'clear', initialAge: 30000, shift: -86400000, keep: false),
@@ -7046,21 +7048,59 @@ void main() {
         expect(inbox.judged, cancelled ? 0 : 1);
         final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => wall);
         try {
-          for (final store in [visit.memory.store, cold]) {
+          const summary = '周五有包裹要领。';
+          final readers = [visit.memory.store, cold];
+          Future<void> expectVisible(bool visible) async {
+            for (final store in readers) {
+              final context = selectMemoryContext(
+                store.memoryRetrievalCandidates(characterId: null, input: summary),
+                input: summary, nowMs: wall, controlRevision: store.archive['control_revision']! as int,
+              );
+              expect(context.block.contains(summary), visible);
+              final tool = companionRecentNoticesTool(
+                notices: inbox, readSummaries: store.noticeMemories, isCurrent: () => true,
+                now: () => DateTime.fromMillisecondsSinceEpoch(wall),
+              );
+              final result = await tool.execute(
+                CompanionAgentToolCall(id: 'count', name: tool.definition.name, input: const {}),
+              );
+              expect(result.isError, isFalse);
+              expect((jsonDecode(result.content) as Map)['retainedSummaryCount'], visible ? 1 : 0);
+            }
+          }
+          for (final store in readers) {
             final rows = store.noticeMemories();
             final summaries = rows.where((row) => row['id'] != sibling['id']).toList();
-            expect(summaries, hasLength(testCase.keep ? 1 : 0));
+            if (testCase.keep == null) {
+              // The wall deadline has passed. An archived management row may still exist.
+              expect(summaries.length, lessThanOrEqualTo(1));
+            } else {
+              expect(summaries, hasLength(testCase.keep == true ? 1 : 0));
+            }
             if (testCase.name == 'clear') expect(rows, isEmpty);
-            if (!testCase.keep) continue;
+            if (summaries.isEmpty) {
+              continue;
+            }
             final row = summaries.single;
-            expect(row['text'], '周五有包裹要领。');
+            expect(row['text'], summary);
             expect(row['source_at_ms'], posted);
             expect((row['source']! as Map)['observed_at_ms'], posted);
             expect(rows.first['id'], posted > siblingAt ? row['id'] : sibling['id']);
-            final expires = wall + week - testCase.initialAge - transit;
+            final expires = posted + week;
             expect(row['expires_at_ms'], expires);
             expect(isMemoryContextEligible(row, nowMs: expires - 1), isTrue);
             expect(isMemoryContextEligible(row, nowMs: expires), isFalse);
+          }
+          if (!cancelled) {
+            await expectVisible(testCase.keep == true);
+          }
+          if (testCase.name == 'one millisecond before the published deadline') {
+            elapsed++;
+            wall++;
+            await expectVisible(false);
+            for (final store in readers) {
+              expect(store.noticeMemories().map((row) => row['text']), contains(summary));
+            }
           }
         } finally {
           cold.close();
@@ -7115,7 +7155,7 @@ void main() {
           final selected = sample.index == 0 ? oldAt : newAt;
           expect(rows.single['source_at_ms'], selected);
           expect((rows.single['source']! as Map)['observed_at_ms'], selected);
-          expect(rows.single['expires_at_ms'], selected + sample.shift + week);
+          expect(rows.single['expires_at_ms'], selected + week);
         }
       } finally {
         if (!resume.isCompleted) resume.complete();
