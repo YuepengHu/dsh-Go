@@ -313,6 +313,47 @@ for (const refusePrevious of [false, true]) {
   });
 }
 
+test('an old working-preset reply keeps the newer current version for a reopened edit', async () => {
+  const { w, calls } = page({ working: true });
+  const st = w.SillyTavern;
+  const first = w.res.preset;
+  let current = first;
+  let release;
+  let arrived;
+  const written = new Promise((resolve) => { arrived = resolve; });
+  w.call = async (method, params) => {
+    assert.equal(method, 'replacePreset');
+    calls.push([method, params]);
+    if (params.expectedVersion !== current.version) throw new Error('changed meanwhile');
+    const result = { ...first, raw: params.raw, version: calls.length === 1 ? 'a2' : 'a4' };
+    current = result;
+    if (calls.length === 1) {
+      await new Promise((resolve) => { release = resolve; arrived(); });
+    }
+    return result;
+  };
+
+  st.chatCompletionSettings.temperature = 0.8;
+  st.saveSettingsDebounced();
+  await written;
+  w.res.preset = { ...first, source: { loadedPresetId: 'p2', working: true }, version: 'b1' };
+  st.chatCompletionSettings.temperature = 0.9;
+  st.saveSettingsDebounced();
+  w.res.preset = current;
+  extra(st.chatCompletionSettings).enabled = false;
+  st.saveSettingsDebounced();
+
+  current = { ...current, raw: { ...current.raw, top_p: 0.6 }, version: 'a3' };
+  w.res.preset = current;
+  release();
+  await wait(400);
+
+  assert.deepEqual(calls.map(([, params]) => params.expectedVersion), ['v1', 'a3']);
+  assert.equal(current.raw.temperature, 0.8);
+  assert.equal(current.raw.top_p, 0.6);
+  assert.equal(extra(current.raw).enabled, false);
+});
+
 test('an edit due while a write is out: written after it, against what it wrote', async () => {
   // The first write is out from 300 ms to 900; the second edit is due at 650.
   const { w, calls } = page({ slow: 600 });
