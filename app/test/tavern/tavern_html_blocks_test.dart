@@ -7,6 +7,7 @@ void main() {
     for (final panel in [
       '<div title="Example <textarea> here">panel</div>',
       '<div><story-状态 title="Example <textarea>">panel</story-状态></div>',
+      '<div><story-状态\n\n hidden title="Example <textarea>">panel</story-状态></div>',
       "<div title='Example > <pre> here'>panel</div>",
       '<div title="Example\n\n<textarea> here">panel</div>',
     ]) {

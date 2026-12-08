@@ -105,8 +105,18 @@ bool tavernIsFrontend(String code) => code.contains('html>') || code.contains('<
 // Blank lines separate prose. Consume complete tags so examples in quoted
 // attributes cannot start or end a preformatted block.
 final _blankLine = RegExp(r'\n[ \t]*\n');
+// Accept ordinary attribute syntax across paragraph breaks. Within one
+// paragraph HTML also admits unusual names; quoted values may contain blanks.
+const _tagNameChars = r'''[^ \t\n\f\r/'"<>]''';
+const _tagWithinParagraph = '[a-z]$_tagNameChars*'
+    r'''(?=[ \t\n\f\r/>])(?:[^<>"'\n]|\n(?![ \t]*\n)|"[^"]*"|'[^']*')*''';
+const _multilineName = '[a-z](?:(?=$_tagNameChars*[-:])$_tagNameChars*|[a-z0-9]*)';
+const _attrName = r'''[@#]?[a-z_:\u0080-\uffff][^ \t\n\f\r/'"=<>`]*''';
+const _attrValue = r'''(?:"[^"]*"|'[^']*'|[^ \t\n\f\r"'=<>`]+)''';
+const _multilineTag = '$_multilineName(?:\\s+$_attrName(?:\\s*=\\s*$_attrValue)?)*\\s*/?';
 final _blockToken = RegExp(
-  r'''(\n[ \t]*\n)|<!--|<(/?)([a-z][^ \t\n\f\r/'"<>]*)(?=[ \t\n\f\r/>])(?:[^<>"']|"[^"]*"|'[^']*')*>''',
+  r'''(\n[ \t]*\n)|<!--|<(/?)''' '(?=([a-z]$_tagNameChars*))'
+  '(?:$_tagWithinParagraph|$_multilineTag)>',
   caseSensitive: false,
 );
 final _blockTextEnd = {
