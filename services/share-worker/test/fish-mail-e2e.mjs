@@ -28,7 +28,7 @@ async function fixture(t, failure) {
     }
     return paths;
   }
-  let injected = false;
+  let injected = false, pendingCommit;
   const server = createServer(async (request, response) => {
     const path = new URL(request.url, 'http://localhost').pathname;
     const match = /^\/api\/fish\/v1\/([a-f0-9]{20})\/(card|mail|mail\/ack)$/.exec(path);
@@ -67,8 +67,10 @@ async function fixture(t, failure) {
         const files = await recoveryFiles();
         if (files.length === 1) {
           const file = files[0];
-          const saved = JSON.parse(await readFile(file, 'utf8'));
+          const bytes = await readFile(file);
+          const saved = JSON.parse(bytes.toString('utf8'));
           savedBeforePut.push({
+            digest: createHash('sha256').update(bytes).digest('hex'),
             complete: saved.version === 1 && saved.origin === origin
               && saved.identities.length === 2
               && saved.identities.every(identity => Buffer.from(identity.seed, 'base64url').length === 32)
@@ -79,7 +81,14 @@ async function fixture(t, failure) {
         } else {
           savedBeforePut.push({ complete: false });
         }
-        cards.set(fishId, JSON.parse(body));
+        const commit = () => cards.set(fishId, JSON.parse(body));
+        if (failure === 'late-put' && !injected) {
+          injected = true;
+          pendingCommit = commit;
+          response.destroy();
+          return;
+        }
+        commit();
         if (failure === 'lost-put-response' && !injected) {
           injected = true;
           response.destroy();
@@ -102,6 +111,13 @@ async function fixture(t, failure) {
 
     const frames = mail.get(fishId) ?? [];
     if (method === 'POST' && action === 'mail') {
+      if (failure === 'late-mail' && !injected) {
+        injected = true;
+        pendingCommit = () => mail.set(fishId, [...(mail.get(fishId) ?? []),
+          { id: randomUUID(), at: Date.now(), body: body.toString('base64url') }]);
+        response.destroy();
+        return;
+      }
       frames.push({ id: randomUUID(), at: Date.now(), body: body.toString('base64url') });
       mail.set(fishId, frames);
       reply(204);
@@ -142,6 +158,7 @@ async function fixture(t, failure) {
   return {
     cards, mail, requests, temporary, origin, savedBeforePut, recoveryFiles, run,
     get injected() { return injected; },
+    commitPending() { assert(pendingCommit); pendingCommit(); pendingCommit = undefined; },
     restore() { failure = null; },
     frameCount() { return [...mail.values()].reduce((count, frames) => count + frames.length, 0); },
   };
@@ -170,6 +187,36 @@ test('cleans delivered mail when the business-stage inbox read fails', async t =
   const result = await exercise(t, 'read-after-send');
   assert.match(result.stderr, /GET mail expected 200, got 503/);
 });
+
+for (const failure of ['late-put', 'late-mail']) {
+  test(`retains original credentials when ${failure} commits after the first cleanup`, async t => {
+    const state = await fixture(t, failure);
+    const failed = await state.run();
+    assert(state.injected, failed.stderr);
+    assert.notEqual(failed.code, 0);
+    assert.equal(state.cards.size, 0);
+    assert.equal(state.frameCount(), 0);
+    const ids = [...new Set(state.requests.map(request => request.fishId))].sort();
+    const files = await state.recoveryFiles();
+    // The accepted server task finishes only after the process saw empty
+    // mailboxes / missing cards and exited. Closing its socket cannot undo it.
+    state.commitPending();
+    assert.equal(state.cards.size + state.frameCount(), 1);
+    assert.equal(files.length, 1, 'an unconfirmed write must keep its original recovery file');
+    const digest = createHash('sha256').update(await readFile(files[0])).digest('hex');
+    assert.equal(digest, state.savedBeforePut[0].digest, 'preserve the recovery bytes without rewriting them');
+    const countBefore = state.requests.length;
+    const recovered = await state.run(['--cleanup', files[0]]);
+    assert.equal(recovered.code, 0, recovered.stderr);
+    assert.equal(state.cards.size, 0);
+    assert.equal(state.frameCount(), 0);
+    assert.deepEqual(await state.recoveryFiles(), []);
+    const cleanup = state.requests.slice(countBefore);
+    assert.deepEqual([...new Set(cleanup.map(request => request.fishId))].sort(), ids);
+    assert(!cleanup.some(request => request.method === 'PUT'
+      || (request.method === 'POST' && request.action === 'mail')));
+  });
+}
 
 test('retains credentials after persistent failure and recovers the same fish in another process', async t => {
   const state = await fixture(t, 'cleanup-unavailable');
