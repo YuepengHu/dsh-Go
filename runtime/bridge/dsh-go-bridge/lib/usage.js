@@ -12,13 +12,14 @@ export function createUsage(now = Date.now) {
   let lease = 0;
   let epoch = randomUUID();
   let days = new Map();
+  let generation = 0;
 
   function day() {
     if (performance.now() >= lease) return;
     const at = now();
     const key = dayAt(at);
     for (const date of days.keys()) if (date < dayAt(at - 7 * 86400000)) days.delete(date);
-    if (!days.has(key)) days.set(key, { counts: vector(13), values: vector(10), plugins: vector(16) });
+    if (!days.has(key)) days.set(key, { generation: ++generation, counts: vector(13), values: vector(10), plugins: vector(16) });
     return days.get(key);
   }
 
