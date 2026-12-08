@@ -578,7 +578,12 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
       // A delayed same-turn steer can carry older interactions. Use the
       // phone's time and id ordering before keeping the most recent eight.
       current.events.sort(({ event: a }, { event: b }) => a.at - b.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-      current.events = current.events.slice(-8);
+      while (current.events.length > 8) {
+        // After a wall rollback, future-dated interactions must not crowd out
+        // a fresh steer. Preserve time order among the remaining events.
+        const hidden = current.events.findIndex(observation => !recent(observation, clock));
+        current.events.splice(Math.max(0, hidden), 1);
+      }
       if (!current.memoryDisabled && pending.memoryEpoch === current.memoryEpoch) current.memories = pending.memories;
       if (!current.phoneStale && (pending.phoneMemory || pending.deviceContext)) {
         current.activeInput = { requestId: message.source.rpcId, at: pending.at,
