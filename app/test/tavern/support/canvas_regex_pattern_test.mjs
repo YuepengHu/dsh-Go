@@ -35,7 +35,7 @@ async function canvas(rules) {
   };
 }
 
-test('an empty rule pattern does not insert replacement text', async () => {
+test('a controlled empty-pattern snapshot row does not insert replacement text', async () => {
   const { format } = await canvas([rule('', '状态')]);
   for (const destination of ['display', 'prompt']) assert.equal(format('x', destination), 'x');
 });
@@ -50,7 +50,7 @@ test('runtime patterns can become empty and later become usable again', async ()
   assert.equal(sent.filter(p => p.type === 'call' && p.method !== 'snapshot').length, 0);
 });
 
-test('skipping an empty pattern still runs later eligible rules', async () => {
+test('skipping a controlled empty-pattern row still runs later eligible rules', async () => {
   const { format } = await canvas([rule('', '多余'), rule('/x/g', '正文')]);
   for (const destination of ['display', 'prompt']) assert.equal(format('x', destination), '正文');
 });
