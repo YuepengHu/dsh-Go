@@ -85,6 +85,7 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
   /// its way.
   List<String> _libraries = const [];
   Map<String, Object?>? _story;
+  bool? _readsStory;
 
   /// What of [_story] is this island's own (its floor, its words): the
   /// latest floor's, the chat's and the other variables go along but, as in
@@ -111,7 +112,10 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
   @override
   void didUpdateWidget(TavernHtmlIsland old) {
     super.didUpdateWidget(old);
-    if (old.html != widget.html) _open();
+    if (old.html != widget.html) {
+      _readsStory = null;
+      _open();
+    }
   }
 
   /// The theme's colours for the page, and the last set the loaded page was given.
@@ -279,7 +283,8 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
     final scripted =
         !ref.watch(tavernSettingsProvider.select((s) => s.islandNoScripts)) && tavernIslandHasScript(widget.html);
     final libraries = scripted ? ref.watch(tavernCanvasLibrariesProvider) : null;
-    final at = scripted && tavernIslandReadsStory(widget.html) ? TavernIslandMessage.maybeOf(context) : null;
+    final readsStory = scripted && (_readsStory ??= tavernIslandReadsStory(widget.html));
+    final at = readsStory ? TavernIslandMessage.maybeOf(context) : null;
     final story = at == null ? null : ref.watch(tavernIslandStoryProvider(at.chatId));
     // The reader's name (SillyTavern's name1).
     final persona = at == null ? null : ref.watch(tavernPersonaSelectionProvider(at.chatId));
