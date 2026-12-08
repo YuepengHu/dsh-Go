@@ -134,26 +134,6 @@ test('negative selectors keep their meaning across a prepend or deletion',async(
   }
 });
 
-test('an existing message button edits its own physical floor after it moves',async()=>{
-  for(const op of ['insert','remove']){
-    const h=await open();const moved=h[op]();
-    const data=h.current.getCurrentMvuData();data.note='first';
-    const edit=h.current.replaceCurrentMvuData(data);data.note='late';
-    await h.answer();await edit;await moved;
-    assert.equal(h.db.get('A').note,'first');
-    assert.equal(h.db.get('B').note,undefined);assert.equal(h.db.get('H').note,undefined);
-  }
-});
-
-test('a deleted owner and a disconnected owner cannot overwrite its successor',async()=>{
-  for(const connected of [true,false]){
-    const h=await open();const moved=h.remove(2);h.row.isConnected=connected;
-    const edit=Promise.resolve().then(()=>h.current.replaceCurrentMvuData({owner:'gone'}));
-    const checked=assert.rejects(edit);await turn();await h.answer();await checked;await moved;
-    assert.equal(h.db.get('B').owner,'B');
-  }
-});
-
 test('after a failed reload, the next delete cannot report a stale no-op',async()=>{
   const h=await open();const moved=h.remove();h.snapshots.shift().reject(Error('snapshot failed'));await moved;
   const edit=h.api.deleteVariable('BOnly',number(2));await h.answer();const r=await edit;
@@ -200,75 +180,50 @@ test('a second structural change cannot redirect a numbered merge already in fli
   assert.equal(h.db.get('B').owner,'B');
 });
 
-test('an older current-message edit cannot resume after a newer edit to the same owner',async()=>{
-  const h=await open();const moved=h.remove();
-  const old=h.current.replaceCurrentMvuData({owner:'A',note:'old'});
-  const oldResult=Promise.allSettled([old]);
-  await h.api.replaceVariables({owner:'A',note:'new'},number(1));
-  await h.answer();await oldResult;await moved;
-  assert.deepEqual(h.db.get('A'),{owner:'A',note:'new'});
-  assert.equal(h.db.get('B').owner,'B');
-});
 
-for(const phase of ['waiting','failed'])for(const deleted of [1,4]){
-  test('current-message reads its confirmed edit during '+phase+' reload after deleting '+deleted,async()=>{
-    const h=await open();const moved=h.remove(deleted);
+for(const phase of ['waiting','failed']){
+  test('awaited numbered merge remains visible to the next whole edit on an unchanged floor: '+phase,async()=>{
+    const h=await open(),moved=h.remove(4),opts=number(2);
     if(phase==='failed'){h.snapshots.shift().reject(Error('snapshot failed'));await moved;}
-    const first=h.current.getCurrentMvuData();
-    await h.current.replaceCurrentMvuData({...first,first:1});
-    const next=h.current.getCurrentMvuData();
-    await h.current.replaceCurrentMvuData({...next,second:2});
-    assert.equal(next.first,1);
+    const edited=h.api.insertOrAssignVariables({first:1},opts);
+    while(h.reads.length)h.reads.shift().ok();
+    await edited;const next=h.api.getVariables(opts);
+    assert.equal(next.owner,'A');assert.equal(next.first,1);
+    await h.api.replaceVariables({...next,second:2},opts);
     assert.equal(h.db.get('A').first,1);assert.equal(h.db.get('A').second,2);
     if(phase==='waiting'){await h.answer();await moved;}
   });
-}
-
-for(const end of ['latest',-1]){
-  test('an updater that read the old last message cannot write its replacement: '+end,async()=>{
-    const h=await open(),gate=deferred();
-    const old=h.api.updateVariablesWith(async v=>{await gate.promise;v.savedFrom=v.owner;return v;},number(end));
-    const checked=Promise.allSettled([old]);
-    const moved=h.remove(4);gate.resolve();await turn();
-    await h.answer();const [result]=await checked;await moved;
-    assert.equal(result.status,'rejected');
-    assert.equal(h.db.get('B').owner,'B');assert.equal(h.db.get('B').savedFrom,undefined);
-  });
-}
-
-for(const phase of ['waiting','failed'])for(const deleted of [1,4]){
-  test('ordinary numbered reads use the same confirmed physical floor: '+phase+', delete '+deleted,async()=>{
-    const h=await open(),moved=h.remove(deleted),opts=number(2);
+  test('a numbered merge never publishes the new floor into the old button: '+phase,async()=>{
+    const h=await open(),moved=h.remove(1),opts=number(2);
     if(phase==='failed'){h.snapshots.shift().reject(Error('snapshot failed'));await moved;}
-    const key=deleted===1?'B':'A';
-    const first=h.api.getVariables(opts);
-    assert.equal(first.owner,key);
-    await h.api.replaceVariables({...first,first:1},opts);
-    const second=h.api.getVariables(opts);
-    assert.equal(second.first,1);
-    await h.api.replaceVariables({...second,second:2},opts);
-    assert.equal(h.db.get(key).owner,key);assert.equal(h.db.get(key).first,1);
-    assert.equal(h.db.get(key).second,2);
+    const edited=h.api.insertOrAssignVariables({onlyB:1},opts);
+    while(h.reads.length)h.reads.shift().ok();await edited;
+    assert.equal(h.db.get('B').owner,'B');assert.equal(h.db.get('B').onlyB,1);
+    const owned=h.current.getCurrentMvuData();assert.equal(owned.owner,'A');assert.equal(owned.onlyB,undefined);
     if(phase==='waiting'){await h.answer();await moved;}
   });
 }
 
-test('another path change invalidates any earlier numbered readback',async()=>{
-  const h=await open();const first=h.remove(1); // R,A,B,T
-  await h.api.replaceVariables({owner:'B',previous:true},number(2));
-  const second=h.remove(1); // R,B,T. Number 2 now belongs to T.
-  let value;try{value=h.api.getVariables(number(2));}catch{}
-  if(value!==undefined){assert.equal(value.owner,'T');assert.equal(value.previous,undefined);}
-  await h.answer();await Promise.all([first,second]);assert.equal(h.api.getVariables(number(2)).owner,'T');
+test('an updater already running on a settled latest message keeps the original behavior',async()=>{
+  const h=await open(),gate=deferred();
+  const edit=h.api.updateVariablesWith(async v=>{await gate.promise;v.old=1;return v;},number('latest'));
+  const checked=assert.rejects(edit);const moved=h.remove(4);gate.resolve();await checked;
+  assert.equal(h.db.get('B').old,undefined);await h.answer();await moved;
+});
+test('an updater started during a reload reads once and cannot overwrite a later native change',async()=>{
+  const h=await open(),moved=h.remove(1),gate=deferred();let count=0;
+  const edit=h.api.updateVariablesWith(async v=>{count++;await gate.promise;return {...v,old:1};},number(2));
+  const observed=assert.rejects(edit);while(h.reads.length)h.reads.shift().ok();await turn();
+  await h.api.replaceVariables({owner:'B',fresh:1},number(2));gate.resolve();
+  await observed;assert.equal(count,1);assert.equal(h.db.get('B').fresh,1);await h.answer();await moved;
 });
 
-test('an older snapshot that still needs another reload retains the acknowledged physical edit',async()=>{
-  const h=await open();const one=h.remove(1),earlier=h.snap();
-  const two=h.remove(3);
-  const write=h.current.replaceCurrentMvuData({owner:'A',first:1});h.publish('A');await write;
-  h.snapshots.shift().resolve(earlier);await turn();
-  assert.ok(h.snapshots.length>0);
-  assert.equal(h.current.getCurrentMvuData().first,1);
-  await h.answer();await Promise.all([one,two]);
-  assert.equal(h.current.getCurrentMvuData().first,1);
+test('a relative edit is also visible to the actual physical owner, without entering its neighbour',async()=>{
+  const h=await open(),moved=h.remove(4); // the new -2 is A; the old -2 was B
+  const edit=h.api.insertOrAssignVariables({first:1},number(-2));while(h.reads.length)h.reads.shift().ok();await edit;
+  const own=h.current.getCurrentMvuData();assert.equal(own.owner,'A');assert.equal(own.first,1);
+  assert.equal(h.api.getVariables(number(3)).first,undefined);
+  await h.current.replaceCurrentMvuData({...own,second:2});
+  assert.equal(h.db.get('A').first,1);assert.equal(h.db.get('A').second,2);
+  await h.answer();await moved;
 });

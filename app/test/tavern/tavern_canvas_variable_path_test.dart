@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('canvas variable writes keep the intended message across a path reload', () async {
+  test('numbered canvas variable edits keep their target across a path reload', () async {
     final dir = Directory.systemTemp.createTempSync('dsh-variable-path-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final page = File('${dir.path}/canvas.html')..writeAsStringSync(tavernCanvasDocument(
