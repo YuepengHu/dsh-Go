@@ -331,6 +331,34 @@ describe('fish cards and blind mail', () => {
     expect((await (await get()).json()).frames).toEqual([]);
   });
 
+  it('rearms a consumed alarm at the same deadline after the clock moves backward', async () => {
+    const { fish, post, boxes, get } = setup();
+    expect((await post(Uint8Array.of(7))).status).toBe(204);
+    const box = boxes.entry(fish.id), deadline = START + WEEK;
+    expect(box.storage.alarm).toBe(deadline);
+
+    // Delivery consumes the alarm, but the wall clock may now precede its deadline.
+    box.storage.alarm = null;
+    vi.setSystemTime(deadline - 1);
+    await box.object.alarm();
+    expect(box.storage.alarm).toBe(deadline);
+
+    box.storage.alarm = null;
+    vi.setSystemTime(deadline);
+    await box.object.alarm();
+    expect((await (await get()).json()).frames).toEqual([]);
+  });
+
+  it('retries the same alarm deadline after scheduling fails', async () => {
+    const { fish, post, boxes } = setup();
+    const { storage } = boxes.entry(fish.id);
+    vi.spyOn(storage, 'setAlarm').mockRejectedValueOnce(new Error('storage failure'));
+    await expectError(await post(Uint8Array.of(7)), 503, 'internal');
+    expect(storage.alarm).toBe(null);
+    expect((await post(Uint8Array.of(8))).status).toBe(204);
+    expect(storage.alarm).toBe(START + WEEK);
+  });
+
   it('backfills an existing queue across restart, late expiry, repeated acks and a storage rollback', async () => {
     const { fish, boxes, post, call, get } = setup();
     const bytes = new Uint8Array(8192);
