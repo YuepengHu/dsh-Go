@@ -152,6 +152,49 @@ void main() {
     }
   });
 
+  for (final alreadyReady in [true, false]) {
+    testWidgets('retry refreshes the retained story with page ready: $alreadyReady', (tester) async {
+      final first = _StoryFeed();
+      final next = _StoryFeed();
+      try {
+        final own = _story(current: true);
+        TavernIslandStory withChat(int count) =>
+            TavernIslandStory(floors: own.floors, last: own.last, chat: {'count': count});
+        var reads = 0;
+        first.controller.add(withChat(7));
+        await _mount(tester, () => ++reads == 1 ? first.controller.stream : next.controller.stream);
+        final controller = platform.controllers.single;
+        final updates = controller.scripts.where((js) => js.contains('dshStoryUpdate('));
+        expect(_loadedStory(controller.documents.single)['chat'], {'count': 7});
+        if (alreadyReady) controller.height(48);
+        await tester.pumpAndSettle();
+
+        first.controller.addError(StateError('Temporary story read failure'));
+        await tester.pump();
+        await tester.pump();
+        expect(find.textContaining('Temporary story read failure'), findsOneWidget);
+        expect(updates, isEmpty);
+        await tester.tap(find.text(appL10n.commonRetry));
+        await tester.pump();
+        expect(reads, 2);
+        next.controller.add(withChat(9));
+        await tester.pump();
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Temporary story read failure'), findsNothing);
+        expect(platform.controllers.single, same(controller));
+        expect(controller.documents, hasLength(1));
+        if (!alreadyReady) {
+          expect(updates, isEmpty);
+          controller.height(48);
+          await tester.pumpAndSettle();
+        }
+        expect(updates.single, contains('"chat":{"count":9}'));
+      } finally {
+        await _unmount(tester, [first, next]);
+      }
+    });
+  }
+
   testWidgets('ordinary HTML and the no-scripts choice do not wait for a story', (tester) async {
     for (final noScripts in [false, true]) {
       try {
@@ -229,6 +272,10 @@ class _Controller extends PlatformWebViewController {
 
   final documents = <String>[];
   final baseUrls = <String?>[];
+  final scripts = <String>[];
+  late JavaScriptChannelParams channel;
+
+  void height(int value) => channel.onMessageReceived(JavaScriptMessage(message: '$value'));
 
   @override
   Future<void> loadHtmlString(String html, {String? baseUrl}) async {
@@ -243,13 +290,17 @@ class _Controller extends PlatformWebViewController {
   Future<void> setBackgroundColor(Color color) async {}
 
   @override
-  Future<void> addJavaScriptChannel(JavaScriptChannelParams javaScriptChannelParams) async {}
+  Future<void> addJavaScriptChannel(JavaScriptChannelParams javaScriptChannelParams) async {
+    channel = javaScriptChannelParams;
+  }
 
   @override
   Future<void> setPlatformNavigationDelegate(PlatformNavigationDelegate handler) async {}
 
   @override
-  Future<void> runJavaScript(String javaScript) async {}
+  Future<void> runJavaScript(String javaScript) async {
+    scripts.add(javaScript);
+  }
 }
 
 class _Navigation extends PlatformNavigationDelegate {
