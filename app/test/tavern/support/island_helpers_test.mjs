@@ -65,6 +65,30 @@ test('getChatMessages: its own floor, the first, the latest, by number or range'
   assert.throws(() => run("getChatMessages('latest floor')"), /not a floor or a range/);
 });
 
+test('getChatMessages resolves the documented lastMessageId endpoint against the current story', () => {
+  const { window, run } = island();
+  const range = '0-{{lastMessageId}}';
+  const latest = '{{lastMessageId}}';
+  const ids = (query) => Array.from(window.getChatMessages(query), (row) => row.message_id);
+  assert.deepEqual(ids(range), [0, 2, 4]);
+  assert.deepEqual(ids('-2-{{lastMessageId}}'), [4]);
+  assert.deepEqual(ids(latest), ids(-1));
+  assert.deepEqual(ids('{{lastMessageId}}-{{lastMessageId}}'), ids('4'));
+  assert.deepEqual(Array.from(window.getChatMessages(range, { role: 'user' }), (row) => row.message_id), [4]);
+  assert.throws(() => window.getChatMessages('{{unknownFloor}}'), /not a floor or a range/);
+
+  // The selected path now ends on a different reply at floor 2.
+  run(`dshStoryUpdate({
+    ...dshStory, last: 2, latest: {turn: 2},
+    floors: {0: dshStory.floors[0], 2: {...dshStory.floors[2], message: '另一条回复', data: {turn: 2}}}
+  })`);
+  assert.deepEqual(ids(range), [0, 2]);
+  const [reply] = window.getChatMessages(latest);
+  assert.equal(reply.message, '另一条回复');
+  assert.equal(reply.data.turn, 2);
+  assert.deepEqual(ids('3'), []);
+});
+
 test("SillyTavern.getContext(): the chat as ST keeps it, the names, the character, the chat's variables", () => {
   const { run } = island();
   const ctx = run('SillyTavern.getContext()');
