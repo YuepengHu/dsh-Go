@@ -57,10 +57,10 @@ final class TavernIslandStory {
     var last = (floor: -1, data: const <String, Object?>{});
     var characterName = '';
     for (final m in s.messages) {
-      final floor = (floor: m.messageId, data: m.data ?? const <String, Object?>{});
+      final floor = (floor: m.messageId, data: m.deferredData() ?? const <String, Object?>{});
       floors[m.ref.nodeId] = floor;
       for (final swipe in m.swipes) {
-        floors[swipe.ref.nodeId] = (floor: floor.floor, data: swipe.data ?? const <String, Object?>{});
+        floors[swipe.ref.nodeId] = (floor: floor.floor, data: swipe.deferredData() ?? const <String, Object?>{});
       }
       words[m.messageId] = (name: m.name, role: m.role.name, hidden: m.hidden, message: m.message, data: floor.data);
       if (m.role == TavernScriptRole.assistant) characterName = m.name;
