@@ -79,6 +79,8 @@ void main() {
           await open();
         }
 
+        Future<bool> adopt(String key) async => (await tester.runAsync(() => companionAdoptIdentity(ref, key)))!;
+
         List<String?> settings() {
           final persona = ref.read(companionPersonaProvider);
           return [ref.read(companionNameProvider), persona.custom, persona.callMe];
@@ -87,18 +89,18 @@ void main() {
         await open();
         expect(settings(), [firstName, firstPersona, sharedName]);
         if (refused != null) platform.refuseOnce = 'flutter.$refused';
-        final changed = await companionAdoptIdentity(ref, second);
+        final changed = await adopt(second);
         final beforeRetry = settings();
         if (cold) await reopen();
-        await companionAdoptIdentity(ref, second);
+        await adopt(second);
         final secondAfterRetry = settings();
         await reopen();
-        await companionAdoptIdentity(ref, second);
+        await adopt(second);
         final secondAfterReopen = settings();
-        await companionAdoptIdentity(ref, first);
+        await adopt(first);
         final firstAfterReturn = settings();
         await reopen();
-        await companionAdoptIdentity(ref, first);
+        await adopt(first);
         expect(
           {
             'refusals': platform.refusals,
