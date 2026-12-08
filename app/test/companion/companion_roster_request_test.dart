@@ -5,11 +5,13 @@ import 'package:dsh_app/companion/companion_keeper.dart';
 import 'package:dsh_app/companion/companion_memory.dart';
 import 'package:dsh_app/companion/companion_pack.dart';
 import 'package:dsh_app/companion/companion_state.dart';
+import 'package:dsh_app/companion/companion_roster.dart';
 import 'package:dsh_app/l10n/gen/app_localizations.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/ui/companion/companion_room_panel.dart';
 import 'package:dsh_app/ui/companion/companion_page.dart';
+import 'package:dsh_app/ui/companion/companion_persona_page.dart';
 import 'package:dsh_app/ui/companion/companion_stage.dart';
 import 'package:dsh_app/ui/theme/app_icons.dart';
 import 'package:dsh_app/ui/theme/app_theme.dart';
@@ -36,10 +38,12 @@ class _Preferences extends InMemorySharedPreferencesStore {
 
   String? denyOwner;
   int denied = 0;
+  String? refusedBackup;
   String? acceptedOwner;
 
   @override
   Future<bool> setValue(String type, String key, Object value) {
+    if (key == refusedBackup) return Future.value(false);
     if (key == 'flutter.companion_identity_owner' && value == denyOwner) {
       denied++;
       return Future.value(false);
@@ -61,6 +65,7 @@ Future<void> _until(WidgetTester tester, bool Function() ready) async {
 void main() {
   testWidgets('ordinary questions use the selected role after a successful or refused settings switch', (tester) async {
     final observed = <({bool refused, String? role, String system})>[];
+    final edits = <List<Object?>>[];
     for (final refuse in [false, true]) {
       final previous = SharedPreferencesStorePlatform.instance;
       final platform = _Preferences();
@@ -103,6 +108,7 @@ void main() {
         return http.StreamedResponse(Stream.value(utf8.encode(frames)), 200);
       });
       CompanionStageEvents? stage;
+      late WidgetRef roomRef;
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
@@ -116,11 +122,16 @@ void main() {
             localizationsDelegates: L10n.localizationsDelegates,
             supportedLocales: L10n.supportedLocales,
             locale: const Locale('zh'),
-            home: CompanionPage(
-              storeOverride: store,
-              stageBuilder: (controller, events) {
-                stage = events;
-                return const SizedBox.expand();
+            home: Consumer(
+              builder: (_, ref, _) {
+                roomRef = ref;
+                return CompanionPage(
+                  storeOverride: store,
+                  stageBuilder: (controller, events) {
+                    stage = events;
+                    return const SizedBox.expand();
+                  },
+                );
               },
             ),
           ),
@@ -150,8 +161,51 @@ void main() {
       final role = owner.store.companionCharacter(source['character_id']! as String)?['source_key'] as String?;
       expect(role, second);
       observed.add((refused: refuse, role: role, system: systems.single));
+      await tester.pump(const Duration(seconds: 4));
+      await tester.tap(find.byIcon(AppIcons.more));
+      final settings = find.text('她的设定').last;
+      await _until(tester, () => settings.evaluate().isNotEmpty);
+      await tester.ensureVisible(settings);
+      await tester.pumpAndSettle();
+      await tester.tap(settings);
+      await _until(tester, () => find.byType(CompanionPersonaPage).evaluate().isNotEmpty);
+      await tester.pumpAndSettle();
+      final fields = find.byType(TextField);
+      final initialName = tester.widget<TextField>(fields.at(0)).controller!.text;
+      if (refuse) platform.refusedBackup = 'flutter.companion_identity_v1:$second';
+      await tester.enterText(fields.at(0), 'Silver Harbor');
+      await tester.enterText(fields.at(2), 'Remember the white lighthouse.');
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pumpAndSettle();
+      final feedback = find.text('没保存上，再试一次吧').evaluate().isNotEmpty;
+      final retainedDraft = tester.widget<TextField>(fields.at(2)).controller!.text;
+      platform.refusedBackup = null;
+      await tester.binding.handlePopRoute();
+      await _until(tester, () => find.byType(CompanionPersonaPage).evaluate().isEmpty);
+      platform.denyOwner = null;
+      Future<List<String?>> switchTo(String key) async {
+        await settleMixed(tester, store.activate(key));
+        await settleMixed(tester, companionAdoptIdentity(roomRef, key));
+        final persona = container.read(companionPersonaProvider);
+        return [container.read(companionNameProvider), persona.custom, persona.callMe];
+      }
+
+      edits.add([initialName, feedback, retainedDraft, ...await switchTo(first), ...await switchTo(second)]);
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 20));
+    }
+    for (var index = 0; index < edits.length; index++) {
+      expect(edits[index], [
+        'Silver',
+        index == 1,
+        'Remember the white lighthouse.',
+        'Amber',
+        'Count the amber lamps.',
+        'Navigator',
+        'Silver Harbor',
+        'Remember the white lighthouse.',
+        'Navigator',
+      ], reason: 'refused: ${index == 1}');
     }
     for (final row in observed) {
       expect(row.system, contains('Read the silver sails.'), reason: 'refused: ${row.refused}');
