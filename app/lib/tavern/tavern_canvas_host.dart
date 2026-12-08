@@ -106,7 +106,10 @@ const tavernCanvasHostJs = r'''
     stHost=document.createElement('div');stHost.id='dsh-st-host';stHost.style.setProperty('display','none','important');
     stHost.innerHTML='<div id="send_form"><div id="qr--bar"><div class="qr--buttons"></div></div></div><div id="extensionsMenu"></div>';
     document.body.appendChild(stHost);
-    new MutationObserver(tellPressable).observe(stHost,{childList:true,subtree:true,characterData:true});
+    new MutationObserver(tellPressable).observe(stHost,{
+      childList:true,subtree:true,characterData:true,
+      attributeFilter:['title','aria-label','role','class','onclick']
+    });
   }
   function tellPressable(){
     var list=[];
