@@ -440,11 +440,17 @@ ${lowPower ? tavernCalmJs : ''}
       var replied=writing;writing=false;
       // A message drawn as it was is kept, not drawn again: its HTML (and
       // anything a card put in it) stays as it is.
-      var kept={},fresh=[];
+      var kept={},fresh=[],windowNumbers=new Map();
       for(var c=chat.firstElementChild;c;c=c.nextElementSibling){if(c.dataset.node)kept[c.dataset.node]=c;}
       for(var i=0;i<list.length;i++){
         var e=list[i],key=sig(e),m=kept[e.node||''];
-        if(m&&m._dsh===key){delete kept[e.node];m.setAttribute('mesid',String(e.mesid));}
+        if(m&&m._dsh===key){
+          delete kept[e.node];
+          var id=String(e.mesid);
+          if(m.getAttribute('mesid')!==id){
+            if(loaded)windowNumbers.set(m,id);else m.setAttribute('mesid',id);
+          }
+        }
         else{m=mes(e);m._dsh=key;fresh.push(m);}
         // Only the latest are always drawn; the rest while in sight.
         sight.watch(m,i>=list.length-$tavernCanvasTail);
@@ -455,7 +461,8 @@ ${lowPower ? tavernCalmJs : ''}
       fresh.forEach(dshScope);
       if(lowPower)dshCalm();
       lastList=list;
-      if(loaded)renumber();
+      if(loaded)renumber(windowNumbers);
+      else windowNumbers.forEach(function(id,m){m.setAttribute('mesid',id);});
       // A newly drawn message's scripts run, once the page has the engine's
       // snapshot for their getters (or has been told it cannot).
       var scripted=fresh.filter(function(m){return m.querySelector('script');});
@@ -719,10 +726,14 @@ ${lowPower ? tavernCalmJs : ''}
   // ST numbers .mes[mesid] by floor, and cards find a floor so: once this
   // page has the path, its messages carry their true floors (a long chat is
   // drawn from partway along).
-  function renumber(){
+  function renumber(windowNumbers){
     for(var c=chat.firstElementChild;c;c=c.nextElementSibling){
       if(!c.dataset.node)continue;
-      var f=floorOf(c.dataset.node);if(f>=0)c.setAttribute('mesid',String(f));
+      var f=floorOf(c.dataset.node);
+      // A loaded window can start partway along the path. Only use its
+      // local number when this physical row has no published floor.
+      var id=f>=0?String(f):windowNumbers&&windowNumbers.get(c);
+      if(id!==undefined&&(!windowNumbers||c.getAttribute('mesid')!==id))c.setAttribute('mesid',id);
     }
   }
   // Displayed messages (酒馆助手's 渲染楼层 page).
