@@ -19,7 +19,7 @@ function snapshot(node, seq, siblings = ['A','B']) {
 
 // Only the message elements used here. InnerHTML scripts start inert and run
 // when the production renderer replaces them with an actual script element.
-function documentFor(execute) {
+function documentFor(execute, loads) {
   const root = element('body'), chat = element('div');
   root.appendChild(chat);
   function element(tag) {
@@ -45,7 +45,9 @@ function documentFor(execute) {
       },
       replaceChild(c,old){
         this.insertBefore(c,old);old.remove();
-        if(c.tag==='script' && c.isConnected)execute(c.text);
+        if(c.tag==='script' && c.isConnected){
+          if(c.hasAttribute('src'))loads.push(()=>c.onload());else execute(c.text);
+        }
         return old;
       },
       querySelectorAll(s){
@@ -55,8 +57,8 @@ function documentFor(execute) {
       querySelector(s){return this.querySelectorAll(s)[0] || null;},
       set innerHTML(value){
         while(this.lastElementChild)this.lastElementChild.remove();
-        for(const match of value.matchAll(/<script(?: type="([^"]*)")?>([\s\S]*?)<\/script>/g)){
-          const s=element('script');if(match[1])s.setAttribute('type',match[1]);s.text=match[2];this.appendChild(s);
+        for(const match of value.matchAll(/<script(?: (type|src)="([^"]*)")?>([\s\S]*?)<\/script>/g)){
+          const s=element('script');if(match[1])s.setAttribute(match[1],match[2]);s.text=match[3];this.appendChild(s);
         }
       }
     };
@@ -67,8 +69,8 @@ function documentFor(execute) {
 }
 
 function page(mixed = false) {
-  const pending=[], journal=[], observer=class{observe(){}unobserve(){}disconnect(){}takeRecords(){return[];}};
-  const w={document:documentFor(code=>vm.runInContext(code,w)),scrollY:0,innerHeight:700,journal,
+  const pending=[], journal=[], loads=[], observer=class{observe(){}unobserve(){}disconnect(){}takeRecords(){return[];}};
+  const w={document:documentFor(code=>vm.runInContext(code,w),loads),scrollY:0,innerHeight:700,journal,
     addEventListener(){},removeEventListener(){},scrollTo(){},requestAnimationFrame(){},cancelAnimationFrame(){},
     setTimeout(){},clearTimeout(){},customElements:{get:()=>true},IntersectionObserver:observer,ResizeObserver:observer,
     DshTavern:{postMessage(s){const r=JSON.parse(s);if(r.method==='snapshot')pending.push(r.id);}}};
@@ -76,7 +78,8 @@ function page(mixed = false) {
   function entry(node,label,mesid) {
     const js=label==='json'?'<script type="application/json">{"album":[]}</script>':
       label?`<script>journal.push([${JSON.stringify(label)},getChatMessages(getCurrentMessageId())[0].data.author]);</script>`:'';
-    return {mesid,node,name:'Writer',user:false,system:false,html:'Same words'+js};
+    const external=label==='slow'?'<script src="ordinary-card.js"></script>':'';
+    return {mesid,node,name:'Writer',user:false,system:false,html:'Same words'+external+js};
   }
   function draw(node,label,before,after) {
     const rows=mixed?[entry('H',before,0),entry(node,label,1),entry('T',after,2)]:[entry(node,label,0)];
@@ -102,7 +105,8 @@ function page(mixed = false) {
     assert.equal(pending.length,1);
     w.dsh.answer({id:pending.shift(),ok:false,error:{code:'unavailable',message:'Read unavailable'}});
   }
-  return {pending,journal,draw,answer,cache,initial,reject,redraw:id=>w.renderOneMessage(id)};
+  function finishExternal(){assert.equal(loads.length,1);loads.shift()();}
+  return {pending,journal,draw,answer,cache,initial,reject,redraw:id=>w.renderOneMessage(id),finishExternal};
 }
 
 test('a newly drawn sibling waits for its selected data and starts once',async()=>{
@@ -176,4 +180,20 @@ test('an inert data tag on an alternate needs no extra snapshot',async()=>{
   const p=page(true);await p.initial();p.draw('B','json','first','last');await tick();
   assert.deepEqual(p.pending,[]);
   assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['last','T']]);
+});
+
+test('an already started ordinary script keeps the original order across a redraw',async()=>{
+  const p=page(true);await p.initial();p.draw('A','slow','first','last');await tick();
+  p.redraw(1);await tick();p.finishExternal();await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['last','T']]);
+  p.finishExternal();await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['last','T'],['slow','A']]);
+  assert.deepEqual(p.pending,[]);
+});
+
+test('an ordinary row queued behind an external script gains no priority on redraw',async()=>{
+  const p=page(true);await p.initial();p.draw('A','middle','slow','last');await tick();
+  p.redraw(1);await tick();p.finishExternal();await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['slow','H'],['last','T'],['middle','A']]);
+  assert.deepEqual(p.pending,[]);
 });
