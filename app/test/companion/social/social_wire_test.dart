@@ -444,4 +444,74 @@ void main() {
     expect(usage.receipts.map((r) => r.counts?['inputTokens']), [21, 22, 11, 12]);
     expect(usage.receipts.map((r) => r.partial), everyElement(false));
   });
+
+  test('word slashes and explicit paths keep their meaning through the configured route', () async {
+    for (final (text, shown) in [
+      ('热茶/冷茶；晴天/雨天', '热茶/冷茶；晴天/雨天'),
+      ('看/账本/备忘.txt；在/home/a；在/tmp/b。', '看•••；在•••；在•••。'),
+    ]) {
+      final usage = _Usage();
+      final bodies = <Map<String, dynamic>>[];
+      final phone = _phone(usage, (request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        bodies.add(body);
+        return _response(switch (body['max_tokens']) {
+          384 => {
+            'publicPersona': text,
+            'tags': ['茶'],
+            'greetingLine': '来坐坐。',
+          },
+          1800 => {
+            'guestGift': text,
+            'hostGift': text,
+            'rounds': [
+              {'guest': text, 'host': text},
+            ],
+          },
+          _ => {
+            'reportForGuestOwner': [text],
+            'reportForHostOwner': [text],
+          },
+        }, bodies.length * 10);
+      });
+      final card = await phone.read(socialCardDrafterProvider).draft(base: _guest, persona: text, variant: 0);
+      final visit = await phone
+          .read(visitRunnerProvider)
+          .run(
+            guest: card,
+            host: _host.copyWith(publicPersona: text),
+            gift: VisitGift.tea,
+            note: text,
+          );
+      expect(bodies.map((body) => body['max_tokens']), [384, 1800, 1000]);
+      expect(usage.receipts.map((receipt) => receipt.partial), [false, false, false]);
+      expect(usage.receipts.map((receipt) => receipt.counts?['inputTokens']), [10, 20, 30]);
+      final draftInput = jsonDecode(((bodies.first['messages'] as List).single as Map)['content'] as String) as Map;
+      expect(draftInput['persona'], shown);
+      expect(card.publicPersona, shown);
+      expect([
+        visit.guestGift,
+        visit.hostGift,
+        ...visit.transcript.map((line) => line.text),
+        visit.reportForGuestOwner,
+        visit.reportForHostOwner,
+      ], List.filled(6, shown));
+      expect(visit.transcript.map((line) => line.speaker), [VisitSpeaker.guest, VisitSpeaker.host]);
+      for (final body in bodies.skip(1)) {
+        final input = ((body['messages'] as List).single as Map)['content'] as String;
+        final open = RegExp(r'<untrusted_peer_fish nonce="[a-f0-9]{32}">').firstMatch(input)!;
+        final local = jsonDecode(input.substring(0, open.start).trim()) as Map;
+        final quoted = jsonDecode(input.substring(open.end, input.indexOf('</untrusted_peer_fish>'))) as Map;
+        expect(local['note'], shown);
+        expect((quoted['host'] as Map)['publicPersona'], shown);
+        if (body['max_tokens'] == 1000) {
+          expect(quoted['guestGift'], shown);
+          expect(quoted['hostGift'], shown);
+          expect(quoted['rounds'], [
+            {'guest': shown, 'host': shown},
+          ]);
+        }
+      }
+    }
+  });
 }
