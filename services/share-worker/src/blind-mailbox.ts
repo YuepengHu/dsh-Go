@@ -13,7 +13,7 @@ const WINDOW = 5 * 60_000;
 const PUBLIC = { 'Cache-Control': 'public, max-age=60' };
 const METHODS: Record<string, string[]> = { card: ['GET', 'PUT', 'DELETE'], mail: ['GET', 'POST'], 'mail/ack': ['POST'] };
 const encoder = new TextEncoder();
-const decoder = new TextDecoder('utf-8', { fatal: true });
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
 const error = (status: number, code: string) => json(status, { error: code });
 const done = () => new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
@@ -42,7 +42,8 @@ async function signedHeaders(request: Request, fishId: string, body: Uint8Array)
 export async function fishMailbox(request: Request, env: Env): Promise<Response> {
   const match = ROUTE.exec(new URL(request.url).pathname);
   if (!match) return error(404, 'not_found');
-  const [, fishId, action] = match as [string, string, string];
+  const fishId = match[1]!;
+  const action = match[2]!;
   const method = request.method;
   if (!METHODS[action]!.includes(method)) return json(405, { error: 'bad_request' }, { Allow: METHODS[action]!.join(', ') });
   const ns = env.BLIND_MAILBOX;
