@@ -66,6 +66,8 @@ void main() {
           expect(appL10n.localeName.startsWith('en'), startsEnglish);
           AppLocale.use(AppLocale.resolve(next, [start]));
           return {
+            'guestGift': '',
+            'hostGift': startsEnglish ? 'blue tile' : '蓝砖',
             'rounds': [
               {
                 'guest': startsEnglish ? 'One petal has come loose.' : '有一片花瓣松了。',
