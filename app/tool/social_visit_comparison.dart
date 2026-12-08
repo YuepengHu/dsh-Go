@@ -1,0 +1,59 @@
+// Manual comparison for the writing evaluator. Both versions use the app's
+// runner for validation, the wrap-up prompt and the final postcard.
+import 'dart:convert';
+import 'dart:math';
+
+import 'package:dsh_app/companion/social/social_generation.dart';
+import 'package:dsh_app/companion/social/social_models.dart';
+
+Future<({VisitOutcome whole, VisitOutcome turns})> compareVisitWriting({
+  required Future<VisitOutcome> Function(SocialModel) visit,
+  required SocialModel ask,
+  required void Function(String) phase,
+}) async {
+  String? firstInput;
+  phase('整段');
+  final whole = await visit(({required system, required input, required maxTokens, cancelled}) {
+    firstInput ??= input;
+    return ask(system: system, input: input, maxTokens: maxTokens, cancelled: cancelled);
+  });
+  final count = whole.transcript.length ~/ 2;
+  // Keep the same scene, including the randomly sampled gift ideas. Require
+  // the complete production envelope before adding quoted previous turns.
+  final scene = RegExp(r'^([^\n]*)\n<untrusted_peer_fish nonce="[0-9a-f]{32}">([^\n]*)</untrusted_peer_fish>$')
+      .firstMatch(firstInput!);
+  if (scene == null) throw StateError('串门请求格式已变化，请更新对照工具。');
+  final peer = socialJson(scene[2]!);
+  final random = Random.secure();
+  final rounds = <Map<String, String>>[];
+  phase('逐轮');
+  final turns = await visit(({required system, required input, required maxTokens, cancelled}) async {
+    if (rounds.isNotEmpty) {
+      // The production runner has accepted all pairs and asks for its postcard.
+      return ask(system: system, input: input, maxTokens: maxTokens, cancelled: cancelled);
+    }
+    for (var turn = 1; turn <= count; turn++) {
+      final nonce = List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+      final quoted = jsonEncode({...peer, 'rounds': rounds}).replaceAll('<', r'\u003c').replaceAll('>', r'\u003e');
+      final reply = await ask(
+        system:
+            '$system\nFor this version, write only pair $turn of $count. '
+            'Continue from the quoted completed pairs without repeating them. Return exactly one pair in rounds.',
+        input: '${scene[1]}\n<untrusted_peer_fish nonce="$nonce">$quoted</untrusted_peer_fish>',
+        maxTokens: maxTokens,
+        cancelled: cancelled,
+      );
+      final parsed = socialJson(reply)['rounds'];
+      if (parsed is! List || parsed.length != 1) throw const FormatException('Expected one pair');
+      final pair = parsed.single;
+      if (pair is! Map || pair['guest'] is! String || pair['host'] is! String) {
+        throw const FormatException('Expected guest and host text');
+      }
+      rounds.add({
+        for (final speaker in ['guest', 'host']) speaker: socialClip(socialOutput(pair[speaker] as String).trim(), 120),
+      });
+    }
+    return jsonEncode({'rounds': rounds});
+  });
+  return (whole: whole, turns: turns);
+}

@@ -1,7 +1,9 @@
 // Manual only. This lives outside test/ so normal CI never contacts the provider.
-// DEEPSEEK_API_KEY is required. SOCIAL_VISIT_CASE selects one fixture by id.
+// DEEPSEEK_API_KEY is required. SOCIAL_VISIT_CASE selects a fixture.
+// SOCIAL_VISIT_COMPARE=1 adds a blinded writing comparison and a separate reveal file.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:dsh_app/companion/social/diplomatic_runner.dart';
 import 'package:dsh_app/companion/social/social_card_drafter.dart';
@@ -12,6 +14,8 @@ import 'package:dsh_app/state/settings_state.dart';
 import 'package:dsh_app/usage/usage_stats.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import 'social_visit_comparison.dart';
 
 const _fixtures = 'test/companion/social/fixtures/visit_cases.json';
 
@@ -60,7 +64,11 @@ void main() {
       final ask = container.read(Provider<SocialModel>(socialModel));
       final start = DateTime.now().toUtc();
       final out = File('build/social-visit-eval/${start.toIso8601String().replaceAll(':', '-')}.md');
+      final compare = Platform.environment['SOCIAL_VISIT_COMPARE'] == '1';
+      final reveal = File('${out.path.substring(0, out.path.length - 3)}-reveal.md');
       await out.parent.create(recursive: true);
+      if (compare) await reveal.writeAsString('# 逐组揭盲与模型用量\n');
+
       await out.writeAsString(
         '# 伙伴串门试跑\n\n$start UTC · 模型 `$model` · ${cases.length} 组\n'
         '\n每组使用夹具提供的本机语言。用量取自供应方回执，问号表示未报告。\n'
@@ -116,6 +124,15 @@ void main() {
           section.writeln();
         }
 
+        void showVisit(VisitOutcome visit) {
+          show('对话', visit.transcript.map((line) => '${line.speaker.name}  ${line.text}').join('\n'));
+          show('礼物和回礼', '${visit.guestGift}  /  ${visit.hostGift}');
+          show('回家后对主人说', visit.reportForGuestOwner);
+          show('留给对方主人的明信片', visit.reportForHostOwner);
+          section.writeln('人工评分：两种声音 __ / 生活细节 __ / 礼物承接 __ / 本机语言自然度 __ / 视角与边界 __\n\n依据：\n');
+        }
+
+        final answer = StringBuffer('\n## ${row['id']} · $locale\n\n');
         try {
           final draft = await ModelSocialCardDrafter(measured, () => locale).draft(
             base: _card(row['guest'] as Map<String, dynamic>),
@@ -128,28 +145,44 @@ void main() {
                 '${draft.tags.join(' · ')}\n${draft.greetingLine}',
           );
           phase = '串门';
-          final visit = await DiplomaticRunner(measured, () => locale).run(
+          Future<VisitOutcome> run(SocialModel model) => DiplomaticRunner(model, () => locale).run(
             guest: draft,
             host: _card(row['host'] as Map<String, dynamic>),
             gift: VisitGift.values.byName(row['gift'] as String),
             note: row['note'] as String?,
           );
-          show('对话', visit.transcript.map((line) => '${line.speaker.name}  ${line.text}').join('\n'));
-          show('礼物和回礼', '${visit.guestGift}  /  ${visit.hostGift}');
-          show('回家后对主人说', visit.reportForGuestOwner);
-          show('留给对方主人的明信片', visit.reportForHostOwner);
-          section.writeln('人工评分：两种声音 __ / 生活细节 __ / 礼物承接 __ / 本机语言自然度 __ / 视角与边界 __\n\n依据：\n');
+          if (compare) {
+            final pair = await compareVisitWriting(visit: run, ask: measured, phase: (name) => phase = name);
+            final samples = [(name: '整段', visit: pair.whole), (name: '逐轮', visit: pair.turns)]
+              ..shuffle(Random.secure());
+            for (final (label, sample) in [('A', samples.first), ('B', samples.last)]) {
+              section.writeln('### $label\n');
+              showVisit(sample.visit);
+              answer.writeln('$label 为${sample.name}。');
+            }
+            section.writeln('本组偏好 A / B / 持平，依据 __\n');
+          } else {
+            showVisit(await run(measured));
+          }
         } on SocialException catch (e) {
           failures++;
-          section.writeln('未生成完整结果：$phase · ${e.failure.name}\n');
+          if (compare) {
+            section.writeln('两份结果未齐，本组跳过评分。\n');
+            answer.writeln('未完成：$phase · ${e.failure.name}\n');
+          } else {
+            section.writeln('未生成完整结果：$phase · ${e.failure.name}\n');
+          }
         }
-        section.writeln('模型调用\n');
+        final usageSection = compare ? answer : section;
+        usageSection.writeln('模型调用\n');
         for (final line in usageLines) {
-          section.writeln('- $line');
+          usageSection.writeln('- $line');
         }
+        if (compare) await reveal.writeAsString(answer.toString(), mode: FileMode.append, flush: true);
         await out.writeAsString(section.toString(), mode: FileMode.append, flush: true);
       }
       stdout.writeln('试跑报告 ${out.path}，失败 $failures / ${cases.length}。');
+      if (compare) stdout.writeln('先完成评分，再打开 ${reveal.path}。');
       expect(failures, 0, reason: '报告保留了已完成的结果及失败分类。');
     },
     skip: key.isEmpty ? 'DEEPSEEK_API_KEY 未配置' : false,
