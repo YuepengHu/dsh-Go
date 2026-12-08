@@ -28,12 +28,16 @@ async function resume(f, id) {
 }
 
 for (const shape of ['ordinary words', 'words with an action', 'corrected action', 'corrected action outside region',
-  'action on a retired surface', 'words with an action under automatic pressure']) {
+  'action on a retired surface', 'words with an action under automatic pressure',
+  'historical direction without observation', 'historical direction without observation under automatic pressure',
+  'historical direction with observation', 'historical direction with an invisible observation']) {
   test(`the Host compacts the selected displayed screen words: ${shape}`, options, async () => {
     let first, second, cold;
     const automatic = shape.includes('automatic') || shape.includes('outside');
     const corrected = shape.startsWith('corrected');
     const outside = shape.includes('outside'), retired = shape.includes('retired');
+    const bare = shape.startsWith('historical direction');
+    const readable = shape === 'historical direction with observation';
     const summaries = [], ordinary = [];
     try {
       first = await createFixture({ withRecall: false, keepHome: true });
@@ -41,8 +45,9 @@ for (const shape of ['ordinary words', 'words with an action', 'corrected action
       const { agent } = await first.createAgent('SCREEN_BEFORE_COMPACTION');
       const id = agent.id;
       const screenId = `screen:${id}:${randomUUID()}`;
-      const text = corrected ? hidden : shape === 'ordinary words' ? spoken : hidden + spoken;
-      const line = { sessionId: id, id: screenId, text, saw: detail, saidAtUtc: timing,
+      const text = corrected || bare ? hidden : shape === 'ordinary words' ? spoken : hidden + spoken;
+      const observation = !bare || readable ? detail : shape.includes('invisible') ? '\u200B' : undefined;
+      const line = { sessionId: id, id: screenId, text, ...(observation ? { saw: observation } : {}), saidAtUtc: timing,
         source: { provider: 'historical-screen', model: 'spoken-model' } };
       // Older bridges could persist an expression even when the bubble showed no words.
       assert.equal((await agent.dshGoAppendScreenLine(line)).status, 'appended');
@@ -110,12 +115,13 @@ for (const shape of ['ordinary words', 'words with an action', 'corrected action
       const next = JSON.stringify(cold.requests[0].body.messages);
       assert.equal(summaries[0].includes(hidden), false, 'the summary provider received unspoken screen words');
       assert.equal(next.includes(mistaken), false, 'a checkpoint brought the hidden words into a new conversation turn');
-      assert.equal(summaries[0].includes(spoken), !outside && !retired);
+      assert.equal(summaries[0].includes(spoken), !outside && !retired && !bare);
       assert.equal(summaries[0].includes(detail), false, 'screen detail is a request-only annotation');
       assert.equal(summaries[0].includes(normalReply), !outside);
       assert.equal(summaries[0].includes(human), !outside);
-      assert.equal(ordinary[0].includes(hidden), false);
-      assert.equal(ordinary[0].includes(spoken), !retired);
+      assert.equal(ordinary[0].includes(hidden), readable);
+      if (readable) assert(ordinary[0].includes(detail), 'ordinary history retains its own readable observation');
+      assert.equal(ordinary[0].includes(spoken), !retired && !bare);
       assert.equal(next.includes(spoken), outside, 'a correction outside the compacted span remains selected once');
       assert.equal(next.includes('总结了当前所选的话。'), true);
     } finally {
