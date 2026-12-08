@@ -214,6 +214,10 @@ if (page.label !== 'unset') throw Error('coordinate label changed');
 
   test('optional factory arguments can be handled by another function', () {
     for (final example in [
+      r"""const pattern=/https?:\/\//; var z;
+          label=z?.string()?.parse('ready') ?? 'unset'""",
+      r'''const pattern=/"/; var z;
+          const aria="status"; label=z?.string()?.parse('ready') ?? 'unset' ''',
       "String(window['z']?.string()).toUpperCase()",
       "look((window['z']?.string())).text",
       "const key='z'; Object.keys(window).includes(key) ? z?.string().parse('ready') : 'unset'",
