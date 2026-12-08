@@ -35,6 +35,13 @@ void main() {
     expect(tavernStoryHtml(text), contains('<p>The left value is smaller.</p>'));
   });
 
+  test('a multiline panel keeps its binding attribute and surrounding prose', () {
+    const panel = '<div\n\n [hidden]="closed" title="Example <textarea>">panel</div>';
+    final text = '$panel\n\n## Next';
+    expect(tavernHtmlBlocks(text), [panel, '## Next']);
+    expect(tavernStoryHtml(text), '$panel\n<h2>Next</h2>');
+  });
+
   test('preformatted children and textarea text keep their own closing rules', () {
     for (final panel in [
       '<pre><span title="</pre>">a</span>\n  \nb</pre>',
