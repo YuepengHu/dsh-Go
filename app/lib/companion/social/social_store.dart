@@ -83,7 +83,15 @@ class SocialStore {
     }
   }
 
-  factory SocialStore.open(String companionDir) => SocialStore(sqlite3.open('$companionDir/social.sqlite'));
+  factory SocialStore.open(String companionDir) {
+    final db = sqlite3.open('$companionDir/social.sqlite');
+    try {
+      return SocialStore(db);
+    } catch (_) {
+      db.close();
+      rethrow;
+    }
+  }
 
   static const recentPostcards = 100;
   static const inviteLifetime = Duration(minutes: 30);
