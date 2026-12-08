@@ -91,6 +91,8 @@ void main() {
       requests.add((system: system, input: input));
       if (requests.length == 1) {
         return jsonEncode({
+          'guestGift': '竹签',
+          'hostGift': '纸鹤',
           'rounds': [
             {'guest': '带了一枚竹签。', 'host': '落花信笺压在窗边。'},
           ],
