@@ -399,14 +399,29 @@ ${lowPower ? tavernCalmJs : ''}
     return m;
   }
   var stream=null,writing=false,streamViewport=0,streamY=0,followStream=false,readingStreamY=null,resizeFollows=null,afterStream=null;
+  function stopStreamTracking(){
+    if(!window.removeEventListener)return;
+    window.removeEventListener('scroll',streamScrolled);
+    window.removeEventListener('resize',streamResized);
+  }
   function streamScrolled(){
     var y=window.scrollY;
     if(!stream){
-      if(afterStream&&y!==afterStream.from){
-        // Draft removal clamped the view. A later change in this gap is the reader's.
-        afterStream.moved=true;
-        if(window.removeEventListener)window.removeEventListener('scroll',streamScrolled);
+      if(!afterStream)return;
+      if(afterStream.to===null){
+        if(y!==afterStream.from)afterStream.moved=true;
+        return;
       }
+      var height=window.innerHeight;
+      if(y===afterStream.from&&height===afterStream.height)return;
+      var end=Math.max(0,document.body.scrollHeight-height);
+      // Layout alone can only clamp the previous position to the new end.
+      var clamped=Math.min(afterStream.from,end);
+      if(y!==clamped){
+        afterStream.follow=y>clamped&&y>=end-1;
+        afterStream.to=y;
+      }
+      afterStream.from=y;afterStream.height=height;
       return;
     }
     if(y===streamY)return;
@@ -425,10 +440,13 @@ ${lowPower ? tavernCalmJs : ''}
     streamY=y;followStream=near;readingStreamY=null;
   }
   function streamReading(){
-    if(!stream&&afterStream&&afterStream.moved){
-      // Once the reader has left the clamp, their current position wins on commit or on the next draft.
-      var earlier=window.scrollY<afterStream.from;afterStream=null;
-      return earlier;
+    if(!stream&&afterStream){
+      streamScrolled();
+      if(afterStream.to!==null)return !afterStream.follow;
+      if(afterStream.moved){
+        var earlier=window.scrollY<afterStream.from;afterStream=null;
+        return earlier;
+      }
     }
     if(stream&&window.innerHeight!==streamViewport){
       streamScrolled();
@@ -438,13 +456,15 @@ ${lowPower ? tavernCalmJs : ''}
   }
   function streamStays(){
     if(stream&&window.innerHeight!==streamViewport)return !streamReading();
-    if(!stream&&afterStream&&afterStream.to===null&&window.scrollY===afterStream.from)return true;
+    if(!stream&&afterStream){
+      if(afterStream.to!==null)return !streamReading();
+      if(window.scrollY===afterStream.from)return true;
+    }
     return !streamReading()&&nearBottom();
   }
   function startStreamIntent(){
-    if(afterStream)streamScrolled();
     var reading=streamReading();
-    var stay=!reading&&((afterStream&&afterStream.to===null)||nearBottom());
+    var stay=!reading&&(!!afterStream||nearBottom());
     streamViewport=window.innerHeight;streamY=window.scrollY;resizeFollows=null;
     readingStreamY=reading?streamY:null;
     if(!reading)afterStream=null;
@@ -452,7 +472,8 @@ ${lowPower ? tavernCalmJs : ''}
   }
   function streamResized(){
     var height=window.innerHeight;
-    if(!stream||height===streamViewport)return;
+    if(!stream){streamScrolled();return;}
+    if(height===streamViewport)return;
     streamScrolled();
     streamViewport=height;
     if(resizeFollows!==null){followStream=resizeFollows;resizeFollows=null;}
@@ -465,23 +486,18 @@ ${lowPower ? tavernCalmJs : ''}
   }
   function clearStream(waitForRow){
     if(!stream){
-      if(!waitForRow&&afterStream&&window.removeEventListener)window.removeEventListener('scroll',streamScrolled);
+      if(!waitForRow&&afterStream)stopStreamTracking();
       return;
     }
     var resized=window.innerHeight!==streamViewport;
     var readAt=streamReading()?window.scrollY:null;
-    if(window.removeEventListener){
-      window.removeEventListener('resize',streamResized);
-    }
     stream.remove();stream=null;
     if(readAt!==null){
       readingStreamY=window.scrollY;
-      if(readingStreamY<readAt)afterStream={from:readingStreamY,to:readAt};
+      if(readingStreamY<readAt)afterStream={from:readingStreamY,to:readAt,height:window.innerHeight};
     }else if(resized)afterStream={from:window.scrollY,to:null};
-    // During a clamp, one passive listener can distinguish a real trip away and back.
-    if((!waitForRow||!afterStream||afterStream.to===null)&&window.removeEventListener){
-      window.removeEventListener('scroll',streamScrolled);
-    }
+    // A clamped reader can move again before either the reply or the next draft arrives.
+    if(!waitForRow||!afterStream||afterStream.to===null)stopStreamTracking();
   }
   // What a screen reader is told without moving there (#dsh-live): emptied
   // first, so the same words twice are said twice.
@@ -557,7 +573,7 @@ ${lowPower ? tavernCalmJs : ''}
       // The chat's scripts start once the story is drawn, its snapshot in.
       drawn=true;startScripts();
       if(stay)toBottom();
-      else if(clamp&&clamp.to!==null&&window.scrollY===clamp.from)window.scrollTo({top:clamp.to,behavior:'instant'});
+      else if(clamp&&clamp.to!==null&&clamp.to!==clamp.from&&window.scrollY===clamp.from)window.scrollTo({top:clamp.to,behavior:'instant'});
     },
     stream:function(name,html){
       if(html===null){clearStream(true);return;}
