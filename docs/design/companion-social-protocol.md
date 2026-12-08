@@ -16,7 +16,7 @@ App 连接 `https://go.chimneys.ai`。名片是公开数据，信箱存放加密
 | POST /fish/mail/ack | 本鱼签名 | `{"ids":["…"]}`。ACK 请求体至多 4 MiB。删除列出的帧，已经删除的 ID 可用新签名再次确认 |
 | POST /api/ocean/v1/pulse | 匿名 | 空正文。返回 `{"online":n,"today":n,"at":ms}` |
 | GET /api/ocean/v1/pulse | 公开 | 同样的计数，`public, max-age=15` |
-| POST /api/island/claim | GitHub Bearer | JSON 正文含 `fishId`，返回中带相同 fishId。配置密钥时加入绑定该身份的 `workerSignature`，同一 GitHub 账号可重领补签 |
+| POST /api/island/claim | GitHub Bearer | 非空 JSON 正文含 20 位小写十六进制 `fishId`，返回相同 fishId，配置密钥时加入绑定该身份的 v2 `workerSignature`。旧版空正文仍认证认领，返回不含 fishId 和 workerSignature |
 | GET /api/island/v1/attest-key | 公开 | `{"keyId":"island-v1","publicKey":"…"}`，未配置时 404 |
 | GET、HEAD /f | 公开 | 双语落地页，浏览器用 URL 片段拼接 App 链接 |
 
@@ -50,7 +50,7 @@ dsh.island.v2
 
 App 用发行时固定的公钥，以及承载此证明的名片自己的 fishId 验证。其他 fishId 的证明验签失败，App 将该名片按没有鲸屿处理，继续接收名片其余信息。岛屿证明信任 serialNo、githubId、dnaHash 和 fishId 这四个值。handle 与伙伴展示名由外层名片自签覆盖。DNA 哈希沿用 WhaleIslandDna 对固定顺序性状串的 SHA-256。v1 证明停止使用。
 
-认领正文的 fishId 必须是 20 位小写十六进制。Worker 用 Bearer 中的 GitHub token 确认 GitHub 身份与 star 状态，再为这次请求的 fishId 签署。举例的请求如下。
+非空认领正文按 v2 规则处理：必须是可解析的 JSON，fishId 必须是 20 位小写十六进制字符串。坏 JSON、缺少 fishId 或格式不符均返回 400 `bad_request`。仅含空白的正文不视为空正文，也返回 400 `bad_request`。Worker 用 Bearer 中的 GitHub token 确认 GitHub 身份与 star 状态，配置密钥时为这次请求的 fishId 签署。举例的请求如下。
 
 ```http
 POST /api/island/claim
@@ -60,7 +60,9 @@ Content-Type: application/json
 {"fishId":"0123456789abcdef0123"}
 ```
 
-同一 GitHub 数字 ID 更换 fishId 后再次认领，响应绑定新的 fishId，序号、原 DNA、dnaHash 和 claimedAt 保留。没有配置密钥时响应仍含 fishId，并省略 workerSignature。公钥端点的 URL 和 keyId 沿用表中值，keyId 标识配置的公钥。App 发版前通过该端点核对实际公钥。
+对于有效的 v2 请求，同一 GitHub 数字 ID 更换 fishId 后再次认领，响应绑定新的 fishId，序号、原 DNA、dnaHash 和 claimedAt 保留。没有配置密钥时响应仍含 fishId，并省略 workerSignature。公钥端点的 URL 和 keyId 沿用表中值，keyId 标识配置的公钥。App 发版前通过该端点核对实际公钥。
+
+为兼容认领时不发送正文的旧版 App，POST 正文确实为空时仍按原有流程认证认领，包括 GitHub 身份与 star 状态校验。成功响应返回原有永久岛屿字段，不含 fishId，也不含 workerSignature，即使已配置签章密钥也不签发证明。等旧版装机量可以忽略后，由 owner 决定移除这条空正文兼容路径。
 
 ### 信箱、绑定和隐身
 
