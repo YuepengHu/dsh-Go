@@ -234,3 +234,25 @@ test("dshScope: a page's html, body and :root styles stay in its message", () =>
   vm.runInContext('dshScope', w)(box);
   assert.equal(rules[1].selectorText, at);
 });
+
+test('dshScope preserves selector literals when scoping message styles', () => {
+  const rules = [
+    { selectorText: '[data-view="the html body"]' },
+    { selectorText: 'body button[aria-label="edit body text"]' },
+    { selectorText: String.raw`html > body [data-note='a\'s :root body']` },
+    { selectorText: ':is(body, [title="part (body)"])' },
+  ];
+  const box = {
+    dataset: {},
+    classList: { contains: c => c === 'mes_text' },
+    querySelectorAll: () => [{ sheet: { cssRules: rules } }],
+  };
+  vm.runInContext('dshScope', page())(box);
+  const at = `.mes_text[data-dsh-scope="${box.dataset.dshScope}"]`;
+  assert.deepEqual(rules.map(r => r.selectorText), [
+    '[data-view="the html body"]',
+    at + ' button[aria-label="edit body text"]',
+    at + String.raw` [data-note='a\'s :root body']`,
+    ':is(' + at + ', [title="part (body)"])',
+  ]);
+});
