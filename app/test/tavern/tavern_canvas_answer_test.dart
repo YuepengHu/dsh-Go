@@ -13,7 +13,7 @@ Map<String, Object?> _reply(List<Object?> messages) => {
 };
 
 void main() {
-  test('a snapshot carries one copy of a long selected text and delivers the complete ordered reply', () async {
+  test('a snapshot omits one copy of a long selected text and delivers the complete ordered reply', () async {
     final text = List.filled(128, '客人说「雨停了」🌧\n"\\').join();
     final selected = Map.unmodifiable({'ref': 'b', 'text': text, 'data': null});
     final row = Map.unmodifiable({
@@ -34,7 +34,9 @@ void main() {
     ]);
     final direct = _direct(reply);
     final command = tavernCanvasAnswerJs('snapshot', reply);
-    expect(utf8.encode(direct).length - utf8.encode(command).length, greaterThan(utf8.encode(text).length - 256));
+    final saved = utf8.encode(direct).length - utf8.encode(command).length;
+    expect(saved, greaterThan(utf8.encode(text).length - 256));
+    expect(saved, lessThan(utf8.encode(jsonEncode(text)).length - 4));
     expect(_direct(reply), direct);
 
     // A script can retain and inspect the envelope as soon as dsh.answer is called.
@@ -54,6 +56,14 @@ if (observed.length !== 2 || observed[0] !== observed[1]) throw Error('reply cha
     node.stdin.write(jsonEncode([direct, command]));
     await node.stdin.close();
     expect(await node.exitCode, 0, reason: await errors);
+  });
+
+  test('a short UTF-16 string can still save bytes when its UTF-8 encoding is long', () {
+    final text = List.filled(70, '茶').join();
+    final reply = _reply([
+      {'message': text, 'swipeId': 0, 'swipes': [{'text': text}]},
+    ]);
+    expect(utf8.encode(tavernCanvasAnswerJs('snapshot', reply)).length, lessThan(utf8.encode(_direct(reply)).length));
   });
 
   test('short snapshots, failed replies and other RPC methods keep their direct commands', () {
