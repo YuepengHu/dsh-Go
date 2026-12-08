@@ -521,86 +521,8 @@ ${lowPower ? tavernCalmJs : ''}
     var m=s.id===undefined?null:msgs[s.id];
     return vars[s.key]={target:s.target||{scope:'message'},version:null,value:m&&m.data?m.data:{},seq:0};
   }
-  function snapshotVariables(o){var e=kept(slot(o));return clone(e.pending!==undefined?e.pending:e.value);}
-  // A known structural delta gives the new physical ref at each changed
-  // index. Keep only the ref/data of those positions during the full reload.
-  var reloadIndex=null;
-  function addressDelta(d){
-    var x=d.delta,index=x.indexChanges;
-    if(x.baseRevision!==pathRev||!index)return null;
-    var positions=new Map(),count=msgs.length;
-    Object.keys(index).forEach(function(k){
-      var i=Number(k),ref=index[k];
-      positions.set(i,ref?{ref:ref}:null);
-      if(ref&&i>=count)count=i+1;
-    });
-    while(count&&positions.get(count-1)===null)count--;
-    (x.upsertMessages||[]).forEach(function(m){
-      var i=m.messageId;
-      if(!positions.has(i)||!positions.get(i)||!sameRef(positions.get(i).ref,m.ref))return;
-      positions.set(i,{ref:m.ref,data:m.data});
-    });
-    return {positions:positions,count:count,rev:x.newRevision,seq:d.seq};
-  }
-  function getVariables(o){
-    var target=reloadingTarget(o);
-    if(!target)return snapshotVariables(o);
-    var view=reloadIndex;
-    if(!view)throw new Error('Message numbering is awaiting its snapshot');
-    var id=target.messageId<0?view.count+target.messageId:target.messageId;
-    if(id<0||id>=view.count)return {};
-    var moved=view.positions.has(id),m=moved?view.positions.get(id):msgs[id];
-    if(!m||!m.ref)throw new Error('Message numbering is awaiting its snapshot');
-    var e=reloadEdits&&reloadEdits.rows.get(m.ref.nodeId);
-    if(e&&sameRef(e.ref,m.ref)){
-      if(e.pending!==undefined)return clone(e.pending);
-      if(e.value!==undefined)return clone(e.value);
-    }
-    if(!moved){
-      // A relative selector may now resolve to a different absolute index.
-      return snapshotVariables({type:'message',message_id:id});
-    }
-    if(m.data===undefined)throw new Error('Message variables are awaiting their snapshot');
-    return clone(m.data);
-  }
-  // A structural cache delivery invalidates numbering until the replacement
-  // snapshot is installed. An explicit selector still names the native path.
-  function messagePathReloading(){return !loaded&&pathRev!==null;}
-  // Only this reload keeps local confirmations. The next authoritative
-  // snapshot installs fresh rows and retires this map, including late replies.
-  var reloadEdits=null;
-  function writeReloadingVariables(params){
-    var edits=messagePathReloading()?(reloadEdits||(reloadEdits={next:0,rows:new Map()})):null;
-    if(!edits)return call('replaceVariables',params).then(function(r){return clone(r.value);});
-    var seq=++edits.next,ref=params.target.messageRef;
-    function entry(ref){
-      var e=edits.rows.get(ref.nodeId);
-      if(!e||!sameRef(e.ref,ref)){e={ref:ref,ack:0,last:0};edits.rows.set(ref.nodeId,e);}
-      return e;
-    }
-    var known=ref&&entry(ref);
-    if(known){known.last=seq;known.pending=clone(params.value);}
-    function finish(e){if(e&&seq>=e.last){e.last=seq;e.pending=undefined;}}
-    return call('replaceVariables',params).then(function(r){
-      var actual=r.target&&r.target.messageRef;
-      if(actual&&(!ref||sameRef(ref,actual))){
-        var e=entry(actual);
-        if(seq>e.ack){e.ack=seq;e.value=r.value;}
-        finish(e);
-      }else finish(known);
-      return clone(r.value);
-    },function(error){finish(known);throw error;});
-  }
-  function reloadingTarget(o){
-    if(!messagePathReloading()||!o||o.type!=='message')return null;
-    var id=o.message_id;
-    if(id===undefined||id==='latest')id=-1;
-    if(typeof id!=='number'||id%1!==0)throw new TypeError('message_id is a message number');
-    return {scope:'message',messageId:id};
-  }
+  function getVariables(o){var e=kept(slot(o));return clone(e.pending!==undefined?e.pending:e.value);}
   function replaceVariables(variables,o){
-    var target=reloadingTarget(o);
-    if(target)return writeReloadingVariables({target:target,value:variables});
     var e=kept(slot(o)),mine=++e.seq;
     e.pending=clone(variables)||{};
     return call('replaceVariables',{target:e.target,value:variables}).then(function(r){
@@ -639,7 +561,7 @@ ${lowPower ? tavernCalmJs : ''}
     })]).then(function(a){delete spresetRuns[r.requestId];post(Object.assign({},a,{type:'spreset'}));},
       function(e){delete spresetRuns[r.requestId];post({type:'spreset',requestId:r.requestId,error:String(e&&e.message||e)});});
   }
-  function reload(d){reloadIndex=addressDelta(d);loaded=false;loading=null;dsh.scripts.ready().catch(function(){});}
+  function reload(){loaded=false;loading=null;dsh.scripts.ready().catch(function(){});}
   function apply(d){
     if(typeof d.seq!=='number'||d.seq<=lastSeq)return;
     lastSeq=d.seq;
@@ -655,7 +577,7 @@ ${lowPower ? tavernCalmJs : ''}
       var found=-1;for(var i=0;i<msgs.length;i++)if(sameRef(msgs[i].ref,up[u].ref))found=i;
       if(found<0)moved=true;else msgs[found]=up[u];
     }
-    if(moved){reload(d);return;}
+    if(moved){reload();return;}
     pathRev=x.newRevision;
   }
   dsh.scripts={
@@ -668,10 +590,9 @@ ${lowPower ? tavernCalmJs : ''}
           e.target=v.target;e.version=v.version;e.value=v.value;
         });
         adoptResources(s.resourceRefs,s.context);
-        lastSeq=s.lastSeq||0;pathRev=s.pathRevision||null;loaded=true;reloadIndex=null;
+        lastSeq=s.lastSeq||0;pathRev=s.pathRevision||null;loaded=true;
         renumber();
         var waiting=held;held=[];waiting.forEach(apply);
-        if(loaded)reloadEdits=null;
         // The library's presets, for getPreset by name, on the way.
         preloadPresets();
         // A held delivery that moved the path read the snapshot again: wait
@@ -695,17 +616,7 @@ ${lowPower ? tavernCalmJs : ''}
       if(d.kind==='press'){press(d.id);return;}
       if(d.kind!=='cache')return;
       // Not asked for yet: a snapshot taken later covers what was dropped.
-      if(!loaded){
-        // A second structural change ends the earlier index proof. Held
-        // deliveries themselves still replay through the usual snapshot path.
-        if(reloadIndex&&d.seq>reloadIndex.seq&&d.delta){
-          var x=d.delta;
-          if(x.baseRevision!==reloadIndex.rev||(x.removedRefs||[]).length||Object.keys(x.indexChanges||{}).length)reloadIndex=null;
-          else {reloadIndex.rev=x.newRevision;reloadIndex.seq=d.seq;}
-        }
-        if(!loading&&held.length>=200)held=[];
-        held.push(d);return;
-      }
+      if(!loaded){if(!loading&&held.length>=200)held=[];held.push(d);return;}
       apply(d);
     },
     getVariables:getVariables,
@@ -725,70 +636,23 @@ ${lowPower ? tavernCalmJs : ''}
     if(!out.length)throw new TypeError('An empty variable path');
     return out;
   }
-  function editVariables(o,edit){
-    var target=reloadingTarget(o);
-    if(!target)return edit(getVariables(o),function(value){return replaceVariables(value,o);});
-    // Resolve the unmodified (possibly negative) selector at the engine when
-    // the user asks. A new selection or intervening edit must refuse the write.
-    return call('getVariables',{target:target}).then(function(r){
-      var ref=r.target&&r.target.messageRef;
-      if(!ref||typeof r.version!=='string')throw new Error('Message variables have no confirmed target or version');
-      var checked={scope:'message',messageId:target.messageId,messageRef:ref};
-      return edit(clone(r.value),function(value){
-        return writeReloadingVariables({target:checked,value:value,expectedVersion:r.version});
-      });
-    });
-  }
   function updateVariablesWith(updater,o){
     return attempt(function(){
-      if(messagePathReloading()&&o&&o.type==='message'){
-        return editVariables(o,function(v,write){
-          var r=updater(v);
-          function keep(n){return write(n===undefined?v:n);}
-          return r&&typeof r.then==='function'?r.then(keep):keep(r);
-        });
-      }
-      var v=getVariables(o),isMessage=o&&o.type==='message',selected,source;
-      if(isMessage){
-        selected=o.message_id;
-        var at=selected===undefined||selected==='latest'?-1:selected;
-        var m=msgs[at<0?msgs.length+at:at];
-        source=m&&m.ref;
-      }
-      var r=updater(v);
-      function keep(n){return replaceVariables(n===undefined?v:n,o);}
-      if(!r||typeof r.then!=='function')return keep(r);
-      return r.then(function(n){
-        if(!isMessage||!messagePathReloading())return keep(n);
-        if(!source)throw new Error('The message originally read is no longer known');
-        var target={scope:'message',messageRef:source};
-        // A settled latest read already names its physical tail. Preserve that
-        // target when the updater resumes during a later path reload.
-        if(selected!==undefined&&selected!=='latest'&&selected!==-1)target.messageId=selected;
-        return writeReloadingVariables({target:target,value:n===undefined?v:n});
-      });
+      var v=getVariables(o),r=updater(v);
+      var keep=function(n){return replaceVariables(n===undefined?v:n,o);};
+      return r&&typeof r.then==='function'?r.then(keep):keep(r);
     });
   }
-  function mergeVariables(fields,o,merge){
-    return attempt(function(){
-      var input=fields||{};
-      if(messagePathReloading()&&o&&o.type==='message')input=clone(input);
-      return editVariables(o,function(v,write){return write(merge(v,input));});
-    });
-  }
-  function insertOrAssignVariables(vars,o){return mergeVariables(vars,o,assignDeep);}
-  function insertVariables(vars,o){return mergeVariables(vars,o,insertDeep);}
+  function insertOrAssignVariables(vars,o){return attempt(function(){return replaceVariables(assignDeep(getVariables(o),vars||{}),o);});}
+  function insertVariables(vars,o){return attempt(function(){return replaceVariables(insertDeep(getVariables(o),vars||{}),o);});}
   function deleteVariable(path,o){
     return attempt(function(){
-      var s=steps(path);
-      return editVariables(o,function(v,write){
-        var at=v;
-        for(var i=0;i<s.length-1;i++){if(at===null||typeof at!=='object'||!(s[i] in at))return Promise.resolve({variables:v,delete_occurred:false});at=at[s[i]];}
-        var last=s[s.length-1];
-        if(at===null||typeof at!=='object'||!(last in at))return Promise.resolve({variables:v,delete_occurred:false});
-        if(Array.isArray(at)&&typeof last==='number')at.splice(last,1);else delete at[last];
-        return write(v).then(function(kept){return {variables:kept,delete_occurred:true};});
-      });
+      var v=getVariables(o),s=steps(path),at=v;
+      for(var i=0;i<s.length-1;i++){if(at===null||typeof at!=='object'||!(s[i] in at))return Promise.resolve({variables:v,delete_occurred:false});at=at[s[i]];}
+      var last=s[s.length-1];
+      if(at===null||typeof at!=='object'||!(last in at))return Promise.resolve({variables:v,delete_occurred:false});
+      if(Array.isArray(at)&&typeof last==='number')at.splice(last,1);else delete at[last];
+      return replaceVariables(v,o).then(function(kept){return {variables:kept,delete_occurred:true};});
     });
   }
   [['updateVariablesWith',updateVariablesWith],['insertOrAssignVariables',insertOrAssignVariables],
@@ -1207,13 +1071,6 @@ ${lowPower ? tavernCalmJs : ''}
     var m=callerMessage(),id=m?floorOf(m.dataset.node):-1;
     if(id<0)throw new Error('getCurrentMessageId: not called from a message on this page');
     return id;
-  }
-  // A current-message edit belongs to the button's physical message, even
-  // if the next path moves it to a different number.
-  function currentMvuRef(id){
-    var element=callerMessage(),m=msgs[id];
-    if(!element||!m||!m.ref||m.ref.nodeId!==element.dataset.node)throw new Error('Current message is not the selected physical message');
-    return m.ref;
   }
   function getIframeName(){
     var s=callerScript();
