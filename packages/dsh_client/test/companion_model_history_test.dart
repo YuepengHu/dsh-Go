@@ -67,6 +67,14 @@ void main() {
     expect(ids(history(limit: 2, screenLimit: 1)), ['screen:user:legacy', 'screen::blank-9', 'user::after']);
   });
 
+  test('a damaged screen text cell does not hide healthy conversation history', () {
+    say('user-before', role: 'user');
+    say('screen::old');
+    say('screen::visible');
+    database.execute("UPDATE memory_messages SET text=X'ff00' WHERE id='screen::old'");
+    expect(ids(history(limit: 8, screenLimit: 8)), ['user-before', 'screen::visible']);
+  });
+
   test('model history keeps a real exchange after twenty-two screen lines', () {
     say('user-before', role: 'user');
     say('reply-before');
