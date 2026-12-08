@@ -39,10 +39,12 @@ class _Preferences extends InMemorySharedPreferencesStore {
   String? denyOwner;
   int denied = 0;
   String? refusedBackup;
+  int editedWrites = 0;
   String? acceptedOwner;
 
   @override
   Future<bool> setValue(String type, String key, Object value) {
+    if (value.toString().contains('Silver Harbor')) editedWrites++;
     if (key == refusedBackup) return Future.value(false);
     if (key == 'flutter.companion_identity_owner' && value == denyOwner) {
       denied++;
@@ -107,6 +109,10 @@ void main() {
         if (jsonEncode(body['messages']).contains(incomingText)) systems.add(body['system'] as String);
         const frames =
             'event: message_start\ndata: {"type":"message_start","message":{"role":"assistant","content":[]}}\n\n'
+            'event: content_block_start\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\n\n'
+            'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"The harbor is bright."}}\n\n'
+            'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\n'
+            'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":5}}\n\n'
             'event: message_stop\ndata: {"type":"message_stop"}\n\n';
         return http.StreamedResponse(Stream.value(utf8.encode(frames)), 200);
       });
@@ -164,28 +170,38 @@ void main() {
       final role = owner.store.companionCharacter(source['character_id']! as String)?['source_key'] as String?;
       expect(role, second);
       observed.add((refused: refuse, role: role, system: systems.single));
-      await tester.pump(const Duration(seconds: 4));
+      await _until(
+        tester,
+        () => owner.store.messages().any((row) => row['role'] == 'assistant' && row['text'] == 'The harbor is bright.'),
+      );
       await tester.tap(find.byIcon(AppIcons.more));
       final settings = find.text('她的设定');
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
       await _until(tester, () => settings.evaluate().isNotEmpty);
       await tester.ensureVisible(settings);
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
       await tester.tap(settings);
       await _until(tester, () => find.byType(CompanionPersonaPage).evaluate().isNotEmpty);
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
       final fields = find.byType(TextField);
       final initialName = tester.widget<TextField>(fields.at(0)).controller!.text;
       if (refuse) platform.refusedBackup = 'flutter.companion_identity_v1:$second';
       await tester.enterText(fields.at(0), 'Silver Harbor');
       await tester.enterText(fields.at(2), 'Remember the white lighthouse.');
       await tester.pump(const Duration(milliseconds: 500));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 450));
+      await _until(tester, () => platform.editedWrites > 0);
+      await tester.pump();
       final feedback = find.text('没保存上，再试一次吧').evaluate().isNotEmpty;
       final retainedDraft = tester.widget<TextField>(fields.at(2)).controller!.text;
       if (refuse && feedback) {
         await tester.binding.handlePopRoute();
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 450));
         expect(find.byType(CompanionPersonaPage), findsOneWidget);
         expect(tester.widget<TextField>(fields.at(2)).controller!.text, retainedDraft);
       }
