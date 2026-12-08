@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:dsh_app/tavern/tavern_jump.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/ui/tavern/tavern_chat_page.dart';
@@ -11,6 +14,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/test_fonts.dart';
+
+class _PendingChoices extends PreviewTavern {
+  _PendingChoices() : super(tick: Duration.zero);
+
+  final gates = <String, Completer<void>>{};
+
+  @override
+  Future<void> selectSibling(String chatId, String nodeId, [int? index]) async {
+    await gates[nodeId]!.future;
+    await super.selectSibling(chatId, nodeId, index);
+  }
+}
 
 Future<(PreviewTavern, String)> _chat(WidgetTester tester) async {
   final tavern = PreviewTavern(tick: Duration.zero);
@@ -50,6 +65,57 @@ Future<void> _type(WidgetTester tester, String text) async {
 }
 
 void main() {
+  for (final firstFinishesFirst in [true, false]) {
+    testWidgets('two confirmed search hits open the last choice (first completes first: $firstFinishesFirst)', (tester) async {
+      final tavern = _PendingChoices();
+      final (chat, first, last) = (await tester.runAsync(() async {
+        final chat = await tavern.createChat('sample-innkeeper');
+        await tavern.send(chat, 'A question').drain<void>();
+        final first = (await tavern.path(chat)).last.nodeId;
+        await tavern.edit(chat, first, 'search target A');
+        await tavern.regenerate(chat, first).drain<void>();
+        final last = (await tavern.path(chat)).last.nodeId;
+        await tavern.edit(chat, last, 'search target B');
+        return (chat, first, last);
+      }))!;
+      expect(first, isNot(last));
+      const home = SizedBox(key: ValueKey('lobby'));
+      await _pump(tester, tavern, home);
+      final context = tester.element(find.byWidget(home));
+      final navigator = Navigator.of(context);
+      final container = ProviderScope.containerOf(context);
+      final chatRoute = MaterialPageRoute<void>(builder: (_) => const Scaffold());
+      final searchRoute = TavernSearchPage.route(chat);
+      unawaited(navigator.push(chatRoute));
+      await tester.pumpAndSettle();
+      unawaited(navigator.push(searchRoute));
+      await tester.pumpAndSettle();
+      await _type(tester, 'search target');
+      final jumps = <String>[];
+      final observed = container.listen<String?>(tavernJumpProvider(chat), (_, next) {
+        if (next != null) jumps.add(next);
+      });
+      addTearDown(observed.close);
+
+      for (final node in [first, last]) {
+        tavern.gates[node] = Completer<void>();
+        await tester.tap(find.byKey(ValueKey('tavern-chat-search-hit-$node')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('tavern-chat-search-go')));
+        await tester.pumpAndSettle();
+        expect(searchRoute.isCurrent, isTrue);
+      }
+
+      for (final node in firstFinishesFirst ? [first, last] : [last, first]) {
+        tavern.gates[node]!.complete();
+        await tester.pumpAndSettle();
+      }
+      expect(jumps, [last]);
+      expect(chatRoute.isCurrent, isTrue);
+      expect((await tavern.path(chat)).last.nodeId, last);
+    });
+  }
+
   test('a hit shows the words around the match, cut before it', () {
     expect(tavernSearchSnippet('她说：\n去地下室看看。', '地下室'), ('她说： 去', '地下室', '看看。'));
     final (before, match, after) = tavernSearchSnippet('${'雨' * 30}地下室', '地下室');
