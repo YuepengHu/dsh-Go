@@ -1,0 +1,178 @@
+// One public card and one bounded queue of opaque ciphertext per fishId.
+import { json, readCapped } from './api';
+import type { Env } from './env';
+import { canonicalJson, decodeFishBase64, fishIdFromKey, verifyFishCard } from './fish-canonical';
+import { burstAllowed, clientKey } from './limits';
+import { sha256 } from './workshop-common';
+
+const ROUTE = /^\/api\/fish\/v1\/([a-f0-9]{20})\/(card|mail|mail\/ack)$/;
+const FRAME_LIMIT = 8192;
+const MAILBOX_LIMIT = 64 * 1024;
+const WEEK = 7 * 86_400_000;
+const WINDOW = 5 * 60_000;
+const PUBLIC = { 'Cache-Control': 'public, max-age=60' };
+const METHODS: Record<string, string[]> = { card: ['GET', 'PUT', 'DELETE'], mail: ['GET', 'POST'], 'mail/ack': ['POST'] };
+const encoder = new TextEncoder();
+const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+
+const error = (status: number, code: string) => json(status, { error: code });
+const done = () => new Response(null, { status: 204, headers: { 'Cache-Control': 'no-store' } });
+
+function parse(bytes: Uint8Array): unknown {
+  try { return JSON.parse(decoder.decode(bytes)); } catch { return undefined; }
+}
+
+async function signedHeaders(request: Request, fishId: string, body: Uint8Array): Promise<Headers | Response> {
+  const key = decodeFishBase64(request.headers.get('X-Fish-Key'), 32);
+  const sigText = request.headers.get('X-Fish-Sig');
+  const sig = decodeFishBase64(sigText, 64);
+  const time = request.headers.get('X-Fish-Time');
+  if (!key || !sig || !sigText || !time || !/^[0-9]{1,16}$/.test(time) || !Number.isSafeInteger(Number(time))) {
+    return error(401, 'bad_signature');
+  }
+  if (Math.abs(Date.now() - Number(time)) > WINDOW) return error(401, 'stale_request');
+  if (await fishIdFromKey(key) !== fishId) return error(401, 'bad_signature');
+  const path = new URL(request.url).pathname;
+  const payload = encoder.encode(`dsh.fish.req.v1\n${request.method}\n${path}\n${time}\n${await sha256(body)}`);
+  const signingKey = await crypto.subtle.importKey('raw', key, 'Ed25519', false, ['verify']);
+  if (!await crypto.subtle.verify('Ed25519', signingKey, sig, payload)) return error(401, 'bad_signature');
+  return new Headers({ 'X-Fish-Time': time, 'X-Fish-Sig': sigText });
+}
+
+export async function fishMailbox(request: Request, env: Env): Promise<Response> {
+  const match = ROUTE.exec(new URL(request.url).pathname);
+  if (!match) return error(404, 'not_found');
+  const fishId = match[1]!;
+  const action = match[2]!;
+  const method = request.method;
+  if (!METHODS[action]!.includes(method)) return json(405, { error: 'bad_request' }, { Allow: METHODS[action]!.join(', ') });
+  const ns = env.BLIND_MAILBOX;
+  if (!ns) return error(503, 'internal');
+  const url = 'https://mailbox/' + action;
+  try {
+    if (action === 'card' && method === 'GET') return await ns.get(ns.idFromName(fishId)).fetch(url);
+
+    if (action === 'mail' && method === 'POST') {
+      const client = await sha256('dsh.fish.mail.quota.v1\n' + clientKey(request));
+      if (!await burstAllowed(env.FISH_MAIL_LIMIT, client)) return error(429, 'rate_limited');
+      const bytes = await readCapped(request, FRAME_LIMIT);
+      if (!bytes) return error(413, 'too_large');
+      if (!bytes.length) return error(400, 'bad_request');
+      const quotas = env.FISH_MAIL_QUOTA;
+      if (!quotas) return error(503, 'internal');
+      const quota = await quotas.get(quotas.idFromName(client)).fetch('https://quota/reserve', {
+        method, body: String(bytes.length),
+      });
+      if (!quota.ok) return quota;
+      return await ns.get(ns.idFromName(fishId)).fetch(url, { method, body: bytes });
+    }
+
+    // Even a queue of 65,536 one-byte frames fits in a single ack of UUIDs.
+    const cap = action === 'mail/ack' ? 4 * 1024 * 1024 : method === 'PUT' ? FRAME_LIMIT : 0;
+    const bytes = await readCapped(request, cap);
+    if (!bytes) return error(413, 'too_large');
+    const headers = await signedHeaders(request, fishId, bytes);
+    if (headers instanceof Response) return headers;
+    let body: string | undefined;
+    if (method === 'PUT') {
+      const card = parse(bytes);
+      if (card === undefined) return error(400, 'bad_request');
+      if (!await verifyFishCard(card, fishId)) return error(401, 'bad_signature');
+      body = canonicalJson(card);
+    } else if (action === 'mail/ack') {
+      const ack = parse(bytes) as { ids?: unknown } | undefined;
+      if (!Array.isArray(ack?.ids) || !ack.ids.every(id => typeof id === 'string')) return error(400, 'bad_request');
+      body = JSON.stringify(ack.ids.filter(id => id.length === 36));
+    }
+    return await ns.get(ns.idFromName(fishId)).fetch(url, { method, headers, body });
+  } catch {
+    // Binding or runtime failures are opaque. Do not log bodies, headers or IPs.
+    return error(503, 'internal');
+  }
+}
+
+export class BlindMailbox {
+  now = () => Date.now();
+  private initialized = false;
+
+  constructor(private readonly state: DurableObjectState) {}
+
+  private schema(): void {
+    if (this.initialized) return;
+    const sql = this.state.storage.sql;
+    sql.exec('CREATE TABLE IF NOT EXISTS frames (id TEXT PRIMARY KEY, at INTEGER NOT NULL, body TEXT NOT NULL, bytes INTEGER NOT NULL)');
+    sql.exec('CREATE INDEX IF NOT EXISTS frame_time ON frames(at)');
+    sql.exec('CREATE TABLE IF NOT EXISTS seen (sig TEXT PRIMARY KEY, until INTEGER NOT NULL)');
+    sql.exec('CREATE INDEX IF NOT EXISTS seen_until ON seen(until)');
+    this.initialized = true;
+  }
+
+  private expire(now: number): void {
+    const sql = this.state.storage.sql;
+    sql.exec('DELETE FROM frames WHERE at <= ?', now - WEEK);
+    sql.exec('DELETE FROM seen WHERE until <= ?', now);
+  }
+
+  private async schedule(): Promise<void> {
+    const { next } = this.state.storage.sql.exec<{ next: number | null }>(
+      'SELECT MIN(deadline) AS next FROM (SELECT MIN(at) + ? AS deadline FROM frames UNION ALL SELECT MIN(until) FROM seen)', WEEK,
+    ).one();
+    if (next !== null) await this.state.storage.setAlarm(next);
+  }
+
+  async alarm(): Promise<void> {
+    this.schema();
+    this.expire(this.now());
+    await this.schedule();
+  }
+
+  // Only fishMailbox can send requests to the binding. Its two internal headers
+  // carry the already-verified signature and time, never client-supplied metadata.
+  async fetch(request: Request): Promise<Response> {
+    const action = new URL(request.url).pathname;
+    const method = request.method;
+    const { storage } = this.state;
+    if (action === '/card' && method === 'GET') {
+      const card = storage.kv.get<string>('card');
+      return card ? json(200, JSON.parse(card), PUBLIC) : json(404, { error: 'not_found' }, PUBLIC);
+    }
+    const body = method === 'POST' && action === '/mail' ? new Uint8Array(await request.arrayBuffer()) : null;
+    const data = method === 'PUT' || action === '/mail/ack' ? await request.text() : '';
+    this.schema();
+    const now = this.now();
+    const result = storage.transactionSync(() => {
+      this.expire(now);
+      const sql = storage.sql;
+      if (body) {
+        const { used } = sql.exec<{ used: number }>('SELECT COALESCE(SUM(bytes),0) AS used FROM frames').one();
+        if (used + body.length > MAILBOX_LIMIT) return error(413, 'mailbox_full');
+        const encoded = btoa(String.fromCharCode(...body)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        sql.exec('INSERT INTO frames VALUES (?, ?, ?, ?)', crypto.randomUUID(), now, encoded, body.length);
+        return done();
+      }
+
+      const time = Number(request.headers.get('X-Fish-Time'));
+      if (Math.abs(now - time) > WINDOW) return error(401, 'stale_request');
+      const sig = request.headers.get('X-Fish-Sig')!;
+      if (sql.exec('SELECT 1 FROM seen WHERE sig = ?', sig).toArray().length) return error(401, 'bad_signature');
+      // Future-dated signatures remain replayable through their own inclusive time window.
+      sql.exec('INSERT INTO seen VALUES (?, ?)', sig, Math.max(now, time) + WINDOW + 1);
+      if (action === '/card') {
+        if (method === 'PUT') storage.kv.put('card', data);
+        else storage.kv.delete('card');
+      } else if (action === '/mail/ack') {
+        const ids = JSON.parse(data) as string[];
+        // Keep each SQLite bound value well below its 2 MiB limit.
+        for (let offset = 0; offset < ids.length; offset += 500) {
+          sql.exec('DELETE FROM frames WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids.slice(offset, offset + 500)));
+        }
+      } else {
+        const frames = sql.exec('SELECT id, at, body FROM frames ORDER BY at, rowid').toArray();
+        return json(200, { frames });
+      }
+      return done();
+    });
+    await this.schedule();
+    return result;
+  }
+}

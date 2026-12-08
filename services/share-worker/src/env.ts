@@ -32,6 +32,10 @@ export interface Env {
   ADMIN_KEY?: string;
   UPLOADS_PER_HOUR?: string;
   MAX_BYTES?: string;
+  /** Per-fish card and opaque mail, with a rolling cross-recipient client quota. */
+  BLIND_MAILBOX?: DurableObjectNamespace;
+  FISH_MAIL_QUOTA?: DurableObjectNamespace;
+  FISH_MAIL_LIMIT?: RateLimiter;
   /** Wrong access keys per client (src/beta-guard.ts). */
   BETA_GUARD?: DurableObjectNamespace;
   /** Secret: keys the access-key hashes and signs beta download links

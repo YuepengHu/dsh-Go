@@ -36,6 +36,9 @@ import { accessMode, download, isDownloadPath } from './download';
 export { StatsSalt } from './stats';
 import { oceanPulse } from './ocean-pulse';
 export { OceanPulse } from './ocean-pulse';
+import { fishMailbox } from './blind-mailbox';
+export { BlindMailbox } from './blind-mailbox';
+export { FishMailQuota } from './fish-mail-quota';
 import { usage } from './usage';
 import { usageV4 } from './usage-v4';
 import { githubStars } from './github';
@@ -62,6 +65,7 @@ async function route(request: Request, env: Env, ctx: Ctx): Promise<Response> {
   if (isWorkshopPath(path)) return workshop(request, env, ctx);
   if (path.startsWith('/api/')) {
     if (path === '/api/ocean/v1/pulse') return oceanPulse(request, env);
+    if (path.startsWith('/api/fish/v1/')) return fishMailbox(request, env);
     if (path === '/api/usage/v1') return usage(request, env);
     if (path === '/api/usage/v4') return usageV4(request, env);
     if (path === '/api/github/stars') return githubStars(request, env, ctx);
