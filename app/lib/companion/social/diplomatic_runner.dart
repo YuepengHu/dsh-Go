@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math';
 
@@ -18,7 +19,22 @@ class DiplomaticRunner implements VisitRunner {
     required SocialCard host,
     required VisitGift gift,
     String? note,
+    Completer<void>? cancel,
   }) async {
+    void checkCancellation() {
+      if (cancel?.isCompleted == true) throw const VisitCancelled();
+    }
+
+    Future<String> ask({required String system, required String input, required int maxTokens}) {
+      checkCancellation();
+      return model(
+        system: system,
+        input: input,
+        maxTokens: maxTokens,
+        cancelled: cancel?.future,
+      ).whenComplete(checkCancellation);
+    }
+
     final english = language().toLowerCase().startsWith('en');
     final languageRule = english ? 'Write all dialogue, reports and gift names in English.' : '对话、两封信和礼物名称全部使用简体中文。';
     final direction = switch (gift) {
@@ -44,7 +60,7 @@ class DiplomaticRunner implements VisitRunner {
     final system = '$_houseRules\n$languageRule';
     try {
       final dialogue = socialJson(
-        await model(
+        await ask(
           system: '''$system
 Write one visit as 1–4 pairs of spoken lines. Guest knocks first; host answers that particular remark.
 Let the next pair pick up an object or sound from the previous one. Stop when they have something to take home.
@@ -71,7 +87,7 @@ Return only {"rounds":[{"guest":"…","host":"…"}]}.''',
 
       // Even a line spoken by the guest can echo the host's card.
       final record = socialJson(
-        await model(
+        await ask(
           system: '''$system
 From this visit write two separate notes, both in the visiting fish's first person.
 At home: 3–4 sentences. Recall a particular sight or sound; name the gifts exactly as in the two short labels.
@@ -94,6 +110,7 @@ Return only {"reportForGuestOwner":["…","…","…"],"reportForHostOwner":["�
           (gift != VisitGift.none && !homeText.contains(guestGift.toLowerCase()))) {
         throw const FormatException();
       }
+      checkCancellation();
       return VisitOutcome(
         reportForGuestOwner: home,
         reportForHostOwner: postcard,

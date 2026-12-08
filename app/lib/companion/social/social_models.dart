@@ -5,6 +5,8 @@
 // Nothing here is private to the person: a [SocialCard] is what friends see,
 // a [VisitPostcard] is what both homes keep.
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'diplomatic_runner.dart';
@@ -297,9 +299,22 @@ abstract interface class SocialCardDrafter {
   Future<SocialCard> draft({required SocialCard base, required String persona, required int variant});
 }
 
+/// The owner withdrew a visit before its postcards were ready.
+class VisitCancelled implements Exception {
+  const VisitCancelled();
+}
+
 /// Plays a whole visit on this phone with no tools: at most four rounds.
 abstract interface class VisitRunner {
-  Future<VisitOutcome> run({required SocialCard guest, required SocialCard host, required VisitGift gift, String? note});
+  /// The caller owns one [cancel] signal per outing. Completing it also closes
+  /// the current request. An interrupted visit produces no postcard.
+  Future<VisitOutcome> run({
+    required SocialCard guest,
+    required SocialCard host,
+    required VisitGift gift,
+    String? note,
+    Completer<void>? cancel,
+  });
 }
 
 final socialCardDrafterProvider = Provider<SocialCardDrafter>((ref) => throw UnimplementedError());
