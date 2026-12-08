@@ -1,0 +1,28 @@
+import 'package:dsh_app/tavern/tavern_canvas.dart' show tavernStoryHtml;
+import 'package:dsh_app/tavern/tavern_islands.dart' show TavernIslandPart, tavernHtmlBlocks, tavernParts;
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test('tag examples in attributes leave the following prose in its own paragraphs', () {
+    for (final panel in [
+      '<div title="Example <textarea> here">panel</div>',
+      "<div title='Example > <pre> here'>panel</div>",
+      '<div title="Example\n\n<textarea> here">panel</div>',
+    ]) {
+      final message = '$panel\n\n## Next\n\nThe *end*.';
+      expect(tavernHtmlBlocks(message), [panel, '## Next', 'The *end*.']);
+      expect(tavernStoryHtml(message), '$panel\n<h2>Next</h2>\n<p>The <em>end</em>.</p>');
+      expect((tavernParts(message).single as TavernIslandPart).html, '$panel\n<p>## Next</p>\n<p>The <em>end</em>.</p>');
+    }
+  });
+
+  test('preformatted children and textarea text keep their own closing rules', () {
+    for (final panel in [
+      '<pre><span title="</pre>">a</span>\n  \nb</pre>',
+      '<textarea>Example <span title="\n\ntext</textarea>',
+      '<pre><!-- </pre> -->\n  \nb</pre>',
+    ]) {
+      expect(tavernHtmlBlocks('$panel\n\nTail'), [panel, 'Tail']);
+    }
+  });
+}
