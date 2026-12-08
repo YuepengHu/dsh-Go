@@ -319,6 +319,26 @@ class SafPathResolverTest {
         assertTrue(resolver.isChildDocument(parent, id("workspace:/sub/pooled-file")))
     }
 
+    @Test fun aPoolCowAnchorDoesNotAuthorizeALaterPoolNameOutsideTheSubtree() {
+        objectFile("20", "sibling secret")
+        val proot = file("root/.l2s/.l2s.secret.0002", "another sibling secret")
+        link("root/workspace/tawc-secret", "tawcroot:link:20")
+        link("root/workspace/proot-secret", proot.absolutePath)
+        for ((token, secret) in listOf("10" to "tawc-secret", "11" to "proot-secret")) {
+            objectLink(token, "../$secret")
+            val first = link("root/workspace/sub/link-$token", "tawcroot:link:$token")
+            val document = id("workspace:/sub/link-$token")
+            val result = resolver.resolve(document)
+            assertEquals(first, result.poolLink!!.file)
+            assertTrue(result.poolObject)
+            assertEquals("/root/workspace/$secret", result.guestPath)
+            assertFalse(resolver.isChildDocument(id("workspace:/sub"), document))
+            assertTrue(resolver.isChildDocument(id("workspace:/"), document))
+        }
+        link("root/workspace/sub/ordinary", "../tawc-secret")
+        assertFalse(resolver.isChildDocument(id("workspace:/sub"), id("workspace:/sub/ordinary")))
+    }
+
     @Test fun realSharedRootsCannotBeChangedEvenThroughParentAliases() {
         workspace
         link("alias", "/")

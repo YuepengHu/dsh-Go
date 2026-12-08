@@ -70,7 +70,8 @@ class SafPathResolver(
                 // A dangling leaf can be deleted without granting access to a missing target.
                 return childEntry.stat?.kind == SafNodeKind.SYMLINK
             }
-            val targetPath = if (target.poolObject) target.poolLink!!.file.toPath() else target.file.toPath()
+            // The first pool name is the COW anchor; later guest hops can name another object.
+            val targetPath = if (target.poolObject) host(guestSegments(target.guestPath)).toPath() else target.file.toPath()
             targetPath != root && targetPath.startsWith(root)
         } catch (_: SecurityException) { false } catch (_: FileNotFoundException) { false }
     }
