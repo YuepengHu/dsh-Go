@@ -106,7 +106,7 @@ bool tavernIsFrontend(String code) => code.contains('html>') || code.contains('<
 // attributes cannot start or end a preformatted block.
 final _blankLine = RegExp(r'\n[ \t]*\n');
 final _blockToken = RegExp(
-  r'''(\n[ \t]*\n)|<!--|<(/?)([a-z][\w:.-]*)(?=[ \t\n\f\r/>])(?:[^<>"']|"[^"]*"|'[^']*')*>''',
+  r'''(\n[ \t]*\n)|<!--|<(/?)([a-z][^ \t\n\f\r/'"<>]*)(?=[ \t\n\f\r/>])(?:[^<>"']|"[^"]*"|'[^']*')*>''',
   caseSensitive: false,
 );
 final _blockTextEnd = {
