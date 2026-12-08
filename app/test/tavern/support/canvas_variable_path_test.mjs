@@ -160,7 +160,10 @@ test('overlapping changes never overwrite a newer committed edit with an older r
   // Before the first read returns, a whole-object replacement is accepted.
   const newer=h.api.replaceVariables({owner:'B',newer:true},number(2));
   await newer;
-  const observed=Promise.allSettled([old]);await h.answer();await observed;await moved;
+  const rejected = assert.rejects(old, /version conflict/);
+  await h.answer();
+  await rejected;
+  await moved;
   assert.equal(h.db.get('B').newer,true);assert.equal(h.db.get('A').old,undefined);
 });
 
