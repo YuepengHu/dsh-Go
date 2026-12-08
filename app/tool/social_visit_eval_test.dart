@@ -72,7 +72,12 @@ void main() {
         final section = StringBuffer('\n## ${row['id']} · $locale\n\n');
         final usageLines = <String>[];
         var phase = '名片';
-        final SocialModel measured = ({required system, required input, required maxTokens, cancelled}) async {
+        Future<String> measured({
+          required String system,
+          required String input,
+          required int maxTokens,
+          Future<void>? cancelled,
+        }) async {
           final clock = Stopwatch()..start();
           usage.receipt = null;
           usage.incomplete = false;
@@ -100,7 +105,8 @@ void main() {
               '${usage.incomplete ? '部分回执 · ' : ''}$state',
             );
           }
-        };
+        }
+
         // Indented code blocks render model text literally in the local Markdown report.
         void show(String label, String text) {
           section.writeln('$label\n');
