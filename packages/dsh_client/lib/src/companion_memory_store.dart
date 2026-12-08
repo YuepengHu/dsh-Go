@@ -646,13 +646,13 @@ class CompanionMemoryStore {
     return result;
   }
 
-  void _recoverDeferredOriginals({String? throughId, Set<String> pendingEarlierScreenIds = const {}}) {
+  void _recoverDeferredOriginals({String? throughId, int? throughTime, Set<String> pendingEarlierScreenIds = const {}}) {
     // A replay calls submitMessage itself. Publish an error only after its
     // pass unwinds, so the current row cannot wait on its own transcript.
     _originalRecoveryFailure = null;
     final invalidReplyKeys = <(String, List<Object?>)>[];
     final replayed = _withScreenUsageJournal(create: false,
-        beforeIsolatingOriginals: (journal) => _replayOriginals(journal, throughId: throughId,
+        beforeIsolatingOriginals: (journal) => _replayOriginals(journal, throughId: throughId, throughTime: throughTime,
             pendingEarlierScreenIds: pendingEarlierScreenIds, salvaging: true),
         onFailure: (error) {
       // Only a lock or a full archive clears up later. A damaged journal must
@@ -666,7 +666,7 @@ class CompanionMemoryStore {
     }, (journal) {
       journal.execute('PRAGMA secure_delete=ON');
       journal.execute('BEGIN');
-      _replayOriginals(journal, throughId: throughId, pendingEarlierScreenIds: pendingEarlierScreenIds,
+      _replayOriginals(journal, throughId: throughId, throughTime: throughTime, pendingEarlierScreenIds: pendingEarlierScreenIds,
           invalidReplyKeys: invalidReplyKeys);
       journal.execute('COMMIT');
     });
@@ -693,7 +693,7 @@ class CompanionMemoryStore {
   // A damaged file stays intact under the isolation lock while readable
   // confirmations pass through the same authorization and ordering as usual.
   bool _replayOriginals(Database journal, {
-    String? throughId, bool salvaging = false, Set<String> pendingEarlierScreenIds = const {},
+    String? throughId, int? throughTime, bool salvaging = false, Set<String> pendingEarlierScreenIds = const {},
     List<(String, List<Object?>)>? invalidReplyKeys,
   }) {
     final current = archive;
@@ -701,6 +701,7 @@ class CompanionMemoryStore {
     final tracked = tables.contains('original_receipt_order');
     SqliteException? unreadable;
     var canIsolate = true;
+    Set<int>? callbackPositions;
     late final recoveredSequences = _readOriginalSequences(journal);
     final candidates = <({String table, String message, int? sequence, int? Function() pendingTime, int position, bool Function() replay, bool Function() valid})>[];
     for (final (table, apply) in [
@@ -737,6 +738,7 @@ class CompanionMemoryStore {
           if (valid()) canIsolate = false;
           continue;
         }
+        final position = candidates.length;
         bool replay() {
           _replayingTranscript = true;
           try {
@@ -754,7 +756,8 @@ class CompanionMemoryStore {
           }
           // A live callback may be saving this very receipt. Subsequent
           // confirmations still belong to their own future opportunity.
-          return throughId != null && throughId == (table == 'shown_screen_lines' ? row['source_id']
+          return (callbackPositions?.contains(position) ?? true) && throughId != null &&
+              throughId == (table == 'shown_screen_lines' ? row['source_id']
               : "reply:${row['source_id']}:${row['request_id']}");
         }
         final int? sequence;
@@ -773,7 +776,7 @@ class CompanionMemoryStore {
           return ready ? row['said_at'] as int : null;
         }
         candidates.add((table: table, message: message, sequence: sequence, pendingTime: pendingTime,
-            position: candidates.length, replay: replay, valid: valid));
+            position: position, replay: replay, valid: valid));
       }
     }
     var useTableOrder = false;
@@ -791,7 +794,9 @@ class CompanionMemoryStore {
       if (unsettled.any((receipt) => receipt.sequence == null)) {
         // Both the ordinary and fallback queries visit one table in rowid order.
         // That order has no meaning across two different receipt tables.
-        if (unsettled.any((receipt) => receipt.table != unsettled.first.table)) {
+        final liveCopies = !tracked && throughTime != null && throughId != null
+            ? candidates.where((receipt) => receipt.message == throughId).toList() : null;
+        if (unsettled.any((receipt) => receipt.table != unsettled.first.table) || (liveCopies?.isNotEmpty ?? false)) {
           if (tracked && unreadable != null) {
             // Its original sequence may become readable on the next pass.
             if (!salvaging) throw unreadable;
@@ -799,10 +804,26 @@ class CompanionMemoryStore {
           }
           // Legacy journals only recorded table-local insertion order. Merge by
           // speech time without reversing that order if the wall clock went back.
+          final pending = <int, int>{};
+          for (final receipt in unsettled) {
+            final at = receipt.pendingTime();
+            if (at != null) pending[receipt.position] = at;
+          }
+          if (liveCopies != null && liveCopies.isNotEmpty) {
+            final anchors = liveCopies.map((receipt) => receipt.position).where(pending.containsKey).toSet();
+            if (anchors.isEmpty) {
+              // No stored copy can append the live message. Place its callback
+              // in table order using its own speech time, never an invalid payload.
+              final slot = liveCopies.first.position;
+              anchors.add(slot);
+              pending[slot] = throughTime!;
+            }
+            callbackPositions = anchors;
+          }
           final latest = <String, int>{};
           final times = <int, int>{};
-          for (final receipt in unsettled) {
-            final saidAt = receipt.pendingTime();
+          for (final receipt in candidates) {
+            final saidAt = pending[receipt.position];
             if (saidAt == null) continue;
             final time = math.max(latest[receipt.table] ?? 0, saidAt);
             latest[receipt.table] = time;
@@ -1362,7 +1383,7 @@ class CompanionMemoryStore {
       _pollingRecoveryJournal = true;
       try {
         _retryDeferredScreenUsage(recoverOriginals: true, observedOriginal: probe == _TranscriptProbe.pending,
-            throughId: throughId, pendingEarlierScreenIds: pendingEarlier);
+            throughId: throughId, throughTime: saidAtUtc, pendingEarlierScreenIds: pendingEarlier);
       } finally {
         _pollingRecoveryJournal = false;
       }
