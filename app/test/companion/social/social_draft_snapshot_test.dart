@@ -30,7 +30,7 @@ void main() {
     final original = store.snapshot(_at).draft!;
     final edited = original.copyWith(ownerAlias: '我改的名字');
     store.issueInvite('token', _at.add(SocialStore.inviteLifetime));
-    store.redeemInvite('token', _peer, {'updatedAtMs': 1}, _at, Uint8List(1));
+    store.redeemInvite('token', _peer, {'updatedAtMs': 1}, _at, Uint8List(1), rejection: (_) => Uint8List(1));
     expect(store.snapshot(_at).draft, same(original));
     expect(
       store.receivePostcard(

@@ -608,6 +608,47 @@ void main() {
     expect(guest.state.pendingPairs, isEmpty);
   });
 
+  test('a withdrawn issuer keeps the request until an approved card can carry its refusal', () async {
+    final invite = (await host.actions.createInvite())!;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('companion_identity_owner', 'next companion');
+    await guest.publish();
+    await guest.actions.acceptInvite(invite.link.toString());
+    await host.actions.sync();
+    expect(host.state.card, isNull);
+    expect(host.state.neighbors, isEmpty);
+    expect(worker.mail[host.id], hasLength(1));
+    await host.publish();
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(guest.state.neighbors, isEmpty);
+    expect(guest.state.pendingPairs.single.refused, SocialFailure.inviteInvalid);
+    expect(worker.mail[host.id], isEmpty);
+  });
+
+  test('a request that expires while POST is in flight returns no pending result', () async {
+    final invite = (await host.actions.createInvite())!;
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    worker.beforeRequest = (request) async {
+      if (request.method == 'POST' && request.url.path == '/api/fish/v1/${host.id}/mail' && !entered.isCompleted) {
+        entered.complete();
+        await release.future;
+      }
+    };
+    final accepting = guest.actions.acceptInvite(invite.link.toString());
+    try {
+      await entered.future.timeout(const Duration(seconds: 5));
+      expect(guest.state.pendingPairs, hasLength(1));
+      worker.advance(const Duration(hours: 24));
+    } finally {
+      release.complete();
+    }
+    expect(await accepting, isNull);
+    expect(guest.state.pendingPairs, isEmpty);
+    expect(guest.state.neighbors, isEmpty);
+  });
+
   test('an old confirmation cannot complete a replacement request to the same neighbor', () async {
     final old = (await host.actions.createInvite())!;
     await guest.actions.acceptInvite(old.link.toString());
@@ -672,6 +713,23 @@ void main() {
     expect(guest.state.pendingPairs, isEmpty);
     guest.restart();
     await guest.actions.sync();
+    expect(guest.state.pendingPairs, isEmpty);
+  });
+
+  test('an unissued token produces an invalid refusal that can be dismissed', () async {
+    final invite = (await host.actions.createInvite())!;
+    final parts = invite.link.fragment.split('.');
+    final token = base64Url.decode(base64Url.normalize(parts[4]));
+    token[0] ^= 1;
+    parts[4] = encodeSocialBase64(token);
+    final unknown = invite.link.replace(fragment: parts.join('.'));
+    await guest.actions.acceptInvite(unknown.toString());
+    await host.actions.sync();
+    await guest.actions.sync();
+    expect(host.state.neighbors, isEmpty);
+    expect(guest.state.neighbors, isEmpty);
+    expect(guest.state.pendingPairs.single.refused, SocialFailure.inviteInvalid);
+    await guest.actions.dismissPendingPair(host.id);
     expect(guest.state.pendingPairs, isEmpty);
   });
 

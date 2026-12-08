@@ -408,7 +408,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       _db.mailSent(id);
     }
     _render();
-    return state.pendingPairs.firstWhere((pair) => pair.card.fishId == code.fishId);
+    return state.pendingPairs.where((pair) => pair.card.fishId == code.fishId).firstOrNull;
   }, forCurrentCompanion: true);
 
   SocialNeighbor _neighbor(String fishId) => state.neighbors.firstWhere(
@@ -484,8 +484,9 @@ class RealCompanionSocialController extends CompanionSocialController {
     final self = _own;
     if (id == _self.fishId || _db.isBlocked(id)) return true;
     if (mail.kind == 'pair') {
-      // Old invitations are revoked on a character switch.
-      if (self == null) return true;
+      // A switched companion needs an approved card before signing the
+      // refusal of a revoked code. Keep the frame available until then.
+      if (self == null) return false;
       final reply = sealSocialMail(
         self: _self,
         from: self,
