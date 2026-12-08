@@ -38,7 +38,7 @@ it('keeps fish mail bytes out of errors, quota requests, diagnostics and analyti
   const path = `https://go.chimneys.ai/api/fish/v1/${fish}/mail?debug=${proof}`;
   const post = () => worker.fetch(new Request(path, { method: 'POST', body: marker, headers: {
     'CF-Connecting-IP': ip, 'User-Agent': userAgent, Cookie: 'token=' + proof,
-    Authorization: 'Bearer ' + proof, 'X-Fish-Sig': proof, 'X-Fish-Time': '1',
+    Authorization: 'Bearer ' + proof, 'X-Fish-Sig': proof, 'X-Fish-Time': '1', 'X-Fish-Source': proof,
   } }), f.env, ctx.ctx);
 
   expect((await post()).status).toBe(204);
@@ -53,7 +53,10 @@ it('keeps fish mail bytes out of errors, quota requests, diagnostics and analyti
   expect(quotaNames).toHaveLength(2);
   expect(quotaNames[1]).toBe(quotaNames[0]);
   expect(limiter.keys).toHaveLength(2);
-  for (const r of boxRequests) expect(await r.text()).toBe(marker);
+  for (const r of boxRequests) {
+    expect(await r.text()).toBe(marker);
+    expect(r.headers.get('X-Fish-Source')).toBe(quotaNames[0]);
+  }
   const metadata = JSON.stringify({
     quotaNames, limiter: limiter.keys, errorBody, errorHeaders: [...error.headers],
     internals: [...quotaRequests, ...boxRequests].map(r => [r.url, [...r.headers]]),
