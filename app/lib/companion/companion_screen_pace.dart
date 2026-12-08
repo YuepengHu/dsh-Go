@@ -297,31 +297,54 @@ class CompanionScreenPace {
     r'|(?:据说|听说|提示说|通知说)(?=按钮|状态标签)',
     unicode: true,
   );
-  // Clause-initial 若 can also start a person's name or the quantity 若干.
-  // Recognize a condition when a predicate or screen-related subject follows it.
   static final _conditionalControl = RegExp(
-    r'假设|假如|如果|举例|例如|比如|^(?:倘若|要是|若(?:尚未|未|已|不|有|无|需|要|遇到|出现|'
-    r'网络|系统|界面|页面|屏幕|窗口|设备|服务|连接|按钮|用户|输入|登录))',
+    r'假[设如若定使]|如[果若]|倘[若使]|一旦|万一|即[使便]|除非|(?<![主需重次首紧])要是'
+    r'|^只要|只要(?!\s*(?:[￥¥$€£0-9零〇一二两三四五六七八九十百千万亿几半]|不到|大约))'
+    r'|举(?:例|(?:一?个)?例子)|[例比譬]如|打(?:一?个)?比方|比方说|(?:以|拿).+为例'
+    r'|^在.+情况下$|^当.+(?:时|时候)$',
+  );
+  static final _spokenOrWrittenWords = RegExp(r'(?:说|写|讲|听|读|录|留下|记下|引用)(?:过|下|出|来|完)?的话$');
+  // Bare 若 can introduce a condition with any subject. A quantity, idiom or
+  // a short name followed by a report of the person's activity is different.
+  static final _factualRuoLead = RegExp(
+    r'^若(?:干|.若.|无其事|有所思|无旁人)|^若(?![我你您他她它])[\p{Script=Han}]'
+    r'(?:(?:今天|今日|刚才|正在|目前|现在).+|(?:已经|已|刚)?(?:上线|在线|演示|签到|到场|发言|回复|出席|报到)(?:了|过|着)?)$',
+    unicode: true,
   );
 
-  static Iterable<(String, String)> _controlClauses(String text) sync* {
+  static bool _isConditionalControl(String clause) => _conditionalControl.hasMatch(clause) ||
+      (clause.endsWith('的话') && !_spokenOrWrittenWords.hasMatch(clause)) ||
+      (clause.startsWith('若') && !_factualRuoLead.hasMatch(clause));
+
+  static Iterable<(String, String, String)> _controlClauses(String text) sync* {
     final quotes = <String>[];
-    var start = 0;
+    final unquoted = StringBuffer();
+    var start = 0, visibleFrom = 0;
     for (final mark in _controlPunctuation.allMatches(text)) {
       final symbol = mark[0]!;
       if (symbol.startsWith(r'\')) continue;
       if (quotes.isNotEmpty && quotes.last == symbol) {
         quotes.removeLast();
+        if (quotes.isEmpty) visibleFrom = mark.end;
       } else if (_closingQuote[symbol] case final close?) {
         if (symbol != "'" || _openingControlQuote.matchAsPrefix(text, mark.start) != null) {
+          if (quotes.isEmpty) {
+            unquoted.write(text.substring(visibleFrom, mark.start));
+            unquoted.write(' ');
+          }
           quotes.add(close);
         }
       } else if (quotes.isEmpty && !_closingQuote.containsValue(symbol)) {
-        yield (text.substring(start, mark.start).trim(), symbol);
-        start = mark.end;
+        unquoted.write(text.substring(visibleFrom, mark.start));
+        yield (text.substring(start, mark.start).trim(), symbol, unquoted.toString().trim());
+        unquoted.clear();
+        start = visibleFrom = mark.end;
       }
     }
-    if (start < text.length) yield (text.substring(start).trim(), '');
+    if (start < text.length) {
+      if (quotes.isEmpty) unquoted.write(text.substring(visibleFrom));
+      yield (text.substring(start).trim(), '', unquoted.toString().trim());
+    }
   }
 
   static ({Map<(String, String?), bool?> states, String wording}) _controlStates(String text) {
@@ -329,11 +352,11 @@ class CompanionScreenPace {
     final states = <(String, String?), bool?>{};
     final wording = <String>[];
     var reported = false, conditional = false;
-    for (final (clause, end) in _controlClauses(text)) {
+    for (final (clause, end, unquoted) in _controlClauses(text)) {
       final quoteStart = clause.indexOf(_openingControlQuote);
       final lead = quoteStart < 0 ? clause : clause.substring(0, quoteStart);
       reported |= _reportedControl.hasMatch(lead);
-      conditional |= _conditionalControl.hasMatch(lead);
+      conditional |= _isConditionalControl(unquoted);
       final indirect = reported || conditional;
       final comma = end == '，' || end == ',';
       // A closed quotation ends reported speech, while a quoted value can be part of a condition.
