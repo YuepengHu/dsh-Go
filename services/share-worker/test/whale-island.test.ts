@@ -626,9 +626,10 @@ describe('POST /api/island/claim and GET /api/island/stats', () => {
     const { registry } = registryNs.getInstance();
 
     const gate = Promise.withResolvers<void>();
+    const bothStarted = Promise.withResolvers<void>();
     let entered = 0;
     registry.deriveDna = async (githubId, saltHex, attempt = 0) => {
-      entered++;
+      if (++entered === 2) bothStarted.resolve();
       await gate.promise;
       return deriveWhaleIslandDna(githubId, saltHex, attempt);
     };
@@ -636,7 +637,7 @@ describe('POST /api/island/claim and GET /api/island/stats', () => {
     const fetcher = mockGitHubFetcher({ userBody: { id: 777, login: 'racer' }, starStatus: 204 });
     const p1 = claimWhaleIsland(claimRequest('Bearer gho_race'), env, fetcher);
     const p2 = claimWhaleIsland(claimRequest('Bearer gho_race'), env, fetcher);
-    while (entered < 2) await Promise.resolve();
+    await bothStarted.promise;
     gate.resolve();
 
     const [r1, r2] = await Promise.all([p1, p2]);
