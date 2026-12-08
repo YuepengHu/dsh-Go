@@ -737,13 +737,13 @@ class CompanionMemoryStore {
         // Fetch the receipt directly and recover its order from the separate table.
         readBySlot = true;
         rows = _readableUsageRows(journal, table, includeSlot: true).where((row) =>
-            row['archive_id'] == current['id'] && _verifiedOriginalRow(table, row));
+            row['archive_id'] == current['id']);
       }
       for (final row in rows) {
-        bool valid() => readBySlot || _verifiedOriginalRow(table, row);
+        late final verified = _verifiedOriginalRow(table, row);
         if (table == 'shown_screen_lines' && row['source_id'] != throughId &&
             pendingEarlierScreenIds.contains(row['source_id'])) {
-          if (valid()) canIsolate = false;
+          if (verified) canIsolate = false;
           continue;
         }
         final position = candidates.length;
@@ -784,18 +784,21 @@ class CompanionMemoryStore {
           return ready ? row['said_at'] as int : null;
         }
         candidates.add((table: table, message: message, sequence: sequence, pendingTime: pendingTime,
-            position: position, replay: replay, valid: valid));
+            position: position, replay: replay, valid: () => verified));
       }
     }
     var useTableOrder = false;
-    if (unreadable != null) candidates.removeWhere((receipt) => !receipt.valid());
+    if (unreadable != null) {
+      // A readable key can still locate the live callback when its payload is invalid.
+      candidates.removeWhere((receipt) => !receipt.valid() && (tracked || receipt.message != throughId));
+    }
     // The collection visits each table contiguously. Readable legacy tables
     // also need a cross-table merge when more than one can append to history.
     final legacyAcrossTables = !tracked && candidates.isNotEmpty && candidates.first.table != candidates.last.table;
     if (unreadable != null || legacyAcrossTables) {
       // On a healthy read, keep invalid copies available for ordinary cleanup.
       // Only valid, still-unarchived receipts can affect transcript order.
-      final eligible = unreadable == null ? candidates.where((receipt) => receipt.valid()) : candidates;
+      final eligible = candidates.where((receipt) => receipt.valid());
       final unsettled = eligible.where((receipt) => _db.select(
           'SELECT 1 FROM memory_messages WHERE id=? UNION ALL SELECT 1 FROM memory_deleted_messages WHERE id=?',
           [receipt.message, receipt.message]).isEmpty).toList();
