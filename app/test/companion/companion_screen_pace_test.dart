@@ -448,6 +448,13 @@ void main() {
       ('reported named control', '她说，保存按钮现在可以点击了。', true),
       ('hypothetical named control', '如果界面加载完成，保存按钮现在可以点击了。', true),
       ('example of a named control', '比如，发送按钮现在可以点击了。', true),
+      ('curly single-quoted report', '她说：‘再等等呀，保存按钮现在可以点击了，那就点吧！’', true),
+      ('straight single-quoted report', "她说：'再等等呀，保存按钮现在可以点击了，那就点吧！'", true),
+      ('an English contraction before a direct statement', "提示是 Don't wait，保存按钮现在可以点击了。", false),
+      ('quoted value in a condition', '如果选中“初始状态”，保存按钮现在可以点击了。', true),
+      ('quoted value after an example', '举例，页面显示“加载完成”，发送按钮现在可以点击了。', true),
+      ('reported speech explicitly ends', '她说，“稍等，状态刚变化”，保存按钮现在可以点击了。', false),
+      ('a quoted condition has no force outside the notice', '提示写着“如果失败，稍后再试”，保存按钮现在可以点击了。', false),
       ('question about a named control', '发送按钮现在可以点击了？', true),
     ])
       (description, sentence, sentence.replaceFirst('可以', '不可以'), repeats),
