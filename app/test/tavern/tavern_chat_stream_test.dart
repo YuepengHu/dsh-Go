@@ -77,12 +77,20 @@ Future<int> _sendCountingRows(WidgetTester tester) async {
 }
 
 class _ReplySetting implements TavernScriptBridge {
+  _ReplySetting(this.waitForContext);
+
+  final bool waitForContext;
+  final contextReady = Completer<void>();
   final gate = Completer<TavernMvuInitialization>();
+  var opening = 0;
   var entered = 0;
 
   @override
-  Future<TavernScriptContext> openContext(TavernScriptContextSpec spec) async =>
-      TavernScriptContext(id: 'reply', engineEpoch: 'preview', instanceId: spec.instanceId, chatId: spec.chatId);
+  Future<TavernScriptContext> openContext(TavernScriptContextSpec spec) async {
+    opening++;
+    if (waitForContext) await contextReady.future;
+    return TavernScriptContext(id: 'reply', engineEpoch: 'preview', instanceId: spec.instanceId, chatId: spec.chatId);
+  }
 
   @override
   Future<TavernMvuInitialization> setMvuEnabled(String contextId, bool enabled) {
@@ -101,10 +109,12 @@ class _ReplySetting implements TavernScriptBridge {
 }
 
 class _ReplyHistory extends PreviewTavern {
-  _ReplyHistory({this.usesMvu = true}) : super(tick: const Duration(milliseconds: 2));
+  _ReplyHistory({this.usesMvu = true, bool waitForContext = false})
+    : setting = _ReplySetting(waitForContext),
+      super(tick: const Duration(milliseconds: 2));
 
   final bool usesMvu;
-  final setting = _ReplySetting();
+  final _ReplySetting setting;
   final calls = <(String, String)>[];
   late String chat;
   late String reply;
@@ -232,6 +242,7 @@ void main() {
           expect(tavern.calls, [(action, old.nodeId)]);
           if (action == 'continue') {
             expect(last.nodeId, old.nodeId);
+            expect(last.text, startsWith(old.text));
             expect(last.text.length, greaterThan(old.text.length));
           } else {
             expect(last.nodeId, isNot(old.nodeId));
@@ -254,5 +265,77 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 5));
     expect(tavern.stops, 1);
+  });
+
+  for (final action in ['continue', 'regenerate']) {
+    testWidgets('a history $action waits even before the native MVU setting is called', (tester) async {
+      final tavern = _ReplyHistory(waitForContext: true);
+      await _open(tester, tavern);
+      expect([tavern.setting.opening, tavern.setting.entered], [1, 0]);
+      final old = (await tavern.path(tavern.chat)).last;
+      expect(old.parentId, isNotNull);
+      if (action == 'continue') {
+        await tester.tap(find.byKey(const ValueKey('tavern-continue')));
+      } else {
+        await tester.enterText(find.byType(TextField), '/regen');
+        await tester.pump();
+        await tester.tap(_replyAction(tester, stop: false));
+      }
+      await tester.pump();
+      expect(tavern.setting.entered, 0);
+      expect(tavern.calls, isEmpty);
+
+      tavern.setting.contextReady.complete();
+      await tester.pump();
+      expect(tavern.setting.entered, 1);
+      expect(tavern.calls, isEmpty);
+      tavern.setting.gate.complete(TavernMvuInitialization(chatId: tavern.chat, enabled: true));
+      await tester.pump();
+      expect(tavern.calls, [(action, old.nodeId)]);
+      await tester.tap(_replyAction(tester, stop: true));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 5));
+    });
+  }
+
+  testWidgets('a known MVU setting failure releases an uncancelled history action once', (tester) async {
+    final tavern = _ReplyHistory();
+    await _open(tester, tavern);
+    await tester.tap(find.byKey(const ValueKey('tavern-continue')));
+    await tester.pump();
+    expect(tavern.calls, isEmpty);
+    tavern.setting.gate.completeError(StateError('Setting unavailable'));
+    await tester.pump();
+    expect(tavern.calls, [('continue', tavern.reply)]);
+    await tester.tap(_replyAction(tester, stop: true));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 5));
+  });
+
+  testWidgets('stopping a queued continuation lets a new regeneration wait for the same setting', (tester) async {
+    final tavern = _ReplyHistory(waitForContext: true);
+    await _open(tester, tavern);
+    final old = (await tavern.path(tavern.chat)).last;
+    await tester.tap(find.byKey(const ValueKey('tavern-continue')));
+    await tester.pump();
+    await tester.tap(_replyAction(tester, stop: true));
+    await tester.pump();
+    expect([tavern.stops, tavern.setting.entered], [1, 0]);
+
+    await tester.enterText(find.byType(TextField), '/regen');
+    await tester.pump();
+    await tester.tap(_replyAction(tester, stop: false));
+    await tester.pump();
+    expect(tavern.calls, isEmpty);
+    tavern.setting.contextReady.complete();
+    await tester.pump();
+    expect([tavern.setting.opening, tavern.setting.entered], [1, 1]);
+    expect(tavern.calls, isEmpty);
+    tavern.setting.gate.complete(TavernMvuInitialization(chatId: tavern.chat, enabled: true));
+    await tester.pump();
+    expect(tavern.calls, [('regenerate', old.nodeId)]);
+    await tester.tap(_replyAction(tester, stop: true));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 5));
   });
 }
