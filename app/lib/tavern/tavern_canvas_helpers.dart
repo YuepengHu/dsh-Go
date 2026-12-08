@@ -211,9 +211,10 @@ const _js = r'''
     var place=placements[source],depth=o&&typeof o.depth==='number'?o.depth:null,out=String(text);
     if(!place)throw new TypeError('source is one of '+Object.keys(placements).join(', '));
     if(destination!=='display'&&destination!=='prompt')throw new TypeError('destination is display or prompt');
+    if(!out)return out;
     ((res.regex||{}).rules||[]).forEach(function(rule){
       var x=rule.raw||{},pl=[].concat(x.placement||[]),legacy=pl.indexOf(0)>=0;
-      if(!rule.effective||(!legacy&&pl.indexOf(place)<0))return;
+      if(!out||!rule.effective||(!legacy&&pl.indexOf(place)<0))return;
       if(!legacy&&(destination==='display'?!x.markdownOnly:!x.promptOnly))return;
       if(depth!==null&&((typeof x.minDepth==='number'&&x.minDepth>=-1&&depth<x.minDepth)||
         (typeof x.maxDepth==='number'&&x.maxDepth>=0&&depth>x.maxDepth)))return;
