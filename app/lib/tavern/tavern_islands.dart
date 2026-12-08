@@ -61,6 +61,17 @@ final _encodedIslandHandler = RegExp(
 );
 final _eventAttribute = RegExp(r'^on[a-z]+$');
 
+// HTML's script type decision. An inert data block may display source as text.
+final _javaScriptMime = RegExp(
+  r'^(?:(?:application|text)/(?:x-)?(?:java|ecma)script|text/(?:javascript1\.[0-5]|jscript|livescript))$',
+  caseSensitive: false,
+);
+final _asciiSpaceEdges = RegExp(r'^[\t\n\f\r ]+|[\t\n\f\r ]+$');
+bool _runnableScript(String? type, String? language) {
+  if (type == null) return language == null || language.isEmpty || _javaScriptMime.hasMatch('text/$language');
+  return type.isEmpty || type.toLowerCase() == 'module' || _javaScriptMime.hasMatch(type.replaceAll(_asciiSpaceEdges, ''));
+}
+
 // Preserve the old script/import checks, including pages that already load Zod.
 bool _islandUsesZod(String html, String scripts) {
   if (_wantsZod.hasMatch(scripts)) return true;
@@ -69,16 +80,18 @@ bool _islandUsesZod(String html, String scripts) {
   if (!inScripts && !encoded && !(html.contains('z') && _unquotedZHandler.hasMatch(html))) return false;
 
   var used = false, owned = false, literalKey = false, indirectGlobal = false;
-  void inspect(String code) {
+  void inspect(String code, {bool runnable = true}) {
     if (_indirectGlobal.hasMatch(code)) indirectGlobal = true;
     final parts = _islandZ.allMatches(code);
     final ambiguous = (code.contains('`') || code.contains('/')) &&
         parts.any((m) => m[0] == '`' || m[0] == '/');
+    Set<int>? arrowNames;
     final mentions = ambiguous ? _islandNames.allMatches(code) : parts;
     for (final name in mentions) {
       if (name[1] == null) {
         if (name[0] == "'z'" || name[0] == '"z"' || name[0] == '`z`') literalKey = true;
-      } else if (_needsFactory(code, name)) {
+      } else if (_needsFactory(code, name, allowArrow: () =>
+          runnable && (!ambiguous || (arrowNames ??= _arrowNameStarts(code)).contains(name.start)))) {
         used = true;
       } else {
         owned = true;
@@ -91,7 +104,9 @@ bool _islandUsesZod(String html, String scripts) {
         (element.attributes['name'] == 'z' && const {'embed', 'form', 'iframe', 'img', 'object'}.contains(element.localName))) {
       owned = true;
     }
-    if (element.localName == 'script' && !element.attributes.containsKey('src')) inspect(element.text);
+    if (element.localName == 'script' && !element.attributes.containsKey('src')) {
+      inspect(element.text, runnable: _runnableScript(element.attributes['type'], element.attributes['language']));
+    }
     for (final attr in element.attributes.entries) {
       final name = attr.key;
       if (name is String && _eventAttribute.hasMatch(name)) {
@@ -105,7 +120,7 @@ bool _islandUsesZod(String html, String scripts) {
 
 // An optional member of an explicit global can be a test for an absent library.
 // A call on the parenthesized result still needs the factory to exist.
-bool _needsFactory(String code, Match name) {
+bool _needsFactory(String code, Match name, {bool Function()? allowArrow}) {
   if (name[1] == null) return false;
   final call = _schemaCall.matchAsPrefix(code, name.end);
   if (call == null) return false;
@@ -115,8 +130,8 @@ bool _needsFactory(String code, Match name) {
   final after = call[2]!.isNotEmpty ? call[2] : _requiredResult.matchAsPrefix(code, call.end)?[1];
   if (after == null) return false;
   final before = _leadingGroups.firstMatch(code.substring(0, name.start));
-  return before != null &&
-      _parens.allMatches(before[1]!).length >= _parens.allMatches(call[1]!).length + _parens.allMatches(after).length;
+  return before != null && (before[1] == null || allowArrow == null || allowArrow()) &&
+      _parens.allMatches(before[2]!).length >= _parens.allMatches(call[1]!).length + _parens.allMatches(after).length;
 }
 
 /// The page's code: its script elements and its inline handlers (onclick=…).
@@ -156,13 +171,30 @@ final _islandZ = RegExp(
   '$_islandNamePattern',
   unicode: true,
 );
+// Extra proof for an arrow in a unit containing a slash. Stop at the first
+// unresolved token; a later RegExp or template cannot change an earlier name.
+// Only after an assignment, skip a RegExp body of characters, escapes and flat
+// character classes. Nested classes remain unresolved.
+final _arrowTokens = RegExp(
+  r'''[0-9][ \t]*/[ \t]*(?=[0-9])|=[ \t]*/(?![/*])(?:[^/\\\[\r\n\u2028\u2029]|\\[^\r\n\u2028\u2029]|\[(?:[^\[\]\\\r\n\u2028\u2029]|\\[^\r\n\u2028\u2029])*\])+/[dgimsuvy]*|'''
+  '${_islandZ.pattern}',
+  unicode: true,
+);
+Set<int> _arrowNameStarts(String code) {
+  final starts = <int>{};
+  for (final part in _arrowTokens.allMatches(code)) {
+    if (part[0] == '/' || part[0] == '`') break;
+    if (part[1] != null) starts.add(part.start);
+  }
+  return starts;
+}
 final _indirectGlobal = RegExp(
   r'\b(?:window|globalThis|self)\s*(?:(?:\?\.\s*)?\[\s*[A-Za-z_$]|[,)]|\.\s*hasOwnProperty\s*\()|'
   r'\bin\s+(?:window|globalThis|self)\b|=\s*(?:window|globalThis|self)\s*(?:[,;)\r\n]|$)',
 );
 final _unquotedZHandler = RegExp(r'''\son[a-z]+\s*=\s*(?!["'])[^\s>]*z''', caseSensitive: false);
 final _requiredResult = RegExp(r'\s*\)\s*((?:\)\s*)+)(?:\.\s*[A-Za-z_$]|\[|\()');
-final _leadingGroups = RegExp(r'(?:^|[=(:,;!?{\[]|(?<![\w$.])return\b)\s*((?:\(\s*)+)$');
+final _leadingGroups = RegExp(r'(?:^|(=>)|[=(:,;!?{\[]|(?<![\w$.])return\b)\s*((?:\(\s*)+)$');
 final _parens = RegExp(r'[()]');
 final _wantsYaml = RegExp('\\bYAML\\b|$_module');
 
