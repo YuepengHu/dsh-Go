@@ -933,13 +933,14 @@ class _CompanionAgentVisit {
         visibleMemoryFollowup: visibleMemoryFollowup?.read,
       );
       lastSpokenAt = now;
-      await ref.read(companionPersonaProvider.notifier).ready;
+      final readIdentity = await companionIdentityReader(ref);
       if (!current()) return;
-      final persona = ref.read(companionPersonaProvider);
+      final identity = readIdentity(characterSourceKey);
+      final persona = identity.persona;
       final system = companionLightSystem(
         persona: companionPersona(
           custom: persona.custom,
-          name: ref.read(companionNameProvider) ?? character.name,
+          name: identity.name ?? character.name,
           callMe: persona.callMe,
           tools: true,
           moves: moves.rules(),
@@ -1805,9 +1806,10 @@ class _CompanionAgentVisit {
         // A failed preparation is skipped for this opportunity, not marked
         // asked. The next observation may consider another eligible card.
         followupAttempts.add(attempt);
-        await ref.read(companionPersonaProvider.notifier).ready;
+        final readIdentity = await companionIdentityReader(ref);
         if (!current() || !presentable(target.initiativeView)) return false;
-        final persona = ref.read(companionPersonaProvider);
+        final identity = readIdentity(characterSourceKey);
+        final persona = identity.persona;
         final wording = fromMemory ? owner.memoryInitiative : owner.followup;
         line = await wording(
           this,
@@ -1815,7 +1817,7 @@ class _CompanionAgentVisit {
           persona:
               companionPersonaPart(
                 custom: persona.custom,
-                name: ref.read(companionNameProvider) ?? character.name,
+                name: identity.name ?? character.name,
                 callMe: persona.callMe,
                 whale: companionIsWhale(characterSourceKey, character.name),
               ) +

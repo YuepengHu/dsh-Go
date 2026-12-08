@@ -755,16 +755,13 @@ class CompanionNameSetting extends Notifier<String?> {
   }
 
   /// [name] from now on; null or blank goes back to the pack's own.
-  Future<void> set(String? name) async {
+  Future<void> set(String? name, {bool requireSaved = false}) async {
     final trimmed = name?.trim();
     final next = trimmed == null || trimmed.isEmpty ? null : trimmed;
     state = next;
     final prefs = await SharedPreferences.getInstance();
-    if (next == null) {
-      await prefs.remove(_nameKey);
-    } else {
-      await prefs.setString(_nameKey, next);
-    }
+    final saved = next == null ? await prefs.remove(_nameKey) : await prefs.setString(_nameKey, next);
+    if (requireSaved && !saved) throw StateError('Companion name was not saved');
   }
 }
 
@@ -860,10 +857,11 @@ class CompanionPersonaController extends Notifier<CompanionPersonaSettings> {
     }
   }
 
-  Future<void> set(CompanionPersonaSettings next) async {
+  Future<void> set(CompanionPersonaSettings next, {bool requireSaved = false}) async {
     state = next;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(_personaKey, jsonEncode(next.toJson()));
+    final saved = await prefs.setString(_personaKey, jsonEncode(next.toJson()));
+    if (requireSaved && !saved) throw StateError('Companion persona was not saved');
   }
 }
 
@@ -873,10 +871,15 @@ final companionPersonaProvider = NotifierProvider<CompanionPersonaController, Co
 
 /// Set when the person renamed her elsewhere (她的设定): the room reacts once.
 class CompanionRenamed extends Notifier<String?> {
+  String? sourceKey;
+
   @override
   String? build() => null;
 
-  void set(String? name) => state = name;
+  void set(String? name, {String? sourceKey}) {
+    this.sourceKey = sourceKey;
+    state = name;
+  }
 }
 
 final companionRenamedProvider = NotifierProvider<CompanionRenamed, String?>(CompanionRenamed.new);

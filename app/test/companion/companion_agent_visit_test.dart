@@ -23,6 +23,7 @@ import 'package:dsh_app/companion/companion_moves.dart';
 import 'package:dsh_app/companion/companion_notice_channel.dart';
 import 'package:dsh_app/companion/companion_pack.dart';
 import 'package:dsh_app/companion/companion_public_lookup.dart';
+import 'package:dsh_app/companion/companion_roster.dart';
 import 'package:dsh_app/companion/companion_screen_observer.dart';
 import 'package:dsh_app/companion/companion_screen_pace.dart';
 import 'package:dsh_app/companion/companion_signal_consent.dart';
@@ -43,12 +44,14 @@ import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show SizedBox;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:timezone/timezone.dart' as tz;
 
@@ -819,6 +822,21 @@ class _AmbientUi extends _RoomUi implements CompanionAgentAmbientUi {
 
 // A decoded screen reading waits on an actual MethodChannel future. The
 // Agent/Observer/SQLite path is real; pixels, native leases and UI are ports.
+class _RefusedRosterOwner extends InMemorySharedPreferencesStore {
+  _RefusedRosterOwner(this.target) : super.empty();
+  final String target;
+  int refused = 0;
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) {
+    if (key == 'flutter.companion_identity_owner' && value == target) {
+      refused++;
+      return Future.value(false);
+    }
+    return super.setValue(type, key, value);
+  }
+}
+
 class _ScreenSamplePort {
   _ScreenSamplePort({
     this.frequency = 'live', this.seriousPerHour = 0, this.seriousUsed = 0,
@@ -2250,6 +2268,125 @@ void main() {
         expect(visit.database.select("SELECT id FROM memory_characters WHERE source_key='local:next'"), isEmpty);
       });
     }
+  }
+
+  for (final secondRequest in [false, true]) {
+    testWidgets('a refused role switch keeps the selected voice in screen history (second request: $secondRequest)', (
+      tester,
+    ) async {
+      const firstKey = 'local:mapmaker', secondKey = 'local:lighthouse';
+      const firstPersona = 'Count the amber lamps.', secondPersona = 'Read the silver sails.';
+      const oldLine = '制图师数了数码头的灯。', selectedLine = '守塔人看见了银色的帆。';
+      final previous = SharedPreferencesStorePlatform.instance;
+      final platform = _RefusedRosterOwner(secondKey);
+      SharedPreferences.resetStatic();
+      SharedPreferencesStorePlatform.instance = platform;
+      addTearDown(() {
+        SharedPreferences.resetStatic();
+        SharedPreferencesStorePlatform.instance = previous;
+      });
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('companion_mode', 'light');
+      await prefs.setBool('companion_initiative_enabled', false);
+      await prefs.setString('companion_identity_owner', firstKey);
+      await prefs.setString('companion_name', 'Amber');
+      await prefs.setString('companion_persona_v1', jsonEncode({'custom': firstPersona, 'callMe': 'Navigator'}));
+      await prefs.setString(
+        'companion_identity_v1:$secondKey',
+        jsonEncode({'name': 'Silver', 'custom': secondPersona}),
+      );
+      final screenSystems = <String>[], chatBodies = <Map>[];
+      final visit = (await tester.runAsync(
+        () => _Visit.open(
+          [],
+          auxiliary: (request) {
+            final body = jsonDecode(request.body) as Map;
+            final system = body['system'] as String;
+            final line = system.contains(firstPersona) ? oldLine : selectedLine;
+            if (system.contains('你正坐在对方身边')) {
+              screenSystems.add(system);
+              return _message(
+                words: jsonEncode({
+                  'scene': 'video',
+                  'mood': 'calm',
+                  'salience': 0.95,
+                  'busy': false,
+                  'quip': secondRequest ? '' : line,
+                  'saw': '海港',
+                  'emotion': 'calm',
+                }),
+              );
+            }
+            if (system.contains('屏幕观察只是应用传来的临时资料')) {
+              screenSystems.add(system);
+              return _message(words: line);
+            }
+            chatBodies.add(body);
+            return _message(words: '我们一起看海港。');
+          },
+        ),
+      ))!;
+      late WidgetRef widgetRef;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: visit.container,
+          child: Consumer(
+            builder: (_, ref, _) {
+              widgetRef = ref;
+              return const SizedBox.shrink();
+            },
+          ),
+        ),
+      );
+      await tester.runAsync(() async {
+        await companionAdoptIdentity(widgetRef, secondKey);
+        expect(platform.refused, 1);
+        expect((await platform.getAll())['flutter.companion_identity_owner'], firstKey);
+        const selected = CompanionCharacter(name: 'Lighthouse');
+        visit.attachment.updateCharacter(selected, const CompanionMoves(), sourceKey: secondKey);
+        final ui = _AmbientUi()..entered = Completer<void>();
+        final resident = visit.agent.retainAlwaysOn(
+          root: Future.value(visit.root),
+          character: selected,
+          moves: const CompanionMoves(),
+          sourceKey: secondKey,
+          ui: ui,
+          mapHandoff: CompanionMapHandoff(visit.container.read(companionMapsProvider)),
+        );
+        final port = (secondRequest ? _ScreenSamplePort(frequency: 'normal', seriousPerHour: 1) : _ScreenSamplePort())
+          ..install();
+        port.releaseNote.complete();
+        final observer = CompanionScreenObserver(agent: visit.agent);
+        try {
+          observer.start();
+          await ui.entered!.future.timeout(const Duration(seconds: 12));
+          bool isScreen(Map row) => (row['id'] as String).startsWith('screen:');
+          await _until(() => visit.memory.store.messages().any(isScreen));
+          observer.dispose();
+          final shown = visit.memory.store.messages().singleWhere(isScreen);
+          expect(shown['character_id'], visit.attachment.characterId);
+          await visit.attachment.submit('刚刚在海港看见了什么？');
+          final history = jsonEncode(chatBodies.single['messages']);
+          expect(
+            [ui.presented.single.text, shown['text'], history.contains(selectedLine), history.contains(oldLine)],
+            [selectedLine, selectedLine, true, false],
+          );
+          expect(screenSystems, hasLength(secondRequest ? 2 : 1));
+          for (final system in screenSystems) {
+            expect(system, contains(secondPersona));
+            expect(system, contains('Silver'));
+            expect(system, contains('Navigator'));
+            expect(system, isNot(contains(firstPersona)));
+          }
+        } finally {
+          observer.dispose();
+          await Future<void>.delayed(Duration.zero);
+          port.close();
+          resident.close();
+          await visit.close();
+        }
+      });
+    });
   }
 
   test('a character binding retry reports a full store to the room', () async {

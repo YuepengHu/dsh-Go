@@ -67,23 +67,24 @@ class _VisitNotices {
   Future<void> start(String path) async {
     _shownNotice = null;
     try {
-      await visit.ref.read(companionPersonaProvider.notifier).ready;
+      final readIdentity = await companionIdentityReader(visit.ref);
       if (!current) return;
       final model = CompanionNoticeModel(
         owner: owner,
         client: visit.agent._client,
         apiKey: () => visit.preparing || visit.agent.running ? '' : visit.agent._apiKey(),
         profile: () {
-          final persona = visit.ref.read(companionPersonaProvider);
+          final identity = readIdentity(visit.characterSourceKey);
+          final persona = identity.persona;
           return CompanionContextProfile(
             persona: persona.custom,
-            name: visit.ref.read(companionNameProvider) ?? visit.character.name ?? '',
+            name: identity.name ?? visit.character.name ?? '',
             callMe: persona.callMe,
             moves: visit.moves.rules() ?? '',
           );
         },
         defaultPersona: () => companionPersonaPart(
-          name: visit.ref.read(companionNameProvider) ?? visit.character.name,
+          name: readIdentity(visit.characterSourceKey).name ?? visit.character.name,
           whale: companionIsWhale(visit.characterSourceKey, visit.character.name),
         ),
         onUsage: visit.agent._onUsage,

@@ -1356,11 +1356,21 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     );
   }
 
+  ({String? name, CompanionPersonaSettings persona}) get _roomIdentity {
+    final read = ref.read(companionIdentityReaderProvider).value;
+    if (read != null) return read(_characterSourceKey);
+    final active = ref.read(companionPersonaProvider);
+    // Before the selected pack's settings have loaded, its own defaults are visible.
+    return _characterSourceKey == null
+        ? (name: ref.read(companionNameProvider), persona: active)
+        : (name: null, persona: CompanionPersonaSettings(callMe: active.callMe));
+  }
+
   /// Her name: the one the person gave her, else her pack's, else just "her".
-  String _name(L10n l10n) => ref.read(companionNameProvider) ?? _character.name ?? l10n.companionDefaultName;
+  String _name(L10n l10n) => _roomIdentity.name ?? _character.name ?? l10n.companionDefaultName;
 
   /// Introducing herself, by the name she goes by (if she has one).
-  String _firstHello(L10n l10n) => switch (ref.read(companionNameProvider) ?? _character.name) {
+  String _firstHello(L10n l10n) => switch (_roomIdentity.name ?? _character.name) {
     final name? => l10n.companionGreetFirst(name),
     null => l10n.companionGreetFirstNameless,
   };
@@ -1951,7 +1961,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   bool get _ownWhale =>
       _characterSourceKey != null &&
       companionIsWhale(_characterSourceKey, _character.name) &&
-      ref.read(companionPersonaProvider).custom.trim().isEmpty;
+      _roomIdentity.persona.custom.trim().isEmpty;
 
   /// What she says for [moment]: her pack's words, else her own written set,
   /// else the app's [fallback]. Asking also starts finding her own set.
@@ -1983,8 +1993,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   }
 
   ({String character, String fingerprint, String key}) _linesKey() {
-    final persona = ref.read(companionPersonaProvider);
-    final name = ref.read(companionNameProvider) ?? _character.name;
+    final identity = _roomIdentity;
+    final persona = identity.persona;
+    final name = identity.name ?? _character.name;
     final character = _characterSourceKey ?? name ?? '';
     final fingerprint = '${persona.fingerprint}:${name ?? ''}:${context.l10n.localeName}';
     return (character: character, fingerprint: fingerprint, key: '$character|$fingerprint');
@@ -2002,8 +2013,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _ownLines = cached;
       return;
     }
-    final persona = ref.read(companionPersonaProvider);
-    final name = ref.read(companionNameProvider) ?? _character.name;
+    final identity = _roomIdentity;
+    final persona = identity.persona;
+    final name = identity.name ?? _character.name;
     final locale = context.l10n.localeName;
     final apiKey = ref.read(settingsProvider).apiKey.trim();
     if (apiKey.isEmpty) return;
@@ -3729,7 +3741,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       }
     }
     return CompanionPanelHeader(
-      name: ref.read(companionNameProvider) ?? _character.name ?? l10n.companionTitle,
+      name: _roomIdentity.name ?? _character.name ?? l10n.companionTitle,
       mode: '${l10n.companionMenuMode} · ${_light ? l10n.companionModeLight : l10n.companionModeFull}',
       cover: activeCover,
       bondTitle: _affinityCharacter == null ? null : l10n.companionBondTitle,
@@ -3819,6 +3831,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                         MaterialPageRoute<void>(
                           builder: (_) => CompanionPersonaPage(
                             packName: _character.name,
+                            sourceKey: _characterSourceKey,
                             whale: companionIsWhale(_characterSourceKey, _character.name),
                           ),
                         ),
@@ -3969,6 +3982,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
                         MaterialPageRoute<void>(
                           builder: (_) => CompanionPersonaPage(
                             packName: _character.name,
+                            sourceKey: _characterSourceKey,
                             whale: companionIsWhale(_characterSourceKey, _character.name),
                           ),
                         ),
@@ -4231,11 +4245,16 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _accessible = MediaQuery.accessibleNavigationOf(context);
     ref.watch(companionInitiativeEnabledProvider);
     ref.watch(companionNameProvider);
+    ref.watch(companionIdentityReaderProvider);
     ref.listen(companionRenamedProvider, (_, name) {
       if (name == null) return;
-      ref.read(companionRenamedProvider.notifier).set(null);
-      // After the page over her has gone.
-      Timer(const Duration(milliseconds: 450), () => _renamedTo(name));
+      final renamed = ref.read(companionRenamedProvider.notifier);
+      final target = renamed.sourceKey ?? _characterSourceKey;
+      renamed.set(null);
+      // Answer only in the room whose editor has just closed.
+      Timer(const Duration(milliseconds: 450), () {
+        if (mounted && target == _characterSourceKey) _renamedTo(name);
+      });
     });
     _queueObserve();
     final surfaces = DshSurfaces.of(context);
@@ -4775,7 +4794,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         action();
       }, tiles: false);
       return AppPage(
-        title: ref.read(companionNameProvider) ?? _character.name ?? l10n.companionTitle,
+        title: _roomIdentity.name ?? _character.name ?? l10n.companionTitle,
         hero: _panelHeader(l10n),
         slivers: [
           SliverList.list(children: FadeInList.wrap(groups)),
