@@ -64,6 +64,27 @@ _CharacterIdentity _savedIdentity(SharedPreferences prefs, String key) {
   return (name: saved?['name'] as String?, custom: saved?['custom'] as String? ?? '');
 }
 
+typedef CompanionIdentityReader = ({String? name, CompanionPersonaSettings persona}) Function(String? sourceKey);
+
+/// Read each request's role at the point it is prepared. A selected pack can
+/// already be in the room when its settings switch is pending or was refused.
+/// The shared form of address stays current even when a role uses its backup.
+Future<CompanionIdentityReader> companionIdentityReader(Ref ref) async {
+  ref.read(companionNameProvider);
+  await ref.read(companionPersonaProvider.notifier).ready;
+  final prefs = await SharedPreferences.getInstance();
+  return (sourceKey) {
+    final active = ref.read(companionPersonaProvider);
+    final owner = prefs.getString(_ownerKey);
+    if (sourceKey != null && owner != null && (sourceKey != owner || prefs.getString(_switchFromKey) == owner)) {
+      final saved = _savedIdentity(prefs, sourceKey);
+      return (name: saved.name, persona: CompanionPersonaSettings(custom: saved.custom, callMe: active.callMe));
+    }
+    // The first installed character inherits the existing settings.
+    return (name: ref.read(companionNameProvider), persona: active);
+  };
+}
+
 Future<void> _confirmed(Future<bool> write) async {
   if (!await write) throw StateError('Companion identity was not saved');
 }
