@@ -27,7 +27,12 @@ def covered_lines(directory):
                 continue
             found = True
             hits = script["hits"]
-            lines.update(line for line, count in zip(hits[::2], hits[1::2]) if count)
+            for location, count in zip(hits[::2], hits[1::2]):
+                if count and isinstance(location, int):
+                    lines.add(location)
+                elif count:
+                    first, last = map(int, location.split("-"))
+                    lines.update(range(first, last + 1))
     if not found:
         raise RuntimeError("No coverage for the engine's script message implementation")
     return lines
@@ -48,7 +53,7 @@ def main():
             if bool(hit) != expected:
                 errors.append(name)
     if errors:
-        raise SystemExit("Unexpected sibling enumeration in: " + ", ".join(errors))
+        raise SystemExit("Unexpected sibling coverage in: " + ", ".join(errors))
 
 
 if __name__ == "__main__":
