@@ -631,29 +631,14 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
       sliver = sliver?.attached == true ? sliver : _transcriptSliver(position);
       final list = sliver;
       if (list == null) continue;
-      final first = list.firstChild;
-      final last = list.lastChild;
       final keys = _lastRows;
-      if (first == null || last == null || keys == null) continue;
+      if (keys == null) continue;
       final chronological = keys.indexOf(nodeId);
       if (chronological < 0) continue;
       final target = keys.length - 1 - chronological; // This list is reversed.
       final pixels = position.pixels;
-      final double edge;
-      if (target < list.indexOf(first)) {
-        edge = bounds.towardNewer(pixels, position.minScrollExtent);
-      } else if (target > list.indexOf(last)) {
-        edge = bounds.towardOlder(pixels, position.maxScrollExtent);
-      } else {
-        continue;
-      }
-      // Give a neighbouring row the usual short nudge before narrowing a long interval.
-      final delta = edge - pixels;
-      final step = position.viewportDimension * 0.8;
-      final next = i == 0
-          ? pixels + delta.clamp(-step, step)
-          : delta.abs() <= position.viewportDimension ? edge : (edge + pixels) / 2;
-      final offset = next.clamp(position.minScrollExtent, position.maxScrollExtent);
+      final offset = bounds.nextOffset(position, list, target, initial: i == 0);
+      if (offset == null) continue;
       if (offset == pixels) {
         if (i > 2) break;
         continue;
