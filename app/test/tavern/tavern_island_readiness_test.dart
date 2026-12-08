@@ -37,12 +37,13 @@ Future<void> _mount(
   Stream<TavernIslandStory> Function() stories, {
   String html = _html,
   bool noScripts = false,
+  List<String> Function()? libraries,
 }) async {
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
         tavernSettingsProvider.overrideWith(() => _Settings(noScripts)),
-        tavernCanvasLibrariesProvider.overrideWith((ref) async => const []),
+        tavernCanvasLibrariesProvider.overrideWith((ref) async => libraries?.call() ?? const []),
         tavernPersonaSelectionProvider('chat').overrideWith(
           (ref) async => const PersonaSelection(
             persona: null,
@@ -149,6 +150,44 @@ void main() {
       expect(find.textContaining('Synthetic story read failure'), findsNothing);
     } finally {
       await _unmount(tester, [first, next]);
+    }
+  });
+
+  testWidgets('printed handler examples show without loading helpers until a real control is present', (tester) async {
+    const example = '<code>&lt;button onclick="Mvu.getMvuData()"&gt;查看&lt;/button&gt;</code>';
+    const control = '<button onclick="this.textContent=SillyTavern.getContext().name1">查看</button>';
+    for (final (source, needsHelpers) in [
+      ('<div>$example</div>', false),
+      ('<div><pre>$example</pre></div>', false),
+      ('<div>$example$control</div>', true),
+    ]) {
+      var storyReads = 0;
+      var requestedLibraries = false;
+      try {
+        final html = tavernParts(source).whereType<TavernIslandPart>().single.html;
+        await _mount(
+          tester,
+          () {
+            storyReads++;
+            return Stream.value(_story(current: true));
+          },
+          html: html,
+          libraries: () {
+            requestedLibraries = true;
+            return const ['/* example library */'];
+          },
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
+        expect(storyReads, needsHelpers ? 1 : 0);
+        expect(requestedLibraries, needsHelpers);
+        final document = platform.controllers.last.documents.single;
+        expect(document, contains(html));
+        expect(document.contains('/* example library */'), needsHelpers);
+        expect(document.contains('var dshStory='), needsHelpers);
+      } finally {
+        await _unmount(tester, []);
+      }
     }
   });
 
