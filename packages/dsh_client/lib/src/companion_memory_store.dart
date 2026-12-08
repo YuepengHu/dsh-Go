@@ -768,18 +768,22 @@ class CompanionMemoryStore {
       }
     }
     var useTableOrder = false;
-    if (unreadable != null) {
-      candidates.removeWhere((receipt) => !receipt.valid());
-      // A copy whose message is already archived or forgotten appends nothing,
-      // so it cannot make the order of the remaining receipts ambiguous.
-      final unsettled = candidates.where((receipt) => _db.select(
+    if (unreadable != null) candidates.removeWhere((receipt) => !receipt.valid());
+    // The collection visits each table contiguously. Readable legacy tables
+    // also need a cross-table merge when more than one can append to history.
+    final legacyAcrossTables = !tracked && candidates.isNotEmpty && candidates.first.table != candidates.last.table;
+    if (unreadable != null || legacyAcrossTables) {
+      // On a healthy read, keep invalid copies available for ordinary cleanup.
+      // Only valid, still-unarchived receipts can affect transcript order.
+      final eligible = unreadable == null ? candidates.where((receipt) => receipt.valid()) : candidates;
+      final unsettled = eligible.where((receipt) => _db.select(
           'SELECT 1 FROM memory_messages WHERE id=? UNION ALL SELECT 1 FROM memory_deleted_messages WHERE id=?',
           [receipt.message, receipt.message]).isEmpty).toList();
       if (unsettled.any((receipt) => receipt.sequence == null)) {
         // Both the ordinary and fallback queries visit one table in rowid order.
         // That order has no meaning across two different receipt tables.
         if (unsettled.any((receipt) => receipt.table != unsettled.first.table)) {
-          if (tracked) {
+          if (tracked && unreadable != null) {
             // Its original sequence may become readable on the next pass.
             if (!salvaging) throw unreadable;
             return false;
