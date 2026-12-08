@@ -99,6 +99,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   late final Object _chatArchive = store.databasePath.isEmpty ? this : (store.databasePath, store.archiveId);
   final _chatWrites = <void Function()>[];
   final _queuedReplyJournals = <void Function(), bool Function()>{};
+  final _unwrittenChatReplies = <String, bool Function()>{};
   Future<void>? _chatWriteRetry;
   bool _flushingChatWrites = false;
   Future<bool>? _localMigration;
@@ -452,7 +453,23 @@ class CompanionMemoryOwner extends ChangeNotifier {
     if (failure case (final error, final stack)) Error.throwWithStackTrace(error, stack);
   }
 
-  void retryChatWrites() => (_pendingChatOwners[_chatArchive] ?? this)._attemptChatWrites();
+  bool journalChatReply(String requestId, bool Function() persist) {
+    final saved = persist();
+    if (saved) {
+      _unwrittenChatReplies.remove(requestId);
+    } else if (store.databasePath.isNotEmpty) {
+      _unwrittenChatReplies[requestId] = persist;
+    }
+    return saved;
+  }
+
+  // Failed receipt writes stay outside the FIFO used by new turns. Retrying the journal never waits on its lock.
+  void _retryUnwrittenChatReplies() => _unwrittenChatReplies.removeWhere((_, persist) => persist());
+
+  void retryChatWrites() {
+    _retryUnwrittenChatReplies();
+    (_pendingChatOwners[_chatArchive] ?? this)._attemptChatWrites();
+  }
 
   void _attemptChatWrites() {
     try {
@@ -464,7 +481,10 @@ class CompanionMemoryOwner extends ChangeNotifier {
     }
   }
 
-  void flushChatWrites() => (_pendingChatOwners[_chatArchive] ?? this)._flushChatWrites();
+  void flushChatWrites() {
+    _retryUnwrittenChatReplies();
+    (_pendingChatOwners[_chatArchive] ?? this)._flushChatWrites();
+  }
 
   void _flushChatWrites() {
     if (_flushingChatWrites) return;
@@ -1092,6 +1112,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
         return;
       }
       try {
+        _retryUnwrittenChatReplies();
         retryFinalPresence();
         retryScreenReceipts(closing: true);
       } finally {
@@ -1100,6 +1121,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
         // A later owner of this archive must not hand its writes to a closed store.
         _chatWrites.clear();
         _queuedReplyJournals.clear();
+        _unwrittenChatReplies.clear();
         _pendingChatOwners.removeWhere((_, owner) => identical(owner, this));
         store.close();
       }
