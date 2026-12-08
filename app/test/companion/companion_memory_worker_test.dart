@@ -2552,6 +2552,7 @@ void main() {
         failure = error;
       }
       await worker.stop();
+      phone.worker = null;
       phone.dispose();
       await pumpEventQueue();
 
