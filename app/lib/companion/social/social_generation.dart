@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/widgets.dart' show StringCharacters;
 
+import '../../diagnostics/ansi.dart';
 import '../../diagnostics/redact.dart';
 import 'social_models.dart' show SocialException, SocialFailure;
 
@@ -31,18 +32,28 @@ final _residual = RegExp(
 );
 final _punctuation = RegExp(r'[。！？；，、.!?;,:：…]');
 
-String socialInput(String text) {
-  // Match complete contact details before the diagnostics line-length cutoff.
+String _maskContacts(String text) {
   var cleaned = text.replaceAll(_privateKey, redactionMark);
   if (cleaned.contains('@')) cleaned = cleaned.replaceAll(_email, redactionMark);
   if (_urlMarker.hasMatch(cleaned)) cleaned = cleaned.replaceAll(_url, redactionMark);
-  cleaned = cleaned
+  return cleaned
       .replaceAll(_quotedPath, redactionMark)
       .replaceAll(_path, redactionMark)
       .replaceAll(_phone, redactionMark);
-  final masked = redactDiagnostics(cleaned);
-  // An unstructured credential declaration cannot safely supply a character trait.
-  return _residual.hasMatch(masked) ? redactionMark : masked;
+}
+
+String socialInput(String text) {
+  final plain = stripAnsi(text);
+  final credentials = redactDiagnostics(plain, truncateLongLines: false);
+  final masked = _maskContacts(credentials);
+  if (credentials != plain) {
+    // An overlapping contact and credential may each hide part of the other's pattern.
+    // If the two orders disagree, discard this field rather than retain either fragment.
+    final contacts = _maskContacts(plain);
+    if (contacts != plain && redactDiagnostics(contacts, truncateLongLines: false) != masked) return redactionMark;
+  }
+  if (_residual.hasMatch(masked)) return redactionMark;
+  return masked.length > maxLineLength ? redactDiagnostics(masked) : masked;
 }
 
 String socialOutput(String text) {

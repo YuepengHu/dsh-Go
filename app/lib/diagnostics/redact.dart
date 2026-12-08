@@ -90,10 +90,11 @@ const _prefixes = [
 ///
 /// Unlike the chat's display mask, nothing of a key's own characters stays.
 /// Lines longer than [maxLineLength] are cut first (an inlined image in a
-/// log line says nothing to a reader, and it keeps the scan short).
-String redactDiagnostics(String text) {
+/// log line says nothing to a reader, and it keeps the scan short). Callers
+/// applying other privacy filters can defer that cut until all spans are masked.
+String redactDiagnostics(String text, {bool truncateLongLines = true}) {
   var out = stripAnsi(text);
-  if (out.length > maxLineLength) {
+  if (truncateLongLines && out.length > maxLineLength) {
     out = out
         .split('\n')
         .map((line) {
