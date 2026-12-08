@@ -16,7 +16,7 @@ function identity() {
   const signingKey = publicKey.export({ format: 'jwk' }).x!;
   const id = createHash('sha256').update('dsh.fish.id.v1\n').update(Buffer.from(signingKey, 'base64url')).digest('hex').slice(0, 20);
   const path = (action: string) => `/api/fish/v1/${id}/${action}`;
-  const signed = (method: string, action: string, body?: string, time = Date.now()) => {
+  const signed = (method: string, action: string, body?: string | Uint8Array<ArrayBuffer>, time = Date.now()) => {
     const payload = ['dsh.fish.req.v1', method, path(action), time, createHash('sha256').update(body ?? '').digest('hex')].join('\n');
     return new Request(ORIGIN + path(action), { method, body, headers: {
       'X-Fish-Time': String(time), 'X-Fish-Key': signingKey, 'X-Fish-Sig': sign(null, Buffer.from(payload), privateKey).toString('base64url'),
@@ -134,12 +134,13 @@ describe('fish cards and blind mail', () => {
   it('retains quoted whitespace, escape state and UTF-8 across body chunks, and rejects invalid JSON tokens', async () => {
     const { fish, call } = setup();
     const card = fish.cardWith({ greetingLine: '两  个 🐳 " \\ 好' });
-    const text = ' \n\r\t'.repeat(3000) + JSON.stringify(card);
+    const padding = ' \n\r\t'.repeat(40_000);
+    const text = padding + JSON.stringify(card);
     const signed = fish.signed('PUT', 'card', text);
     const bytes = Buffer.from(text);
     const stream = new ReadableStream({ start(controller) {
-      controller.enqueue(bytes.subarray(0, 11995));
-      for (const byte of bytes.subarray(11995)) controller.enqueue(Uint8Array.of(byte));
+      controller.enqueue(bytes.subarray(0, padding.length - 5));
+      for (const byte of bytes.subarray(padding.length - 5)) controller.enqueue(Uint8Array.of(byte));
       controller.close();
     } });
     const r = await call(new Request(signed.url, { method: 'PUT', headers: signed.headers, body: stream, duplex: 'half' }));
@@ -149,6 +150,8 @@ describe('fish cards and blind mail', () => {
       '{"x":"unfinished}', '\ufeff{}', '{"x":0.5}', '{"x":9007199254740992}']) {
       await expectError(await call(fish.signed('PUT', 'card', raw)), 400, 'bad_request');
     }
+    await expectError(await call(fish.signed('PUT', 'card', Uint8Array.of(34, 0xc3, 0x28, 34))), 400, 'bad_request');
+    await expectError(await call(fish.signed('PUT', 'card', '"'.padEnd(7 * 8192 + 3, 'x'))), 413, 'too_large');
   });
 
   it('rejects missing or stale proof before requesting any PUT body bytes', async () => {
