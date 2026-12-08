@@ -14,7 +14,7 @@ void main() {
     var elapsed = Duration.zero;
     var wall = DateTime.utc(2026, 12, 9);
     final cadence = SocialPulseCadence(() => elapsed);
-    bool reserve() => cadence.reserve(() => store.reservePulse(wall));
+    bool reserve() => cadence.reserveFor(store, wall);
 
     expect(reserve(), isTrue);
     elapsed = const Duration(seconds: 1);
@@ -32,27 +32,27 @@ void main() {
     expect(cadence.remaining, SocialStore.pulseInterval);
   });
 
-  test('restart adopts the remaining persisted interval and protects it from a second clock change', () {
+  test('restart requires monotonic evidence even when the persisted wall time is 90 seconds old', () {
     var wall = DateTime.utc(2026, 12, 9);
     expect(store.reservePulse(wall), Duration.zero);
     wall = wall.add(const Duration(seconds: 90));
     var elapsed = Duration.zero;
     final restarted = SocialPulseCadence(() => elapsed);
-    bool reserve() => restarted.reserve(() => store.reservePulse(wall));
+    bool reserve() => restarted.reserveFor(store, wall);
     expect(reserve(), isFalse);
-    expect(restarted.remaining, const Duration(seconds: 90));
+    expect(restarted.remaining, const Duration(seconds: 180));
     wall = wall.add(const Duration(days: 1));
-    elapsed = const Duration(seconds: 89);
+    elapsed = const Duration(seconds: 179);
     expect(reserve(), isFalse);
     expect(restarted.remaining, const Duration(seconds: 1));
-    elapsed = const Duration(seconds: 90);
+    elapsed = const Duration(seconds: 180);
     expect(reserve(), isTrue);
   });
 
   test('persisted privacy settings never grant a heartbeat slot', () {
     var elapsed = Duration.zero;
     final cadence = SocialPulseCadence(() => elapsed);
-    bool reserve() => cadence.reserve(() => store.reservePulse(DateTime.utc(2026, 12, 9).add(elapsed)));
+    bool reserve() => cadence.reserveFor(store, DateTime.utc(2026, 12, 9).add(elapsed));
     store.setHidden(true);
     expect(reserve(), isFalse);
     store.setSharePulse(false);

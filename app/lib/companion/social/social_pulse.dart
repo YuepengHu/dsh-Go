@@ -36,7 +36,7 @@ Stream<OceanPulse?> watchSocialPulse(Ref ref, {required bool Function() enabled}
     try {
       final db = await store;
       if (!current()) return;
-      final post = cadence.reserve(() => db.reservePulse(now()));
+      final post = cadence.reserveFor(db, now());
       reserved = true;
       final count = await client.pulse(heartbeat: post);
       if (current()) output.add(count);
