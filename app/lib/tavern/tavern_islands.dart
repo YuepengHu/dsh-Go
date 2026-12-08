@@ -9,6 +9,8 @@
 import 'dart:convert';
 import 'dart:ui' show Color;
 
+import 'package:html/parser.dart' show parse;
+
 import 'tavern_components.dart';
 import 'tavern_page_perf.dart';
 
@@ -47,10 +49,29 @@ final class TavernComponentPart extends TavernPart {
 /// module (an MVU bundle reaches for them) or uses MVU. What the page's text
 /// and CSS say (an `@import`) does not count.
 bool tavernIslandNeeds(String name, String html) => switch (name) {
-  'zod' => _wantsZod.hasMatch(_scriptsOf(html)),
+  'zod' => _islandUsesZod(html, _scriptsOf(html)),
   'YAML' => _wantsYaml.hasMatch(_scriptsOf(html)),
   _ => true,
 };
+
+// Character references are decoded in HTML attributes, while script text is raw.
+final _encodedIslandHandler = RegExp(
+  r'''\son[a-z]+\s*=\s*(?:"[^"]*&|'[^']*&|(?!["'])[^\t\n\f\r >]*&)(?:#|[A-Za-z][A-Za-z0-9]*;)''',
+  caseSensitive: false,
+);
+final _eventAttribute = RegExp(r'^on[a-z]+$');
+
+bool _islandUsesZod(String html, String scripts) {
+  if (_wantsZod.hasMatch(scripts)) return true;
+  if (!html.contains('&') || !_encodedIslandHandler.hasMatch(html)) return false;
+  for (final element in parse(html).querySelectorAll('*')) {
+    for (final attribute in element.attributes.entries) {
+      final name = attribute.key;
+      if (name is String && _eventAttribute.hasMatch(name) && _wantsZod.hasMatch(attribute.value)) return true;
+    }
+  }
+  return false;
+}
 
 /// The page's code: its script elements and its inline handlers (onclick=…).
 String _scriptsOf(String html) => [
