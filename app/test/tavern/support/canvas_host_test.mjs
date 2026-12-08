@@ -78,6 +78,14 @@ function page({ loadedPresetId = 'p1', refuse = false, working = false, slow = 0
         this.target = target;
         this.options = options;
       }
+      change(type, name) {
+        const options = this.options;
+        if (type === 'attributes') {
+          if (!(options.attributes ?? !!options.attributeFilter)) return;
+          if (options.attributeFilter && !options.attributeFilter.includes(name)) return;
+        } else if (!options[type]) return;
+        this.fn();
+      }
     },
   };
   w.window = w;
@@ -362,14 +370,14 @@ test('ST places for buttons: made once, out of sight; what lands there told to t
   for (const id of ['send_form', 'qr--bar', 'qr--buttons', 'extensionsMenu']) assert.match(host.innerHTML, new RegExp(id));
   assert.equal(observers.length, 1);
   assert.equal(observers[0].target, host);
-  assert.deepEqual({ ...observers[0].options }, { childList: true, subtree: true, characterData: true });
+  assert.equal(observers[0].options.subtree, true);
 
   const menu = button('  猫神\n  剧场 ');
   const icon = button('', { title: '设置' });
   const bare = button('');
   const nested = button('里面', { inside: true });
   host.found = [menu, icon, bare, nested];
-  observers[0].fn();
+  observers[0].change('childList');
   assert.deepEqual(posts, [
     {
       type: 'hostButtons',
@@ -380,14 +388,68 @@ test('ST places for buttons: made once, out of sight; what lands there told to t
     },
   ]);
   // The same again: not told twice; ids stay with their buttons.
-  observers[0].fn();
+  observers[0].change('childList');
   assert.equal(posts.length, 1);
   host.found = [icon];
-  observers[0].fn();
+  observers[0].change('childList');
   assert.deepEqual(posts[1].buttons, [{ id: '2', label: '设置' }]);
 
   w.press('2');
   w.press('9');
   assert.equal(icon.clicks, 1);
   assert.equal(menu.clicks, 0);
+});
+
+test('the composer follows an icon label and keeps its click target', () => {
+  const { w, posts, observers } = page();
+  const made = dom(w);
+  w.hostAnchors();
+  const host = made[0];
+  const icon = button('');
+  host.found = [icon];
+  const observer = observers[0];
+  observer.change('childList');
+  assert.deepEqual(posts, []);
+
+  let name = '打开设置';
+  icon.getAttribute = key => key === 'aria-label' ? name : null;
+  observer.change('attributes', 'aria-label');
+  const first = posts.at(-1)?.buttons ?? [];
+  assert.deepEqual(first.map(b => b.label), ['打开设置']);
+  const id = first[0].id;
+  icon.title = '偏好';
+  observer.change('attributes', 'title');
+  assert.deepEqual(posts.at(-1).buttons, [{ id, label: '偏好' }]);
+  name = '关闭设置';
+  observer.change('attributes', 'aria-label');
+  assert.equal(posts.length, 2);
+  icon.title = '';
+  observer.change('attributes', 'title');
+  assert.deepEqual(posts.at(-1).buttons, [{ id, label: '关闭设置' }]);
+  w.press(id);
+  assert.equal(icon.clicks, 1);
+
+  let queries = 0;
+  host.querySelectorAll = () => { queries++; return host.found; };
+  for (const key of ['style', 'aria-expanded', 'data-dsh-press']) observer.change('attributes', key);
+  assert.equal(queries, 0);
+});
+
+test('a menu item can gain and lose its button role after it is attached', () => {
+  const { w, posts, observers } = page();
+  const made = dom(w);
+  w.hostAnchors();
+  const item = button('背包');
+  let lastId;
+  for (const key of ['role', 'class', 'onclick']) {
+    made[0].found = [item];
+    observers[0].change('attributes', key);
+    const buttons = posts.at(-1)?.buttons ?? [];
+    assert.deepEqual(buttons.map(b => b.label), ['背包']);
+    if (lastId) assert.equal(buttons[0].id, lastId);
+    lastId = buttons[0].id;
+    made[0].found = [];
+    observers[0].change('attributes', key);
+    assert.deepEqual(posts.at(-1).buttons, []);
+  }
 });
