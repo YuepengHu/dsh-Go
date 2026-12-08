@@ -27,9 +27,15 @@ void main() {
     expect(card.publicPersona, '把叶子画在 •••。雨后再添一笔。');
   });
 
-  test('a postcard keeps its English sentence ending when a web address is removed', () async {
+  test('a postcard keeps its English sentence ending after masking an address or local path', () async {
     const base = SocialCard(fishId: 'g', fishName: 'Ash', ownerAlias: 'June');
-    for (final address in ['https://example.org/garden', 'www.example.org/garden']) {
+    for (final address in [
+      'https://example.org/garden',
+      'www.example.org/garden',
+      '~/Garden/leaf.txt',
+      '/Users/Fern/Garden/leaf.txt',
+      r'C:\Users\Fern\Garden\leaf.txt',
+    ]) {
       final replies = [
         {
           'guestGift': 'tea',
