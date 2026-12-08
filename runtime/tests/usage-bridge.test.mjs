@@ -75,3 +75,21 @@ test('a backwards clock correction preserves the elapsed deadline and the next r
   assert.equal(days['2026-12-07'].plugins[0], 0);
   assert.equal(days['2026-12-08'].counts[0], 0);
 });
+
+test('collect distinguishes a recreated day without resetting other days', () => {
+  const start = Date.parse('2026-12-01T00:00:00Z');
+  let wall = start;
+  const usage = createUsage(() => wall);
+  const first = usage.pull(true);
+  const original = first.days['2026-12-01'].generation;
+  wall += 8 * 86400000;
+  const later = usage.pull(true);
+  assert.equal(later.days['2026-12-01'], undefined);
+  wall = start;
+  const rebuilt = usage.pull(true);
+  assert.equal(rebuilt.epoch, first.epoch);
+  assert.ok(Number.isSafeInteger(original));
+  assert.ok(rebuilt.days['2026-12-01'].generation > original);
+  assert.equal(rebuilt.days['2026-12-09'].generation, later.days['2026-12-09'].generation);
+  assert.equal(usage.pull(true).days['2026-12-01'].generation, rebuilt.days['2026-12-01'].generation);
+});
