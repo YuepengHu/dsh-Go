@@ -582,7 +582,7 @@ ${lowPower ? tavernCalmJs : ''}
   }
   dsh.scripts={
     ready:function(){
-      if(!loading)loading=call('snapshot').then(function(s){
+      if(!loading)loading=call('snapshot',{canvasMessages:true}).then(function(s){
         msgs=s.messages||[];
         for(var k in vars)if(k.indexOf('message:')===0&&vars[k].pending===undefined)delete vars[k];
         (s.variables||[]).forEach(function(v){
