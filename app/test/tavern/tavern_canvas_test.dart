@@ -35,7 +35,7 @@ class _Canvas {
 /// The selected path publishes a role-only edit. The display pass models a
 /// character-only replacement for 乙; its raw text and depth stay unchanged.
 class _RoleDisplay extends PreviewTavern {
-  late final String target;
+  late String target;
   var targetRole = TavernRole.user;
   final passes = <String>[];
   final inputs = <(String?, TavernRole?)>[];
@@ -118,6 +118,13 @@ TavernRunnableScript _script(
 Override _scripts(List<TavernRunnableScript> scripts) => tavernChatScriptsProvider.overrideWith(
   (ref, chat) => Stream.value(TavernChatScripts(chatId: chat.$1, characterId: chat.$2, scripts: scripts)),
 );
+
+class _RunningRoleDisplay extends _RoleDisplay {
+  final events = StreamController<TavernEvent>.broadcast(sync: true);
+
+  @override
+  Stream<TavernEvent> continueReply(String chatId, String nodeId) => events.stream;
+}
 
 Future<(PreviewTavern, String, _Canvas)> _chat(
   WidgetTester tester, {
@@ -502,6 +509,70 @@ void main() {
       {'mesid': 1, 'node': 'n2', 'name': '你', 'html': '<p>嗯</p>', 'user': true, 'system': false},
     ]);
   });
+
+  for (final editReply in [false, true]) {
+    final where = editReply ? 'the live reply' : 'a previous floor';
+    testWidgets('a role-only edit to $where is adopted while text checkpoints are skipped', (tester) async {
+      final source = _RunningRoleDisplay();
+      addTearDown(source.events.close);
+      final (_, chat, canvas) = await _chat(tester, source: source);
+      await tester.runAsync(() => source.send(chat, 'A question').drain<void>());
+      final reply = (await tester.runAsync(() => source.path(chat)))!.last;
+      expect(reply.role, TavernRole.character);
+      await source.edit(chat, reply.nodeId, '乙');
+      await tester.pumpAndSettle();
+      final replying = (await tester.runAsync(() => source.path(chat)))!.last;
+      final history = source.target;
+      TavernCanvasEntry earlier() => canvas.entries.singleWhere((e) => e.nodeId == history);
+
+      await tester.tap(find.byKey(const ValueKey('tavern-continue')));
+      await tester.pump();
+      expect(source.events.hasListener, isTrue);
+      source.events.add(TavernTurnStarted(replying));
+      source.events.add(TavernTextDelta(reply.nodeId, ' live'));
+      Future<void> drainDisplayFrames() async {
+        for (var i = 0; i < 10; i++) {
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+      }
+
+      await drainDisplayFrames();
+      expect(canvas.entries.any((e) => e.nodeId == reply.nodeId), isFalse);
+      expect(canvas.streaming!.value!.$2, contains('live'));
+
+      if (editReply) {
+        // MESSAGE_RECEIVED can write the physical reply before the turn delivers Done.
+        // The live overlay stays in place, while its mounted display subscription gets the new role.
+        source.target = reply.nodeId;
+        source.targetRole = TavernRole.system;
+        source.inputs.clear();
+        await source.edit(chat, reply.nodeId, '乙');
+        await drainDisplayFrames();
+        expect(source.inputs, contains(('乙', TavernRole.system)));
+        expect(canvas.entries.any((e) => e.nodeId == reply.nodeId), isFalse);
+        expect(canvas.streaming!.value!.$2, contains('live'));
+      } else {
+        // The selected path changes role alone, as after a committed script edit.
+        for (final role in [TavernRole.character, TavernRole.user]) {
+          source.targetRole = role;
+          await source.edit(chat, history, '乙');
+          await drainDisplayFrames();
+          expect(earlier().isUser, role == TavernRole.user);
+          expect(earlier().html, tavernStoryHtml(role == TavernRole.character ? '**命中**' : '乙'));
+        }
+      }
+
+      final reads = source.paths.length;
+      final builds = canvas.builds;
+      source.inputs.clear();
+      await source.edit(chat, reply.nodeId, '乙 live');
+      await drainDisplayFrames();
+      expect(source.paths.length, greaterThan(reads));
+      expect(source.inputs.where((input) => input.$1 == '乙 live' && input.$2 != null), isEmpty);
+      expect(canvas.builds, builds);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('a role edit refreshes the shown text of the same physical floor only', (tester) async {
     final source = _RoleDisplay();
