@@ -6120,6 +6120,80 @@ void main() {
     });
   }
 
+  for (final (scenario, elapsedGap, wallGap, showAgain) in [
+    ('ordinary expiry', 1800001, 1800001, true),
+    ('rollback within the window', 1799999, -86400000, false),
+    ('rollback past the window', 1800001, -86400000, true),
+    ('peer says the same words after rollback', 1800001, -86400000, false),
+    ('cold reopen after rollback', 1800001, -86400000, false),
+  ]) {
+    test('a screen observer ages the lines it actually showed: $scenario', () async {
+      const words = '小渔船又靠岸了。';
+      final dir = await Directory.systemTemp.createTemp('screen-local-age-');
+      final path = '${dir.path}/memory.sqlite';
+      var elapsed = 100000, wall = _now;
+      final reading = _message(words: jsonEncode({
+        'scene': 'video', 'mood': 'calm', 'salience': .99, 'busy': false,
+        'quip': words, 'emotion': 'neutral',
+      }));
+      Future<_Visit> open() => _Visit.open([reading, reading], memoryPath: path,
+        screenElapsedMilliseconds: () => elapsed,
+        clock: () => CompanionInitiativeClock(wallMs: wall, monoMs: elapsed, offsetMinutes: 480));
+      var visit = await open();
+      var ui = _AmbientUi();
+      var resident = _screenStoryResident(visit, ui);
+      var native = _ScreenSamplePort(frequency: 'normal')..install();
+      var observer = CompanionScreenObserver(agent: visit.agent);
+      Future<void> close() async {
+        if (!native.releaseNote.isCompleted) native.releaseNote.complete();
+        observer.dispose();
+        await pumpEventQueue();
+        native.close();
+        resident.close();
+        await visit.close();
+      }
+      try {
+        await resident.openMemory();
+        observer.start();
+        await native.noted.future.timeout(const Duration(seconds: 8));
+        native.releaseNote.complete();
+        await _until(() => native.finished.length == 1);
+        expect(ui.presented.map((line) => line.text), [words]);
+        expect(visit.memory.store.messages().where((row) => row['text'] == words), hasLength(1));
+        final cold = scenario == 'cold reopen after rollback';
+        if (cold) await close();
+        elapsed += elapsedGap;
+        wall += wallGap;
+        if (cold) {
+          visit = await open();
+          ui = _AmbientUi();
+          resident = _screenStoryResident(visit, ui);
+          native = _ScreenSamplePort(frequency: 'normal')..install();
+          observer = CompanionScreenObserver(agent: visit.agent);
+          await resident.openMemory();
+          observer.start();
+          await native.noted.future.timeout(const Duration(seconds: 8));
+          native.releaseNote.complete();
+        } else if (scenario == 'peer says the same words after rollback') {
+          final peer = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => wall);
+          try {
+            peer.submitMessage(id: 'screen::from-another-owner', sessionId: peer.lightSessionId,
+              role: 'assistant', characterId: visit.attachment.characterId, text: words,
+              saidAtUtc: wall, offsetMinutes: 480);
+          } finally {
+            peer.close();
+          }
+        }
+        await _until(() => native.finished.length == (cold ? 1 : 2));
+        expect(ui.presented.map((line) => line.text), [if (!cold) words, if (showAgain) words]);
+        expect(native.finished.last['outcome'], showAgain ? 'shown' : 'skipped');
+      } finally {
+        await close();
+        await dir.delete(recursive: true);
+      }
+    });
+  }
+
   for (final (name, first, aside, next, changed) in [
     ('18 remaining', '这一轮测试还剩18个失败。', '这一轮测试还剩1个失败。', '这一轮测试还剩18个失败。', true),
     ('1 remaining', '这一轮测试还剩18个失败。', '这一轮测试还剩1个失败。', '这一轮测试还剩1个失败。', false),
