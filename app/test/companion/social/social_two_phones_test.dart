@@ -25,6 +25,8 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart';
 
+import 'delayed_visit_model.dart';
+
 /// The HTTP boundary stores public cards and opaque mail. It has no phone keys.
 class _Worker {
   final cards = <String, List<int>>{};
@@ -155,6 +157,7 @@ class _Drafter implements SocialCardDrafter {
 }
 
 class _Runner implements VisitRunner {
+  VisitRunner? delegate;
   final calls = <({String host, VisitGift gift, String? note})>[];
 
   @override
@@ -166,6 +169,8 @@ class _Runner implements VisitRunner {
     Completer<void>? cancel,
   }) async {
     calls.add((host: host.fishId, gift: gift, note: note));
+    final runner = delegate;
+    if (runner != null) return runner.run(guest: guest, host: host, gift: gift, note: note, cancel: cancel);
     return const VisitOutcome(
       reportForGuestOwner: '我回来啦。',
       reportForHostOwner: '客人带来了茶。',
@@ -723,6 +728,87 @@ void main() {
     expect(updates, 0);
     expect(identical(guest.state.neighbors, before.neighbors), isTrue);
     expect(identical(guest.state.postcards, before.postcards), isTrue);
+  });
+
+  for (final interruption in ['role change', 'remove neighbor', 'restart']) {
+    test('an active model is cancelled on $interruption without changing a later visit', () async {
+      await pair();
+      final model = DelayedVisitModel();
+      guest.runner.delegate = model.runner;
+      await guest.actions.sendVisit(host.id, gift: VisitGift.shell);
+      await model.started.future.timeout(const Duration(seconds: 5));
+      switch (interruption) {
+        case 'role change':
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('companion_identity_owner', 'next-companion');
+          guest.container.read(socialRosterChangeProvider.notifier).changed();
+          await guest.actions.sync();
+        case 'remove neighbor':
+          await guest.actions.removeNeighbor(host.id);
+        case 'restart':
+          guest.restart();
+          await guest.actions.sync();
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(model.cancelled, isTrue);
+      expect(guest.state.outing, isNull);
+      if (interruption == 'role change') {
+        expect(guest.state.card, isNull);
+        await guest.publish();
+      }
+
+      guest.runner.delegate = null;
+      if (interruption != 'remove neighbor') {
+        await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+        await guest.waitStarted.future.timeout(const Duration(seconds: 5));
+      }
+      // Even a transport that finishes late must not publish its interrupted report.
+      model.reply.complete('{"late":true}');
+      await Future<void>.delayed(Duration.zero);
+      expect(model.calls, 1);
+      expect(guest.state.postcards, isEmpty);
+      expect(guest.state.visitFailure, isNull);
+      if (interruption != 'remove neighbor') {
+        expect(guest.state.outing?.gift, VisitGift.tea);
+        guest.finishWait.complete();
+        await guest.until((state) => state.homecoming != null);
+        expect(guest.state.postcards, hasLength(1));
+      } else {
+        await host.actions.sync();
+        expect(host.state.postcards, isEmpty);
+      }
+    });
+  }
+
+  test('a late transport failure cannot clear the next visit cancellation signal', () async {
+    await pair();
+    final previous = DelayedVisitModel();
+    guest.runner.delegate = previous.runner;
+    await guest.actions.sendVisit(host.id, gift: VisitGift.shell);
+    await previous.started.future.timeout(const Duration(seconds: 5));
+    guest.container.read(socialRosterChangeProvider.notifier).changed();
+    await guest.actions.sync();
+    final current = DelayedVisitModel();
+    guest.runner.delegate = current.runner;
+    await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+    await current.started.future.timeout(const Duration(seconds: 5));
+
+    previous.reply.completeError(StateError('late transport failure'));
+    await Future<void>.delayed(Duration.zero);
+    expect(previous.cancelled, isTrue);
+    expect(current.cancelled, isFalse);
+    expect(guest.state.outing?.gift, VisitGift.tea);
+    expect(guest.state.visitFailure, isNull);
+    await guest.actions.removeNeighbor(host.id);
+    await Future<void>.delayed(Duration.zero);
+    expect(current.cancelled, isTrue);
+    current.reply.complete('{"late":true}');
+    await Future<void>.delayed(Duration.zero);
+    expect(guest.state.outing, isNull);
+    expect(guest.state.visitFailure, isNull);
+    expect(guest.state.postcards, isEmpty);
+    await host.actions.sync();
+    expect(host.state.postcards, isEmpty);
   });
 
   test('an unfinished visit produces no postcard after the visitor restarts', () async {

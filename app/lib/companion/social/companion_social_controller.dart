@@ -64,6 +64,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   int _draftTicket = 0;
   Future<void>? _pendingDraft;
   SocialOuting? _outing;
+  Completer<void>? _visitCancel;
   VisitPostcard? _homecoming;
   SocialFailure? _visitFailure;
   SocialClient get _client => ref.read(socialClientProvider);
@@ -76,10 +77,11 @@ class RealCompanionSocialController extends CompanionSocialController {
     syncWhenRoomReopens(ref, _backgroundSync);
     final listener = AppLifecycleListener(onResume: _backgroundSync);
     ref.onDispose(listener.dispose);
+    ref.onDispose(_cancelVisit);
     ref.listen(socialRosterChangeProvider, (_, _) {
       // Invalidate work captured by the previous companion immediately. The
       // hosting queue serializes this withdrawal with an earlier in-flight PUT.
-      _outing = null;
+      _cancelVisit();
       _cancelDraft();
       unawaited(_local(_applyHosting).catchError((Object _) {}));
       unawaited(_local(_draftRosterIfNeeded).catchError((Object _) {}));
@@ -125,7 +127,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     _rosterKey = key;
     if (_db.reconcileRoster(key)) {
       _own = null;
-      _outing = null;
+      _cancelVisit();
       _homecoming = null;
       _visitFailure = null;
       _render();
@@ -561,8 +563,9 @@ class RealCompanionSocialController extends CompanionSocialController {
   ) async {
     final elapsed = Stopwatch()..start();
     final wait = ref.read(socialWaitProvider);
+    final cancel = _visitCancel = Completer<void>();
     try {
-      final result = await visitor.run(guest: guest.card, host: host.card, gift: trip.gift, note: note);
+      final result = await visitor.run(guest: guest.card, host: host.card, gift: trip.gift, note: note, cancel: cancel);
       if (!ref.mounted || _outing != trip) return;
       requirePublicText([
         result.reportForHostOwner,
@@ -617,7 +620,16 @@ class RealCompanionSocialController extends CompanionSocialController {
         _visitFailure = e is SocialException ? e.failure : SocialFailure.visitFailed;
         _render();
       }
+    } finally {
+      if (identical(_visitCancel, cancel)) _visitCancel = null;
     }
+  }
+
+  void _cancelVisit() {
+    _outing = null;
+    final cancel = _visitCancel;
+    _visitCancel = null;
+    cancel?.complete();
   }
 
   Future<void> _autoVisit() async {
@@ -702,7 +714,7 @@ class RealCompanionSocialController extends CompanionSocialController {
   @override
   Future<void> removeNeighbor(String fishId, {bool block = false}) => _local(() async {
     _db.removeNeighbor(fishId, block: block);
-    if (_outing?.neighbor.card.fishId == fishId) _outing = null;
+    if (_outing?.neighbor.card.fishId == fishId) _cancelVisit();
     _render();
   });
 }
