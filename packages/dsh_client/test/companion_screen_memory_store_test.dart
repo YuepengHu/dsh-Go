@@ -1972,6 +1972,62 @@ void main() {
     }
   }
 
+  for (final recorded in [false, true]) {
+    for (final cold in [false, true]) {
+      test('readable originals from different tables keep their recoverable order (recorded=$recorded, cold=$cold)', () {
+        final question = say('user::before', '灯在哪里？', role: 'user');
+        final archive = store.archiveId;
+        final control = store.archive['control_revision']! as int;
+        final start = now;
+        final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+            inputTokens: 3, outputTokens: 2)!;
+        store.markRequestSent(request);
+        now = start + 20;
+        deferScreen('screen::first');
+        expect(store.deferCompletedChatReply(source: question, requestId: request, controlRevision: control,
+            text: '码头。', saidAt: DateTime.fromMillisecondsSinceEpoch(start + 30, isUtc: true),
+            provider: 'local', model: 'model', usage: {'terminal': 'complete'}), isTrue);
+        expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: control,
+            text: '北岸。', saidAt: DateTime.fromMillisecondsSinceEpoch(start + 10, isUtc: true)), isTrue);
+        // Its own table recorded this line second, even though the wall clock moved backwards.
+        now = start + 5;
+        deferScreen('screen::last');
+        final side = sqlite3.open('${store.databasePath}.screen-usage.sqlite');
+        try {
+          expect(side.select('PRAGMA integrity_check').single.values.single, 'ok');
+          for (final table in ['shown_screen_lines', 'confirmed_host_replies', 'completed_chat_replies']) {
+            expect(side.select('SELECT rowid FROM $table WHERE archive_id=? ORDER BY rowid', [archive]), isNotEmpty);
+          }
+          if (!recorded) {
+            for (final trigger in side.select("SELECT name FROM sqlite_schema WHERE type='trigger'")) {
+              side.execute('DROP TRIGGER ${trigger['name']}');
+            }
+            side.execute('DROP TABLE original_receipt_order');
+          }
+        } finally {
+          side.close();
+        }
+        if (cold) {
+          store.close();
+          open();
+        }
+        now = start + 40;
+        say('user::after', '我看见了。', role: 'user');
+        final light = 'reply:user::before:$request';
+        final order = recorded
+            ? ['screen::first', light, 'reply:user::before:host', 'screen::last']
+            : ['reply:user::before:host', 'screen::first', 'screen::last', light];
+        for (var pass = 0; pass < 2; pass++) {
+          expect(store.messages().map((row) => row['id']), ['user::before', ...order, 'user::after']);
+          if (pass == 0) {
+            store.close();
+            open();
+          }
+        }
+      });
+    }
+  }
+
   test('an archived legacy screen copy does not hold back a reply behind an unreadable index', () {
     final question = say('user::before', '船到哪里了？', role: 'user');
     final control = store.archive['control_revision']! as int;
