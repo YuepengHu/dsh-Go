@@ -32,6 +32,12 @@ object SafPermissionPolicy {
         return if (ssh) mode and 0xfc0 else mode
     }
 
+    fun needsContent(guestPath: String): Boolean = executableRoots.any { guestPath.startsWith("$it/") } &&
+        guestPath.substringAfterLast('/').let { !it.endsWith(".so") && ".so." !in it }
+
+    fun appliesToChildren(guestPath: String): Boolean = guestPath.split('/').any { it == ".ssh" } ||
+        executableRoots.any { guestPath == it || guestPath.startsWith("$it/") }
+
     fun executable(prefix: ByteArray): Boolean =
         (prefix.size >= 4 && prefix[0] == 0x7f.toByte() && prefix[1] == 0x45.toByte() &&
             prefix[2] == 0x4c.toByte() && prefix[3] == 0x46.toByte()) ||
