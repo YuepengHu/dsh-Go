@@ -35,6 +35,7 @@ void main() {
       summary,
     ];
     final result = await compareVisitWriting(
+      gift: VisitGift.tea,
       visit: visit,
       ask: ({required system, required input, required maxTokens, cancelled}) async {
         requests.add(input);
@@ -75,6 +76,7 @@ void main() {
       const whole = {'guest': 'A cup of plum tea?', 'host': 'Take this spoon.'};
       const pair = {'guest': 'Could the lid sit here?', 'host': 'Beside the bowl.'};
       final result = await compareVisitWriting(
+        gift: VisitGift.tea,
         visit: visit,
         ask: ({required system, required input, required maxTokens, cancelled}) async {
           if (maxTokens == 1000) return jsonEncode(summary);
@@ -143,6 +145,7 @@ void main() {
       SocialFailure? failure;
       try {
         result = await compareVisitWriting(
+          gift: gift,
           visit: (model) => DiplomaticRunner(model, () => 'en').run(guest: guest, host: host, gift: gift),
           ask: ({required system, required input, required maxTokens, cancelled}) async {
             requests[phase]!.add(maxTokens);

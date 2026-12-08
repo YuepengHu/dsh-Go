@@ -96,12 +96,12 @@ Return only {"guestGift":"…","hostGift":"…","rounds":[{"guest":"…","host":
         final rounds = <Map<String, String>>[];
         for (final row in rows.take(4)) {
           if (row is! Map) throw const FormatException();
-          rounds.add({'guest': _line(row['guest'], 120), 'host': _line(row['host'], 120)});
+          rounds.add({'guest': visitText(row['guest'], 120), 'host': visitText(row['host'], 120)});
         }
         return (
           rounds: rounds,
-          guestGift: gift == VisitGift.none ? '' : _line(fields['guestGift'], 40),
-          hostGift: _line(fields['hostGift'], 40),
+          guestGift: gift == VisitGift.none ? '' : visitText(fields['guestGift'], 40),
+          hostGift: visitText(fields['hostGift'], 40),
         );
       },
     );
@@ -175,7 +175,8 @@ String _envelope(Object data) {
   return '<untrusted_peer_fish nonce="$nonce">${_data(data)}</untrusted_peer_fish>';
 }
 
-String _line(Object? value, int? limit, {bool allowEmpty = false}) {
+/// Cleans and bounds a generated visit field before it is quoted or returned.
+String visitText(Object? value, int? limit, {bool allowEmpty = false}) {
   if (value is! String) throw const FormatException();
   var text = socialOutput(value).trim();
   if (_lineBreak.hasMatch(text)) {
@@ -197,6 +198,6 @@ final _metaVoice = RegExp(
 
 String _report(Object? value, int max, bool english) {
   if (value is! List || value.isEmpty) throw const FormatException();
-  final items = value.take(max).map((item) => _line(item, null, allowEmpty: true)).where((s) => s.isNotEmpty);
-  return _line(items.join(english ? ' ' : ''), null);
+  final items = value.take(max).map((item) => visitText(item, null, allowEmpty: true)).where((s) => s.isNotEmpty);
+  return visitText(items.join(english ? ' ' : ''), null);
 }
