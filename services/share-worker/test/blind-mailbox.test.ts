@@ -518,4 +518,50 @@ describe('fish cards and blind mail', () => {
     await expectError(await reserve(1), 429, 'rate_limited');
   });
 
+  it('preserves replay and source limits in existing rowid tables across restart, ack and expiry', async () => {
+    const { fish, boxes, post, call, get } = setup();
+    const { storage } = boxes.entry(fish.id);
+    // These tables were created before the WITHOUT ROWID deployment.
+    storage.db.exec(`
+      CREATE TABLE frames (id TEXT PRIMARY KEY, at INTEGER NOT NULL, body TEXT NOT NULL, bytes INTEGER NOT NULL);
+      CREATE TABLE frame_sources (id TEXT PRIMARY KEY REFERENCES frames(id) ON DELETE CASCADE, source TEXT NOT NULL);
+      CREATE TABLE seen (sig TEXT PRIMARY KEY, until INTEGER NOT NULL);
+    `);
+    const bytes = new Uint8Array(8192).fill(7);
+    expect((await post(bytes)).status).toBe(204);
+    expect((await post(bytes)).status).toBe(204);
+    const priorGet = fish.signed('GET', 'mail', undefined, START + FIVE_MIN);
+    const frames = (await (await call(priorGet.clone())).json()).frames;
+    expect(frames).toHaveLength(2);
+
+    boxes.restart(fish.id);
+    vi.setSystemTime(START + 2 * FIVE_MIN);
+    await expectError(await call(priorGet.clone()), 401, 'bad_signature');
+    await expectError(await post(Uint8Array.of(1)), 429, 'mailbox_full');
+    const ack = fish.signed('POST', 'mail/ack', JSON.stringify({ ids: [frames[0].id, frames[0].id] }));
+    expect((await call(ack)).status).toBe(204);
+    expect(storage.db.prepare('SELECT COUNT(*) AS n FROM frame_sources').get()).toEqual({ n: 1 });
+    expect((await post(bytes)).status).toBe(204);
+    await expectError(await post(Uint8Array.of(1)), 429, 'mailbox_full');
+    const remaining = (await (await get()).json()).frames;
+    expect(remaining).toEqual([
+      frames[1],
+      { id: expect.any(String), at: Date.now(), body: Buffer.from(bytes).toString('base64url') },
+    ]);
+
+    boxes.restart(fish.id);
+    vi.setSystemTime(START + WEEK);
+    expect((await post(bytes)).status).toBe(204);
+    expect((await (await get()).json()).frames.map(frame => frame.at)).toEqual([
+      START + 2 * FIVE_MIN, START + WEEK,
+    ]);
+    vi.setSystemTime(START + 2 * WEEK);
+    await boxes.entry(fish.id).object.alarm();
+    expect(storage.alarm).toBe(null);
+    expect((await post(Uint8Array.of(9))).status).toBe(204);
+    expect((await (await get()).json()).frames).toEqual([
+      { id: expect.any(String), at: Date.now(), body: 'CQ' },
+    ]);
+  });
+
 });
