@@ -82,6 +82,21 @@ void main() {
     expect(await currentSocialRosterOwner(), isNotNull);
   });
 
+  testWidgets('a damaged handoff marker can be replaced without losing the current profile', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'companion_identity_owner': 'A', 'companion_identity_handoff_v1': 'broken', 'companion_name': '阿蓝',
+    });
+    expect(await currentSocialRosterOwner(), isNull);
+    late WidgetRef ref;
+    await tester.pumpWidget(ProviderScope(child: Consumer(builder: (context, r, _) {
+      ref = r;
+      return const SizedBox.shrink();
+    })));
+    await companionAdoptIdentity(ref, 'A');
+    expect(await currentSocialRosterOwner(), isNotNull);
+    expect(ref.read(companionNameProvider), '阿蓝');
+  });
+
   test('late draft cannot cross a switch; offline withdrawal is retried before a fresh confirmation', () async {
     SharedPreferences.setMockInitialValues({'companion_identity_owner': 'A'});
     final prefs = await SharedPreferences.getInstance();

@@ -34,8 +34,9 @@ Future<bool> companionAdoptIdentity(WidgetRef ref, String key) =>
 // Record the target before updating either character's settings. Even if the
 // controller sleeps through A -> B -> A it must reject its old confirmation.
 Future<bool> _beginHandoff(SharedPreferences prefs, String? target) {
-  final previous = jsonDecode(prefs.getString(_handoffKey) ?? '[0,null]') as List;
-  return prefs.setString(_handoffKey, jsonEncode([(previous[0] as int) + 1, target]));
+  final raw = prefs.get(_handoffKey);
+  final previous = raw == null ? 0 : _readHandoff(raw)?.serial ?? DateTime.now().microsecondsSinceEpoch;
+  return prefs.setString(_handoffKey, jsonEncode([previous + 1, target]));
 }
 
 /// Settings that can't be read or written (or a room already gone) leave
@@ -55,8 +56,14 @@ Future<bool> _adopt(WidgetRef ref, String key) async {
   await Future.wait([names.ready, personas.ready]);
   final prefs = await SharedPreferences.getInstance();
   final owner = prefs.getString(_ownerKey);
-  final raw = prefs.getString(_handoffKey);
-  final incomplete = raw != null && (jsonDecode(raw) as List)[1] != owner;
+  final raw = prefs.get(_handoffKey);
+  final handoff = _readHandoff(raw);
+  final corrupt = raw != null && handoff == null;
+  final incomplete = handoff != null && handoff.target != owner;
+  if (owner == key && corrupt) {
+    if (await _beginHandoff(prefs, owner)) changes.changed();
+    return false;
+  }
   if (owner == key && !incomplete) return false;
   if (owner == null) {
     if (await _beginHandoff(prefs, key) && await prefs.setString(_ownerKey, key)) changes.changed();
@@ -81,7 +88,8 @@ Future<bool> _adopt(WidgetRef ref, String key) async {
   }
   await names.set(saved?['name'] as String?);
   await personas.set(CompanionPersonaSettings(custom: saved?['custom'] as String? ?? '', callMe: persona.callMe));
-  if (await prefs.setString(_ownerKey, key)) changes.changed();
+  if (!await prefs.setString(_ownerKey, key)) return false;
+  changes.changed();
   return true;
 }
 
@@ -99,6 +107,7 @@ Future<bool> _forget(WidgetRef ref, String key) async {
   final persona = ref.read(companionPersonaProvider);
   await ref.read(companionNameProvider.notifier).set(null);
   await ref.read(companionPersonaProvider.notifier).set(CompanionPersonaSettings(callMe: persona.callMe));
-  if (await prefs.remove(_ownerKey)) changes.changed();
+  if (!await prefs.remove(_ownerKey)) return false;
+  changes.changed();
   return true;
 }
