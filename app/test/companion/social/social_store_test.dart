@@ -68,6 +68,27 @@ void main() {
     expect(store.pendingHosting, isNull);
   });
 
+  test('published updates coalesce, stop when hidden and cannot be cleared by late acknowledgements', () {
+    store.issueInvite('code', _at.add(SocialStore.inviteLifetime));
+    store.redeemInvite('code', _friend, _wire, _at, _frame);
+    final confirmation = store.pendingMail().single.id;
+    expect(store.nextDraftVariant(), 1);
+    store.saveDraft(_me);
+    reopen();
+    expect(store.nextDraftVariant(), 2);
+    expect(store.pendingMail(), hasLength(1));
+    store.savePublished(_me, _wire, updates: {'friend': Uint8List.fromList([4]), 'removed': _frame});
+    final previous = store.pendingMail().last.id;
+    store.savePublished(_me, _wire, updates: {'friend': Uint8List.fromList([5])});
+    store.mailSent(previous);
+    expect(store.pendingMail().map((m) => m.fishId), ['friend', 'friend']);
+    expect(store.pendingMail().last.frame, [5]);
+    store.setHidden(true);
+    store.savePublished(_me, _wire, updates: {'friend': _frame});
+    reopen();
+    expect(store.pendingMail().single.id, confirmation);
+  });
+
   test('only one transaction spends an invite; rejected, early and expired attempts add nothing', () {
     const other = SocialCard(fishId: 'other', fishName: '客人', ownerAlias: '');
     final end = _at.add(SocialStore.inviteLifetime);

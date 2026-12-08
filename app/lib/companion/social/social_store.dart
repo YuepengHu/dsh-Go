@@ -45,6 +45,13 @@ class SocialStore {
       );
       CREATE UNIQUE INDEX IF NOT EXISTS pending_pair ON outbox(fish) WHERE pair_card IS NOT NULL;
     ''');
+    _transaction(() {
+      if (_db.userVersion == 0) {
+        _db.execute('ALTER TABLE settings ADD COLUMN draft_variant INTEGER NOT NULL DEFAULT 0');
+        _db.execute('ALTER TABLE outbox ADD COLUMN card_update INTEGER NOT NULL DEFAULT 0');
+        _db.userVersion = 1;
+      }
+    });
     _db.execute('''
       CREATE TRIGGER IF NOT EXISTS changed_settings AFTER UPDATE OF card,wire,draft,pace,days,cap,pulse,hidden ON settings
       WHEN OLD.card IS NOT NEW.card OR OLD.wire IS NOT NEW.wire OR OLD.draft IS NOT NEW.draft OR
@@ -75,7 +82,7 @@ class SocialStore {
       _db.execute('COMMIT');
       return result;
     } catch (_) {
-      _db.execute('ROLLBACK');
+      if (!_db.autocommit) _db.execute('ROLLBACK');
       rethrow;
     }
   }
@@ -144,22 +151,38 @@ class SocialStore {
     return rows.isEmpty ? null : _map(rows.single['wire'] as String);
   }
 
+  int nextDraftVariant() => _transaction(() {
+    _db.execute('UPDATE settings SET draft_variant=draft_variant+1');
+    return _db.select('SELECT draft_variant FROM settings').single['draft_variant'] as int;
+  });
+
   void saveDraft(SocialCard card) =>
       _db.execute('UPDATE settings SET draft=?', [jsonEncode(_cardJson(card))]);
 
-  void savePublished(SocialCard card, Map<String, dynamic> wire) =>
-      _db.execute('UPDATE settings SET card=?,wire=?,draft=NULL, hosting_dirty=1, hosting_revision=hosting_revision+1',
-          [jsonEncode(_cardJson(card)), jsonEncode(wire)]);
+  void savePublished(SocialCard card, Map<String, dynamic> wire, {Map<String, Uint8List> updates = const {}}) =>
+      _transaction(() {
+        _db.execute('UPDATE settings SET card=?,wire=?,draft=NULL, hosting_dirty=1, hosting_revision=hosting_revision+1',
+            [jsonEncode(_cardJson(card)), jsonEncode(wire)]);
+        // A late POST completion may still refer to the previous row, so give
+        // its replacement a fresh ID. Never send an update to a removed peer.
+        _db.execute('DELETE FROM outbox WHERE card_update=1');
+        if (_db.select('SELECT hidden FROM settings').single['hidden'] == 1) return;
+        for (final entry in updates.entries) {
+          _db.execute('INSERT INTO outbox(fish,frame,card_update) SELECT fish,?,1 FROM neighbors WHERE fish=?',
+              [entry.value, entry.key]);
+        }
+      });
 
   void setPace(SocialPace pace) => _db.execute('UPDATE settings SET pace=?,days=?,cap=?', [
     pace.pace.name, pace.customDays, pace.perNeighborDailyCap,
   ]);
 
   void setSharePulse(bool on) => _db.execute('UPDATE settings SET pulse=?', [on ? 1 : 0]);
-  void setHidden(bool on) => _db.execute(
-    'UPDATE settings SET hidden=?, hosting_dirty=1, hosting_revision=hosting_revision+1 WHERE hidden!=?',
-    [on ? 1 : 0, on ? 1 : 0],
-  );
+  void setHidden(bool on) => _transaction(() {
+    _db.execute('UPDATE settings SET hidden=?, hosting_dirty=1, hosting_revision=hosting_revision+1 WHERE hidden!=?',
+        [on ? 1 : 0, on ? 1 : 0]);
+    if (on) _db.execute('DELETE FROM outbox WHERE card_update=1');
+  });
   bool isBlocked(String fishId) => _db.select('SELECT 1 FROM blocked WHERE fish=?', [fishId]).isNotEmpty;
 
   void issueInvite(String token, DateTime expiresAt) => _transaction(() {
