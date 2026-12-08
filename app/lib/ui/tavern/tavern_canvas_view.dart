@@ -464,6 +464,7 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
     final controller = _controller;
     final document = _document;
     final calls = widget.calls;
+    final method = request['method'];
     final reply = calls == null
         ? {
             'id': request['id'],
@@ -472,7 +473,7 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
           }
         : await calls.handle(request);
     if (!mounted || controller == null || !identical(controller, _controller) || document != _document) return;
-    await controller.runJavaScript(tavernCanvasAnswerJs(request['method'], reply)).catchError((_) {});
+    await controller.runJavaScript(tavernCanvasAnswerJs(method, reply)).catchError((_) {});
   }
 
   /// The user's personas and this chat's, for the card scripts that ask
