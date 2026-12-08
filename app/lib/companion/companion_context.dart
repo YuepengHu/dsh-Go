@@ -1,7 +1,7 @@
 // Request context is data; it is never a human transcript line. No I/O here.
 import 'dart:convert';
 
-import 'package:dsh_client/companion.dart' show MemorySelection, companionGraphemePrefix;
+import 'package:dsh_client/companion.dart' show MemorySelection, companionGraphemePrefix, companionScreenObservation;
 
 /// Batching estimate, never a bill: keep the existing Chinese/ASCII rule of
 /// thumb, count whitespace too, and budget other Unicode by its UTF-8 bytes.
@@ -62,8 +62,8 @@ String companionScreenNote(String line, {String? app, String? scene, String? saw
     RegExp(r'[\x00-\x1f\x7f\s]+'),
     ' ',
   );
-  final detail = companionGraphemePrefix(saw ?? '', 20);
-  final seen = detail.isEmpty ? null : '看到：$detail';
+  final detail = companionScreenObservation(saw);
+  final seen = detail == null ? null : '看到：$detail';
   final placed = note([?app, ?scene, ?seen].join('，'));
   if (placed.runes.length <= 160) return placed;
   final detailed = note(seen ?? '');
