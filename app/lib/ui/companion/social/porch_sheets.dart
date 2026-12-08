@@ -252,8 +252,22 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
   bool _busy = false;
   SocialNeighbor? _paired;
 
+  late final Timer _answer;
+
+  @override
+  void initState() {
+    super.initState();
+    // While her code is on screen a friend is likely scanning it right now:
+    // answer their pairing within seconds instead of on the next pulse.
+    _answer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_scan || widget.incoming != null || _paired != null) return;
+      unawaited(ref.read(companionSocialProvider.notifier).sync().catchError((Object _) {}));
+    });
+  }
+
   @override
   void dispose() {
+    _answer.cancel();
     _paste.dispose();
     super.dispose();
   }
