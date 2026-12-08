@@ -78,7 +78,10 @@ Future<bool> _adopt(WidgetRef ref, String key) async {
       jsonEncode({'name': ref.read(companionNameProvider), 'custom': persona.custom}),
     )) return false;
   }
-  if (!await _beginHandoff(prefs, key)) return false;
+  // Returning to the old owner cancels a partial handoff. Keep its target
+  // distinct from owner until both settings have been restored.
+  final restoringOwner = owner == key;
+  if (!restoringOwner && !await _beginHandoff(prefs, key)) return false;
   Map<Object?, Object?>? saved;
   try {
     final decoded = jsonDecode(prefs.getString('$_identityPrefix$key') ?? 'null');
@@ -88,7 +91,8 @@ Future<bool> _adopt(WidgetRef ref, String key) async {
   }
   await names.set(saved?['name'] as String?);
   await personas.set(CompanionPersonaSettings(custom: saved?['custom'] as String? ?? '', callMe: persona.callMe));
-  if (!await prefs.setString(_ownerKey, key)) return false;
+  final committed = restoringOwner ? await _beginHandoff(prefs, key) : await prefs.setString(_ownerKey, key);
+  if (!committed) return false;
   changes.changed();
   return true;
 }
