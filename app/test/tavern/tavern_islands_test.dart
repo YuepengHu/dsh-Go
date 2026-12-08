@@ -159,6 +159,33 @@ void main() {
     expect(tavernIslandNeeds('zod', "<p>z?.string and window['z']</p>"), isFalse);
   });
 
+  test('an unset island coordinate keeps its fallback when the page loads its scripts', () async {
+    const code = "var z; label = z?.toFixed(2) ?? 'unset';";
+    final selected = tavernIslandNeeds('zod', '<script>$code</script>');
+    final zod = await File('assets/tavern/zod-4.6.7.min.js').readAsString();
+    const check = '''
+const vm = require('node:vm'), fs = require('node:fs');
+const {selected, zod, code} = JSON.parse(fs.readFileSync(0, 'utf8'));
+const page = vm.createContext({});
+if (selected) vm.runInContext(zod, page);
+vm.runInContext(code, page);
+if (page.label !== 'unset') throw Error('coordinate label changed');
+''';
+    final node = await Process.start('node', ['-e', check]);
+    final errors = node.stderr.transform(utf8.decoder).join();
+    node.stdin.write(jsonEncode({'selected': selected, 'zod': zod, 'code': code}));
+    await node.stdin.close();
+    expect(await node.exitCode, 0, reason: await errors);
+  });
+
+  test('islands recognize quotes encoded in handlers and leave script text literal', () {
+    for (final quote in ['&quot;', '&#34;', '&#x22;', '&apos;']) {
+      expect(tavernIslandNeeds('zod', '<button onclick="z[${quote}string$quote]()">Read</button>'), isTrue);
+    }
+    expect(tavernIslandNeeds('zod', "<script>const hint = 'z[&quot;string&quot;]()';</script>"), isFalse);
+    expect(tavernIslandNeeds('zod', '<pre>&lt;button onclick="z[&quot;string&quot;]()"&gt;</pre>'), isFalse);
+  });
+
   test("zod and YAML only for what a page's scripts use, not its CSS or text", () {
     // A card's page: Google Fonts by @import, the word import in its text,
     // jQuery and a z-index in its script.
