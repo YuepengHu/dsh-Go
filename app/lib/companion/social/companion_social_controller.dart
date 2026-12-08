@@ -435,7 +435,8 @@ class RealCompanionSocialController extends CompanionSocialController {
     } on SocialException catch (e) {
       pending = e;
     }
-    final first = await _drainOutbox();
+    final delayed = <String>{};
+    final first = await _drainOutbox(delayed: delayed);
     pending ??= first;
     final frames = await _client.fetchMail(_self);
     final ack = <String>[];
@@ -455,16 +456,16 @@ class RealCompanionSocialController extends CompanionSocialController {
     await _client.ackMail(_self, ack);
     _checkLive();
     if (frames.isNotEmpty) {
-      final next = await _drainOutbox();
+      final next = await _drainOutbox(delayed: delayed);
       pending ??= next;
     }
     if (pending != null) throw pending;
     await _autoVisit();
   }
 
-  Future<SocialException?> _drainOutbox() async {
+  Future<SocialException?> _drainOutbox({Set<String>? delayed}) async {
     SocialException? first;
-    final delayed = <String>{};
+    delayed ??= <String>{};
     for (final item in _db.pendingMail()) {
       _checkLive();
       // A preceding hosting or mail request may have crossed this deadline.

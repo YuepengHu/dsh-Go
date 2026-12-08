@@ -38,6 +38,7 @@ class _Worker {
   String? preserveNextAckFor;
   String? duplicateNextPostFor;
   String? loseNextPostResponseFor;
+  final rejectedMailStatus = <String, int>{};
   Future<void> Function(http.Request)? beforeRequest;
   final pulseMethods = <String>[];
   bool offlinePulse = false;
@@ -97,6 +98,9 @@ class _Worker {
         cards.remove(fish);
         return json({});
       case ('POST', 'mail'):
+        if (rejectedMailStatus[fish] case final status?) {
+          return json({'error': status == 429 ? 'mailbox_full' : 'unavailable'}, status);
+        }
         void deliver() => inbox.add({
           'id': 'm${nextId++}',
           'at': now.millisecondsSinceEpoch,
@@ -568,6 +572,45 @@ void main() {
     expect(host.state.neighbors.single.card.fishId, guest.id);
     expect(inbox, isEmpty);
   });
+
+  for (final status in [429, 503]) {
+    test('one sync defers a failed recipient after HTTP $status while replying to another phone', () async {
+      final failure = status == 429 ? SocialFailure.rateLimited : SocialFailure.offline;
+      final hostInvite = (await host.actions.createInvite())!;
+      worker.rejectedMailStatus[host.id] = status;
+      await expectLater(guest.actions.acceptInvite(hostInvite.link.toString()), _failsWith(failure));
+
+      final other = _Phone(worker, '新邻居');
+      addTearDown(other.dispose);
+      await other.publish();
+      final guestInvite = (await guest.actions.createInvite())!;
+      await other.actions.acceptInvite(guestInvite.link.toString());
+
+      final attempts = <String, int>{};
+      worker.beforeRequest = (request) async {
+        if (request.method == 'POST' && request.url.path.endsWith('/mail')) {
+          final recipient = request.url.pathSegments[3];
+          attempts.update(recipient, (count) => count + 1, ifAbsent: () => 1);
+        }
+      };
+      await expectLater(guest.actions.sync(), _failsWith(failure));
+      expect(attempts[host.id], 1);
+      expect(attempts[other.id], 1);
+      expect(worker.mail[guest.id], isEmpty);
+      expect(guest.state.pendingPairs.single.card.fishId, host.id);
+      expect(guest.state.neighbors.single.card.fishId, other.id);
+      await other.actions.sync();
+      expect(other.state.neighbors.single.card.fishId, guest.id);
+
+      worker.rejectedMailStatus.remove(host.id);
+      await guest.actions.sync();
+      expect(attempts[host.id], 2);
+      await host.actions.sync();
+      await guest.actions.sync();
+      expect(guest.state.pendingPairs, isEmpty);
+      expect(guest.state.neighbors.map((peer) => peer.card.fishId), contains(host.id));
+    });
+  }
 
   test('automatic daily visits skip an older hidden home and respect the next local day', () async {
     await pair();
