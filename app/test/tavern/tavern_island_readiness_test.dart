@@ -174,7 +174,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         await tester.pumpAndSettle();
         expect(storyReads, needsHelpers ? 1 : 0);
-        final container = ProviderScope.containerOf(tester.element(find.byType(TavernHtmlIsland)));
+        final container = ProviderScope.containerOf(tester.element(find.byType(TavernHtmlIsland)), listen: false);
         expect(container.exists(tavernCanvasLibrariesProvider), needsHelpers);
         final document = platform.controllers.last.documents.single;
         expect(document, contains(html));
