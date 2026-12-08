@@ -19,7 +19,7 @@ class SocialReplyUnavailable implements Exception {
 }
 
 final _email = RegExp(
-  r"[\p{L}\p{M}\p{N}_.!#$%&'*+/=?^`{|}~-]+@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+",
+  r"[\p{L}\p{M}\p{N}_.!#$%&'*+/=?^`{|}~-]+@[\p{L}\p{M}\p{N}_-]+(?:[.．｡][\p{L}\p{M}\p{N}_-]+)+",
   unicode: true,
 );
 final _urlMarker = RegExp(r'://|www[.．｡]', caseSensitive: false);
