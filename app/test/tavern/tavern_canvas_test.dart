@@ -481,7 +481,10 @@ void main() {
     expect(await edit('[expr[emotion:x]ession:y]'), '<p>[expression:y]</p>');
     expect(await edit('[expression:y]'), isEmpty);
     expect(await edit('【表情：开心】\n*正文*'), '<p><em>正文</em></p>');
-    expect(await edit('[emotion:joy]\n*正文*'), '<p><em>正文</em></p>');
+    final marked = await edit('[emotion:joy]\n*正文*');
+    expect(marked, '<p><em>正文</em></p>');
+    // Removing just the marker keeps the already-rendered HTML.
+    expect(await edit('*正文*'), same(marked));
   });
 
   testWidgets('a page of display passes, one a frame, is taken in together: not a canvas build each', (tester) async {
