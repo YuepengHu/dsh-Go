@@ -286,3 +286,30 @@ for (const order of ['next before commit', 'commit before next']) {
     });
   }
 }
+
+for (const movement of ['clamp only', 'read earlier', 'return to bottom']) {
+  test('committing after the draft is cleared: ' + movement, () => {
+    const p = setup(410);
+    p.w.scrollY -= 350;
+    p.fire('scroll');
+    const reading = p.w.scrollY;
+    p.resize(720);
+    p.w.dsh.stream('', null);
+    const clamped = p.w.scrollY;
+    assert.equal(clamped, reading - 8);
+    p.fire('scroll'); // The delayed scroll for the clamp has no new position.
+
+    if (movement !== 'clamp only') {
+      p.w.scrollY -= 23;
+      p.fire('scroll');
+      if (movement === 'return to bottom') {
+        p.w.scrollY += p.gap();
+        p.fire('scroll');
+        assert.equal(p.w.scrollY, clamped);
+      }
+    }
+    p.commit();
+    if (movement === 'return to bottom') assert.equal(p.gap(), 0);
+    else assert.equal(p.w.scrollY, movement === 'clamp only' ? reading : clamped - 23);
+  });
+}
