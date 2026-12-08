@@ -1,0 +1,126 @@
+import 'dart:convert';
+
+import 'package:flutter/widgets.dart' show StringCharacters;
+
+import '../../diagnostics/ansi.dart';
+import '../../diagnostics/redact.dart';
+import 'social_models.dart' show SocialException, SocialFailure;
+
+typedef SocialModel = Future<String> Function({
+  required String system,
+  required String input,
+  required int maxTokens,
+  Future<void>? cancelled,
+});
+
+final _email = RegExp(
+  r"[\p{L}\p{M}\p{N}_.!#$%&'*+/=?^`{|}~-]+@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+",
+  unicode: true,
+);
+final _urlMarker = RegExp(r'://|www\.', caseSensitive: false);
+final _url = RegExp(r'''(?:[a-z][\w+.-]*://|\bwww\.)[^\s<>"'，。！？；、]+''', caseSensitive: false);
+// A host and slash together distinguish a written web link from notes.md.
+const _domainLabel = r'[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}-]{0,61}[\p{L}\p{M}\p{N}])?';
+final _hostPath = RegExp(
+  r'(?<![\p{L}\p{M}\p{N}_.@-])'
+  '(?:$_domainLabel\\.)+'
+  r'''(?:[\p{L}][\p{L}\p{M}]{1,62}|xn--[a-z\d-]{2,59})(?::[0-9]{1,5})?/[^\s<>"'，。！？；、]*''',
+  unicode: true,
+  caseSensitive: false,
+);
+final _afterLink = RegExp(r'[.,!?:;)\]}）】》」』]+$');
+final _phone = RegExp(r'(?<![a-z\d])(?:\+?\d[ ().-]*){6,14}\d(?![a-z\d])', caseSensitive: false);
+final _path = RegExp(
+  r'''(?:[a-z]:[\\/]|\\\\|(?<![\w<])(?:~|\.{1,2})?/)[^\s\x00-\x1f<>"'，。！？；、]+''',
+  caseSensitive: false,
+);
+final _quotedPath = RegExp(r'''(["'])(?:[a-z]:[\\/]|\\\\|(?:~|\.{1,2})?/)[^\r\n]*?\1''', caseSensitive: false);
+final _privateKey = RegExp(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)');
+final _residual = RegExp(
+  r'(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY|(?:密码|口令|密钥|手机号|手机号码|邮箱)\s*[:：=]\s*[^•\s])',
+  caseSensitive: false,
+);
+final _punctuation = RegExp(r'[。！？；，、.!?;,:：…]');
+
+String _maskLink(Match match) => '$redactionMark${_afterLink.stringMatch(match[0]!) ?? ''}';
+
+String _maskContacts(String text) {
+  var cleaned = text.replaceAll(_privateKey, redactionMark);
+  if (cleaned.contains('@')) cleaned = cleaned.replaceAll(_email, redactionMark);
+  if (_urlMarker.hasMatch(cleaned)) cleaned = cleaned.replaceAllMapped(_url, _maskLink);
+  if (cleaned.contains('/') && cleaned.contains('.')) {
+    cleaned = cleaned.replaceAllMapped(_hostPath, _maskLink);
+  }
+  return cleaned
+      .replaceAll(_quotedPath, redactionMark)
+      .replaceAll(_path, redactionMark)
+      .replaceAll(_phone, redactionMark);
+}
+
+String socialInput(String text) {
+  final plain = stripAnsi(text);
+  final credentials = redactDiagnostics(plain, truncateLongLines: false);
+  final masked = _maskContacts(credentials);
+  if (credentials != plain) {
+    // An overlapping contact and credential may each hide part of the other's pattern.
+    // If the two orders disagree, discard this field rather than retain either fragment.
+    final contacts = _maskContacts(plain);
+    if (contacts != plain && redactDiagnostics(contacts, truncateLongLines: false) != masked) return redactionMark;
+  }
+  if (_residual.hasMatch(masked)) return redactionMark;
+  if (masked.length <= maxLineLength) return masked;
+  // Contacts and credentials must be masked in full before shortening a line.
+  // Keep the log's size budget in visible characters for these public texts.
+  return masked.replaceAllMapped(RegExp(r'[^\r\n]+'), (match) {
+    final line = match[0]!;
+    if (line.length <= maxLineLength) return line;
+    final head = line.characters.take(maxLineLength).toString();
+    if (head.length == line.length) return line;
+    return '${socialClip(head, maxLineLength - 1)}…';
+  });
+}
+
+String socialOutput(String text) {
+  final value = socialInput(text);
+  if ((_residual.hasMatch(text) && value == redactionMark) || socialInput(value) != value) {
+    throw const SocialException(SocialFailure.privateText);
+  }
+  return value;
+}
+
+/// A required name or sentence must keep some visible content after masking and clipping.
+String socialVisibleField(String text, [int? limit]) {
+  final shown = limit == null ? text : socialClip(text, limit);
+  if (text.contains(redactionMark)) {
+    // A clip may stop in the middle of a mask or discard the mark at a punctuation boundary.
+    // Preserve offsets so only the surviving prefix can count as visible writing.
+    final words = text.replaceAllMapped(_credentialMarks, (m) => ' ' * (m.end - m.start));
+    if (!_visibleCharacter.hasMatch(words.substring(0, shown.length))) {
+      throw const SocialException(SocialFailure.privateText);
+    }
+  }
+  return shown;
+}
+
+final _credentialMarks = RegExp(
+  r'(?:\b(?:api[_-]?key|authorization)[ \t]*[:=][ \t]*)?'
+  '(?:${diagnosticCredentialPrefixes.map(RegExp.escape).join('|')}|(?:Bearer|Basic)\\s+)?$redactionMark',
+  caseSensitive: false,
+);
+final _visibleCharacter = RegExp(r'[^\p{P}\p{C}\s\uFE0E\uFE0F]|\p{Extended_Pictographic}', unicode: true);
+
+String socialClip(String text, int limit) {
+  final chars = text.characters;
+  if (chars.length <= limit) return text;
+  final head = chars.take(limit).toList();
+  final stop = head.lastIndexWhere(_punctuation.hasMatch);
+  return (stop < 0 ? head : head.take(stop + 1)).join().trimRight();
+}
+
+Map<String, dynamic> socialJson(String text) {
+  final trimmed = text.trim();
+  final fenced = RegExp(r'^```(?:json)?\s*\n([\s\S]*?)\n```$', caseSensitive: false).firstMatch(trimmed);
+  final value = jsonDecode(fenced?.group(1) ?? trimmed);
+  if (value is! Map<String, dynamic>) throw const FormatException('Expected an object');
+  return value;
+}

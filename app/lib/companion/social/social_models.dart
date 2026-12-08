@@ -7,17 +7,18 @@
 
 import 'dart:async';
 
-import 'companion_social_controller.dart';
-import 'social_identity.dart';
-import 'social_pulse.dart';
-
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'companion_social_controller.dart';
+import 'social_card_drafter.dart';
+import 'social_identity.dart';
+import 'social_model_transport.dart';
+import 'social_pulse.dart';
 import 'social_types.dart';
 
 export 'social_types.dart';
 
-final socialCardDrafterProvider = Provider<SocialCardDrafter>((ref) => throw UnimplementedError());
+final socialCardDrafterProvider = Provider<SocialCardDrafter>((ref) => ModelSocialCardDrafter(socialModel(ref), socialLanguage));
 final visitRunnerProvider = Provider<VisitRunner>((ref) => throw UnimplementedError());
 
 /// The room reads this provider and calls its notifier for social actions.
