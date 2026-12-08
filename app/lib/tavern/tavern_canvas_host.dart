@@ -100,6 +100,9 @@ const tavernCanvasHostJs = r'''
   // press there clicks it here. A panel the script opens then is its own,
   // over this page. Made when the first script runs.
   var stHost=null,pressSeq=0,pressSent='[]';
+  // A clone copies data attributes. Assign IDs by element identity so a
+  // moved button keeps its ID and a copied button gets its own.
+  var pressIds=new WeakMap(),pressTargets=new Map();
   var pressable='button,[role=button],.menu_button,.qr--button,.list-group-item,[onclick]';
   function hostAnchors(){
     if(stHost)return;
@@ -109,16 +112,19 @@ const tavernCanvasHostJs = r'''
     new MutationObserver(tellPressable).observe(stHost,{childList:true,subtree:true,characterData:true});
   }
   function tellPressable(){
-    var list=[];
+    var list=[],targets=new Map();
     [].forEach.call(stHost.querySelectorAll(pressable),function(el){
       if(el.parentElement.closest(pressable))return;
       var label=(el.textContent||'').replace(/\s+/g,' ').trim()||el.title||el.getAttribute('aria-label')||'';
       if(!label)return;
-      if(!el.dataset.dshPress)el.dataset.dshPress=String(++pressSeq);
-      list.push({id:el.dataset.dshPress,label:label});
+      var id=pressIds.get(el);
+      if(!id){id=String(++pressSeq);pressIds.set(el,id);}
+      if(el.dataset.dshPress!==id)el.dataset.dshPress=id;
+      targets.set(id,el);list.push({id:id,label:label});
     });
+    pressTargets=targets;
     var json=JSON.stringify(list);if(json===pressSent)return;pressSent=json;
     post({type:'hostButtons',buttons:list});
   }
-  function press(id){var el=stHost&&stHost.querySelector('[data-dsh-press="'+id+'"]');if(el)el.click();}
+  function press(id){var el=pressTargets.get(id);if(el&&stHost.contains(el))el.click();}
 ''';
