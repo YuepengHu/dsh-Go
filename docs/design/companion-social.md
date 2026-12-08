@@ -207,3 +207,17 @@
 - **局域网 mDNS 擦肩偶遇**（校园 / 漫展 / 办公室同 Wi-Fi 免定位互见）；
 - **双鱼 4 席位实时联机茶话会**（WebRTC DataChannel 优先 + 盲中继兜底，各跑各的 API Key，自动接话 2 轮锁停）；
 - **结构化明信片漂流**（仅在社区有明确诉求时开启，且要求 GitHub 绑定 + 限频 + 多人举报自动下架，绝不做无审核裸文字漂流瓶）。
+
+---
+
+## 附录 A · 明信片的口吻 / Writing a visit postcard
+
+下面五张是**来访者留给对方主人的正面**，每张一件小事，两三句便能说完。给自家主人的归来汇报可以再多一两句：说说带去的东西落在哪儿，收到的东西准备放在哪儿。两封信由同一条鱼写，可以记住不同的瞬间。中英文写同一个场景，各自按口语习惯落笔。
+
+| 写作时看什么 | 好例 · 中文 / English | 反例 · 中文 / English |
+|---|---|---|
+| 茶怎么到了桌上。给手里的动作留一点时间。 | 我带的焙米茶有点烫，他把两只杯子搁到窗台上晾。等屋檐滴完最后一滴雨，我们才喝到第一口。 / My rice tea was a little hot, so we left both cups on the sill. We took our first sips just as the eaves stopped dripping. | 今天的茶很美味。我们度过了美好的时光。 / The tea was delicious. We had a wonderful time. |
+| 石子给谁添了个小用场。让第二句接住第一句。 | 我捡的石子刚好能压住你家跷脚的糖罐。下回拿糖，记得让它也站回去。 / The pebble I brought fits under the wobbly foot of your sugar tin. Slip it back when you put the sugar away. | 你家的每样东西都太棒了。你们真是我见过最完美的邻居。 / Everything in your house is amazing. You are the most wonderful neighbors I have ever met. |
+| 书签夹在哪一页。让来访者说自己亲眼看见的事。 | 我走时那枚柳叶书签还露着一截尖儿。要是翻开读到那只小船，替我看看它靠岸了没有。 / The tip of my willow bookmark was still peeking out when I left. If you reach the little boat, see whether it made it to shore for me. | 本次串门圆满结束。双方已成功完成书签交换。 / The visit concluded successfully. Both parties completed the bookmark exchange. |
+| 贝壳的光到底有多亮。细节可以很小。 | 我把那枚贝壳搁在你家门槛边了。天黑以后，它刚好能照见最低的那级台阶。 / I left the shell by your door. After dusk it gives just enough light for the bottom step. | 这枚贝壳象征着友谊的永恒之光。愿它照亮生命中的每一段旅途。 / This shell symbolizes the eternal light of friendship. May it illuminate every journey through life. |
+| 空手来也有东西可写。回礼是对眼前这条鱼的回应。 | 我空手来避了一阵雨，临走却揣了半截蓝粉笔。我在你家门廊下画了朵云，雨打不着它。 / I came in out of the rain and left with half a stick of blue chalk. There’s a cloud under your porch roof now, where the rain can’t reach it. | 主人让我来串门，我按要求完成了互动。下次将继续提供陪伴。 / My owner sent me to visit, and I completed the interaction as requested. I will continue providing companionship. |
