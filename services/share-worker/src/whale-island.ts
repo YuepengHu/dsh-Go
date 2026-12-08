@@ -3,7 +3,8 @@
 //
 //   POST /api/island/claim   verify GitHub Bearer token + 204 star on
 //                            ccch1mneyyy/dsh-go, then atomically claim or
-//                            return the user's permanent numbered island
+//                            return the user's permanent numbered island,
+//                            attested for the requested fishId
 //   GET  /api/island/stats   public count of claimed islands (no PII)
 
 import { json } from './api';
@@ -39,12 +40,15 @@ export interface WhaleIslandClaimResponse {
   serialNo: number;
   githubId: number;
   handle: string;
+  fishId: string;
   dnaHash: string;
   dna: WhaleIslandDna;
   workerSignature?: string;
   claimedAt: string;
   totalClaimed: number;
 }
+
+type RegistryClaim = Omit<WhaleIslandClaimResponse, 'fishId' | 'workerSignature'>;
 
 export interface WhaleIslandStatsResponse {
   schemaVersion: typeof WHALE_ISLAND_SCHEMA_VERSION;
@@ -219,7 +223,7 @@ export class WhaleIslandRegistry {
     return this.state.storage.sql.exec<CountRow>('SELECT COUNT(*) AS total FROM islands').one().total;
   }
 
-  private toClaimResponse(row: IslandRow, handle: string, totalClaimed: number): WhaleIslandClaimResponse {
+  private toClaimResponse(row: IslandRow, handle: string, totalClaimed: number): RegistryClaim {
     return {
       schemaVersion: WHALE_ISLAND_SCHEMA_VERSION,
       serialNo: row.serial_no,
@@ -232,7 +236,7 @@ export class WhaleIslandRegistry {
     };
   }
 
-  private findAndRefreshExisting(githubId: number, handle: string): WhaleIslandClaimResponse | null {
+  private findAndRefreshExisting(githubId: number, handle: string): RegistryClaim | null {
     this.ensureSchema();
     const sql = this.state.storage.sql;
     return this.state.storage.transactionSync(() => {
@@ -256,7 +260,7 @@ export class WhaleIslandRegistry {
     handle: string,
     dna: WhaleIslandDna,
     dnaHash: string,
-  ): WhaleIslandClaimResponse | 'dna_collision' {
+  ): RegistryClaim | 'dna_collision' {
     const sql = this.state.storage.sql;
     return this.state.storage.transactionSync(() => {
       // Re-check inside the atomic write transaction in case a concurrent
@@ -381,6 +385,17 @@ export async function claimWhaleIsland(
     return json(429, { error: 'rate_limited' }, { 'Retry-After': '60' });
   }
 
+  let body: { fishId?: unknown } | null;
+  try {
+    body = await request.json();
+  } catch {
+    return json(400, { error: 'bad_request' });
+  }
+  const fishId = body?.fishId;
+  if (typeof fishId !== 'string' || fishId.length !== 20 || /[^a-f0-9]/.test(fishId)) {
+    return json(400, { error: 'bad_request' });
+  }
+
   const verified = await verifyGitHubStargazer(token, fetcher);
   if (!verified.ok) return json(verified.status, { error: verified.error });
 
@@ -394,15 +409,17 @@ export async function claimWhaleIsland(
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ githubId: verified.githubId, handle: verified.handle }),
     });
-    const payload = await res.json<WhaleIslandClaimResponse>();
-    if (res.ok && env.ISLAND_ATTEST_KEY) {
+    const payload = await res.json<RegistryClaim>();
+    if (!res.ok) return json(res.status, payload);
+    const claim: WhaleIslandClaimResponse = { ...payload, fishId };
+    if (env.ISLAND_ATTEST_KEY) {
       const key = await importAttestKey(env.ISLAND_ATTEST_KEY, false);
-      const message = `dsh.island.v1\n${payload.serialNo}\n${payload.githubId}\n${payload.dnaHash}`;
+      const message = `dsh.island.v2\n${claim.serialNo}\n${claim.githubId}\n${claim.dnaHash}\n${fishId}`;
       const signature = await crypto.subtle.sign('Ed25519', key, new TextEncoder().encode(message));
-      payload.workerSignature = btoa(String.fromCharCode(...new Uint8Array(signature)))
+      claim.workerSignature = btoa(String.fromCharCode(...new Uint8Array(signature)))
         .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
     }
-    return json(res.status, payload);
+    return json(res.status, claim);
   } catch (e) {
     console.error('whale-island registry failed', e instanceof Error ? e.name : 'error');
     return json(503, { error: 'registry_unavailable' });
