@@ -101,3 +101,52 @@ test("toastr is the app's notice, its text only", () => {
     { type: 'toastClear', id: null },
   ]);
 });
+
+test('registering and moving an island listener keeps a single call in order', async () => {
+  const { window } = island();
+  const calls = [];
+  const a = () => calls.push('A');
+  const b = () => calls.push('B');
+  window.eventOn('paint', a);
+  window.eventOn('paint', b);
+  window.eventOn('paint', a);
+  await window.eventEmit('paint');
+  window.eventMakeLast('paint', a);
+  await window.eventEmit('paint');
+  const handle = window.eventMakeFirst('paint', a);
+  await window.eventEmit('paint');
+  handle.stop();
+  handle.stop();
+  await window.eventEmit('paint');
+  assert.deepEqual(calls, ['A', 'B', 'B', 'A', 'A', 'B', 'B']);
+});
+
+test('moving or registering an existing listener preserves its lifetime', async () => {
+  const { window } = island();
+  const calls = [];
+  const once = () => calls.push('once');
+  const every = () => calls.push('every');
+  window.eventOnce('paint', once);
+  window.eventOn('paint', every);
+  window.eventOnce('paint', every);
+  window.eventOnce('paint', once);
+  window.eventMakeLast('paint', once);
+  await window.eventEmit('paint');
+  await window.eventEmit('paint');
+  assert.deepEqual(calls, ['every', 'once', 'every']);
+});
+
+test('a removed listener handle leaves a later registration of the same function alone', async () => {
+  const { window } = island();
+  const calls = [];
+  const listener = value => calls.push(value);
+  const old = window.eventOnce('paint', listener);
+  window.eventOn('resize', listener);
+  window.eventRemoveListener('paint', listener);
+  await window.eventEmit('paint', 'removed');
+  window.eventOn('paint', listener);
+  old.stop();
+  await window.eventEmit('paint', 'new');
+  await window.eventEmit('resize', 'other');
+  assert.deepEqual(calls, ['new', 'other']);
+});
