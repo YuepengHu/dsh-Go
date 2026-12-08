@@ -44,9 +44,12 @@ function dshScope(m){
   var seen=dshScope.seen||(dshScope.seen=new WeakSet());
   var id=box.dataset.dshScope||(box.dataset.dshScope=String(dshScope.next=(dshScope.next||0)+1));
   var at='.mes_text[data-dsh-scope="'+id+'"]';
-  // Leave quoted values, CSS escapes and part names alone. A page's html
-  // and body (including html > body) share the same message root.
-  var rootToken=/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\\.|::part\((?:\\.|[^)\\])*\)|(^|[\s,>+~(])(?:(?:html|:root)(?:\s*>\s*|\s+)body|html|body|:root)(?=$|[\s,>+~.#:\[)])/gi;
+  // CSSOM escapes a leading digit with hex digits and a terminating space.
+  // Quoted strings, escaped characters and part names are literal.
+  var rootToken=dshScope.rootToken||(dshScope.rootToken=new RegExp(
+    /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|::part\((?:\\.|[^)\\])*\)/.source+'|'+
+    /\\(?:[\da-f]{1,6}(?:\r\n|[ \t\n\f\r])?|.)/.source+'|'+
+    /(^|[ \t\n\f\r,>+~(])(?:(?:html|:root)(?:[ \t\n\f\r]*>[ \t\n\f\r]*|[ \t\n\f\r]+)body|html|body|:root)(?=$|[ \t\n\f\r,>+~.#:\[)])/.source,'gi'));
   function rules(list){
     for(var i=0;i<list.length;i++){
       var r=list[i],sel=r.selectorText;
