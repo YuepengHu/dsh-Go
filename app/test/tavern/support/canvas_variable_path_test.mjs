@@ -194,3 +194,13 @@ test('a second structural change cannot redirect a numbered merge already in fli
   assert.equal(h.db.get('T').note,undefined);
   assert.equal(h.db.get('B').owner,'B');
 });
+
+test('an older current-message edit cannot resume after a newer edit to the same owner',async()=>{
+  const h=await open();const moved=h.remove();
+  const old=h.current.replaceCurrentMvuData({owner:'A',note:'old'});
+  const oldResult=Promise.allSettled([old]);
+  await h.api.replaceVariables({owner:'A',note:'new'},number(1));
+  await h.answer();await oldResult;await moved;
+  assert.deepEqual(h.db.get('A'),{owner:'A',note:'new'});
+  assert.equal(h.db.get('B').owner,'B');
+});
