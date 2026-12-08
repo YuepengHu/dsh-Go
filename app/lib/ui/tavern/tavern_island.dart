@@ -138,7 +138,7 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
   }
 
   /// Loads the page, again when what it shows or how it is guarded changes.
-  void _open() {
+  void _open({bool tellRetained = false}) {
     final theme = Theme.of(context);
     if (_waiting) return;
     final (noScripts, offline, lowPower) = ref.read(
@@ -154,6 +154,13 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
     final key = (widget.html, noScripts, offline, lowPower, _libraries.length, _storyKey);
     if (key == _loaded) {
       _pushColors();
+      if (tellRetained && !_gone) {
+        if (_live) {
+          _tell();
+        } else {
+          _untold = true;
+        }
+      }
       return;
     }
     // Islands that come at once (a chat opened) load one after another.
@@ -323,12 +330,16 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
       if (moved) _live ? _tell() : _untold = true;
       return missing;
     }
+    // A failed story read can hide its surface while the same document stays loaded.
+    final retained = _waiting && !waiting && read != null ? _loaded : null;
     _storyKey = own;
     _waiting = waiting;
     _libraries = libs;
     // Built since: the page loads, and the view it is in is drawn.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(_open);
+      if (mounted) {
+        setState(() => _open(tellRetained: retained != null && retained == _loaded && identical(read, _story)));
+      }
     });
     return missing;
   }
