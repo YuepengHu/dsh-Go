@@ -161,6 +161,15 @@ void main() {
 
   test('an unset island coordinate keeps its fallback when the page loads its scripts', () async {
     const code = "var z; label = z?.toFixed(2) ?? 'unset';";
+    for (final example in [
+      "<script>var x = 1, z; label = z?.string ? 'schema' : 'unset'</script>",
+      "<script>var z;</script><button onclick='label = z?.toFixed(2)'>Read</button>",
+      "<script>label = window?.z?.toFixed(2) ?? 'unset'</script>",
+      "<script>window['z'] ??= 3; label = window?.z.toFixed(2)</script>",
+    ]) {
+      expect(tavernIslandNeeds('zod', example), isFalse, reason: example);
+    }
+    expect(tavernIslandNeeds('zod', "<script>var z; Mvu.getMvuData()</script>"), isTrue);
     final selected = tavernIslandNeeds('zod', '<script>$code</script>');
     final zod = await File('assets/tavern/zod-4.6.7.min.js').readAsString();
     const check = '''
