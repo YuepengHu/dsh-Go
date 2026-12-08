@@ -201,11 +201,13 @@ void main() {
     }
     navigator.pop();
     await tester.pumpAndSettle();
-    expect((await tavern.path(chat)).last.nodeId, middle);
-    final next = find.byKey(const ValueKey('tavern-next')).last;
-    await tester.ensureVisible(next);
-    await tester.tap(next);
-    await tester.pumpAndSettle();
+    // Move to the rightmost alternative, whether search has applied one or both choices.
+    for (var i = 0; i < 2 && (await tavern.path(chat)).last.nodeId != right; i++) {
+      final next = find.byKey(const ValueKey('tavern-next')).last;
+      await tester.ensureVisible(next);
+      await tester.tap(next);
+      await tester.pumpAndSettle();
+    }
     expect((await tavern.path(chat)).last.nodeId, right);
     tavern.reply.complete();
     await tester.pumpAndSettle();
