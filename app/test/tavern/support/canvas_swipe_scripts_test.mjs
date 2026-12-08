@@ -57,8 +57,12 @@ function documentFor(execute, loads) {
       querySelector(s){return this.querySelectorAll(s)[0] || null;},
       set innerHTML(value){
         while(this.lastElementChild)this.lastElementChild.remove();
+        let parent=this;
+        if(value.includes('<section class="mes">')){
+          parent=element('section');parent.className='mes';this.appendChild(parent);
+        }
         for(const match of value.matchAll(/<script(?: (type|src)="([^"]*)")?>([\s\S]*?)<\/script>/g)){
-          const s=element('script');if(match[1])s.setAttribute(match[1],match[2]);s.text=match[3];this.appendChild(s);
+          const s=element('script');if(match[1])s.setAttribute(match[1],match[2]);s.text=match[3];parent.appendChild(s);
         }
       }
     };
@@ -79,7 +83,8 @@ function page(mixed = false) {
     const js=label==='json'?'<script type="application/json">{"album":[]}</script>':
       label?`<script>journal.push([${JSON.stringify(label)},getChatMessages(getCurrentMessageId())[0].data.author]);</script>`:'';
     const external=label==='slow'?'<script src="ordinary-card.js"></script>':'';
-    return {mesid,node,name:'Writer',user:false,system:false,html:'Same words'+external+js};
+    const content=label==='wrapped'?'<section class="mes">'+js+'</section>':external+js;
+    return {mesid,node,name:'Writer',user:false,system:false,html:'Same words'+content};
   }
   function draw(node,label,before,after) {
     const rows=mixed?[entry('H',before,0),entry(node,label,1),entry('T',after,2)]:[entry(node,label,0)];
@@ -106,7 +111,8 @@ function page(mixed = false) {
     w.dsh.answer({id:pending.shift(),ok:false,error:{code:'unavailable',message:'Read unavailable'}});
   }
   function finishExternal(){assert.equal(loads.length,1);loads.shift()();}
-  return {pending,journal,draw,answer,cache,initial,reject,redraw:id=>w.renderOneMessage(id),finishExternal};
+  function parkRow(id){w.document.body.appendChild(w.document.getElementById('chat').children[id]);}
+  return {pending,journal,draw,answer,cache,initial,reject,redraw:id=>w.renderOneMessage(id),finishExternal,parkRow};
 }
 
 test('a newly drawn sibling waits for its selected data and starts once',async()=>{
@@ -196,4 +202,27 @@ test('an ordinary row queued behind an external script gains no priority on redr
   p.redraw(1);await tick();p.finishExternal();await tick();
   assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['slow','H'],['last','T'],['middle','A']]);
   assert.deepEqual(p.pending,[]);
+});
+
+test('a decorative nested message class still belongs to the physical reply',async()=>{
+  const p=page();await p.initial();p.draw('B','wrapped');await tick();
+  p.answer('B',2);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['wrapped','B']]);
+});
+
+test('parking a pending row elsewhere in the document retires its chat turn',async()=>{
+  const p=page(true);await p.initial();p.draw('B','retired','first','last');await tick();
+  p.parkRow(1);p.draw('A',null,'first','last');await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['last','T']]);
+  p.answer('A',2);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['last','T']]);
+});
+
+test('a sibling parked before an earlier external tag finishes cannot hold the queue',async()=>{
+  const p=page(true);await p.initial();p.draw('B','retired','slow','last');await tick();
+  p.parkRow(1);p.draw('A',null,'slow','last');await tick();
+  p.finishExternal();await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['slow','H'],['last','T']]);
+  p.answer('A',2);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['slow','H'],['last','T']]);
 });
