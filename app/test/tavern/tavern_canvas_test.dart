@@ -468,25 +468,6 @@ void main() {
     expect(find.text('复制'), findsOneWidget);
   });
 
-  testWidgets('editing a canvas row strips markers once per version of its text', (tester) async {
-    final (tavern, chat, canvas) = await _chat(tester, lines: 1);
-    final node = canvas.entries.singleWhere((e) => e.isUser).nodeId;
-    Future<String> edit(String text) async {
-      await tester.runAsync(() => tavern.edit(chat, node, text));
-      await tester.pumpAndSettle();
-      return canvas.entries.singleWhere((e) => e.nodeId == node).html;
-    }
-
-    // The first edit forms a new marker across the characters it removes.
-    expect(await edit('[expr[emotion:x]ession:y]'), '<p>[expression:y]</p>');
-    expect(await edit('[expression:y]'), isEmpty);
-    expect(await edit('【表情：开心】\n*正文*'), '<p><em>正文</em></p>');
-    final marked = await edit('[emotion:joy]\n*正文*');
-    expect(marked, '<p><em>正文</em></p>');
-    // Removing just the marker keeps the already-rendered HTML.
-    expect(await edit('*正文*'), same(marked));
-  });
-
   testWidgets('a page of display passes, one a frame, is taken in together: not a canvas build each', (tester) async {
     final (_, _, canvas) = await _chat(tester, lines: 58);
     expect(canvas.entries, hasLength(60));
@@ -674,6 +655,25 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(hint, findsNothing);
+  });
+
+  testWidgets('editing a canvas row strips markers once per version of its text', (tester) async {
+    final (tavern, chat, canvas) = await _chat(tester, lines: 1);
+    final node = canvas.entries.singleWhere((e) => e.isUser).nodeId;
+    Future<String> edit(String text) async {
+      await tester.runAsync(() => tavern.edit(chat, node, text));
+      await tester.pumpAndSettle();
+      return canvas.entries.singleWhere((e) => e.nodeId == node).html;
+    }
+
+    // The first edit forms a new marker across the characters it removes.
+    expect(await edit('[expr[emotion:x]ession:y]'), '<p>[expression:y]</p>');
+    expect(await edit('[expression:y]'), isEmpty);
+    expect(await edit('【表情：开心】\n*正文*'), '<p><em>正文</em></p>');
+    final marked = await edit('[emotion:joy]\n*正文*');
+    expect(marked, '<p><em>正文</em></p>');
+    // Removing just the marker keeps the already-rendered HTML.
+    expect(await edit('*正文*'), same(marked));
   });
 
   testWidgets('not said where it would not help: no scripts, 不运行卡的脚本 on, or 视觉小说', (tester) async {
