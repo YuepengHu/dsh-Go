@@ -101,3 +101,32 @@ test("toastr is the app's notice, its text only", () => {
     { type: 'toastClear', id: null },
   ]);
 });
+
+test('a visible sibling keeps its own variables while latest reads the selected reply', async () => {
+  const { window: w } = island();
+  const message = { type: 'message' };
+  const read = id => w.getVariables({ ...message, message_id: id });
+  const events = [];
+  const own = { weather: 'sun' };
+  const selected = { weather: 'rain' };
+  const floor = { ...w.dshStory.floors[2], data: own };
+  const previous = { ...w.dshStory, messageId: 2, last: 2, data: own, latest: own, floors: { 2: floor } };
+  w.dshStoryUpdate(previous);
+  await new Promise(done => setImmediate(done));
+  w.eventOn(w.Mvu.events.VARIABLE_UPDATE_ENDED, after => {
+    events.push([after.weather, read('latest').weather]);
+  });
+  w.dshStoryUpdate({ ...previous, latest: selected });
+  await new Promise(done => setImmediate(done));
+  assert.deepEqual(events, [['rain', 'rain']]);
+  assert.deepEqual(plain(w.getVariables(message)), selected);
+  assert.deepEqual(plain(read(-1)), selected);
+  assert.deepEqual(plain(w.Mvu.getMvuData({ ...message, message_id: 'latest' })), selected);
+  assert.deepEqual(plain(w.Mvu.getCurrentMvuData()), own);
+  assert.deepEqual(plain(read(w.getCurrentMessageId())), own);
+  assert.deepEqual(plain(w.getChatMessages(2)[0].data), own);
+  assert.equal(w.getAllVariables().weather, 'sun');
+  assert.equal(w.Mvu.getMvuData().chat, 3);
+  read('latest').weather = 'edited copy';
+  assert.deepEqual(plain(read('latest')), selected);
+});
