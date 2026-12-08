@@ -28,6 +28,7 @@ class TavernJump extends Notifier<String?> {
 class TavernJumpBounds {
   double? _newer;
   double? _older;
+  double _stride = 0;
 
   double towardNewer(double pixels, double minimum) {
     _older = pixels;
@@ -58,10 +59,24 @@ class TavernJumpBounds {
       return null;
     }
     final delta = edge - pixels;
-    final step = position.viewportDimension * 0.8;
-    final next = initial
-        ? pixels + delta.clamp(-step, step)
-        : delta.abs() <= position.viewportDimension ? edge : (edge + pixels) / 2;
+    final double next;
+    if (_newer != null && _older != null) {
+      _stride = 0;
+      next = delta.abs() <= position.viewportDimension ? edge : (edge + pixels) / 2;
+    } else {
+      // Grow outwards without jumping beyond a nearby target's neighbourhood.
+      final toOlder = target > last;
+      final gap = toOlder ? target - last : first - target;
+      final unit = position.viewportDimension * 0.8;
+      final local = unit * (gap / (last - first + 1)).ceil();
+      // The laid-out edge can itself be a long message extending beyond this viewport.
+      final origin = list.constraints.scrollOffset;
+      final leading = list.childScrollOffset(toOlder ? tail : head) ?? origin;
+      final known = toOlder ? leading + tail.size.height - origin - position.viewportDimension : origin - leading;
+      final cap = local > known ? local : known;
+      _stride = (initial || _stride == 0 ? unit : _stride * 2).clamp(0.0, cap);
+      next = pixels + delta.clamp(-_stride, _stride);
+    }
     return next.clamp(position.minScrollExtent, position.maxScrollExtent);
   }
 }
