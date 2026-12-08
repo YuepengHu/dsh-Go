@@ -56,6 +56,8 @@ test('the current card name can change while a saved message keeps its speaker',
   assert.equal(context.chat[2].name, saved);
   assert.equal(window.getChatMessages(2)[0].name, saved);
 
+  run("dshStoryUpdate({...dshStory, cardName: ''})");
+  assert.equal(context.name2, undefined);
   run('dshStoryUpdate(dshStory)');
   assert.equal(context.name2, saved);
 });
