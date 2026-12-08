@@ -199,6 +199,22 @@ test('a new interaction after a large wall rollback can reach the same or anothe
   }
 });
 
+test('eight future-dated interactions leave room for a fresh same-turn steer after rollback', () => {
+  const f = fixture(), s = f.service;
+  const earlier = Array.from({ length: 8 }, (_, i) => event(`earlier-${i}`));
+  s.prepare(input('s', 'first', { events: earlier }));
+  s.claim('s', message('first'), 7);
+  assert.match(s.render('s'), /earlier-7/);
+  const wall = START - 3 * 60 * 60000;
+  f.setTime(wall);
+  s.prepare(input('other', 'corrected'));
+  assert.equal(s.render('s'), '');
+  s.prepare(input('s', 'steer', { events: [event('fresh-feed', wall)] }));
+  s.claim('s', message('steer'), 7);
+  assert.match(s.render('s'), /fresh-feed/);
+  assert.doesNotMatch(s.render('s'), /earlier-/);
+});
+
 test('a wall rollback keeps an expired interaction out of a retry carrying a new one', () => {
   const f = fixture(), s = f.service, first = event('old-pet');
   s.prepare(input('s', 'original', { events: [first] }));
