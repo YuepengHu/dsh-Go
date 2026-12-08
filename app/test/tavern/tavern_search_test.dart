@@ -69,18 +69,20 @@ Future<void> _type(WidgetTester tester, String text) async {
 }
 
 void main() {
-  for (final order in ['first then last', 'last then first', 'retry the same hit']) {
+  for (final order in ['first then last', 'last then first', 'retry the same hit', 'read another hit', 'leave search']) {
     testWidgets('two confirmed search hits open the last choice: $order', (tester) async {
       final tavern = _PendingChoices();
-      final (chat, first, last) = (await tester.runAsync(() async {
+      final (chat, first, last, detail) = (await tester.runAsync(() async {
         final chat = await tavern.createChat('sample-innkeeper');
-        await tavern.send(chat, 'A question').drain<void>();
-        final first = (await tavern.path(chat)).last.nodeId;
+        await tavern.send(chat, 'search target question').drain<void>();
+        final initial = await tavern.path(chat);
+        final first = initial.last.nodeId;
+        final detail = initial[initial.length - 2].nodeId;
         await tavern.edit(chat, first, 'search target A');
         await tavern.regenerate(chat, first).drain<void>();
         final last = (await tavern.path(chat)).last.nodeId;
         await tavern.edit(chat, last, 'search target B');
-        return (chat, first, last);
+        return (chat, first, last, detail);
       }))!;
       expect(first, isNot(last));
       const home = SizedBox(key: ValueKey('lobby'));
@@ -113,13 +115,32 @@ void main() {
         expect(searchRoute.isCurrent, isTrue);
       }
 
+      const go = ValueKey('tavern-chat-search-go');
+      final covered = order == 'read another hit';
+      final back = order == 'leave search';
+      if (covered) {
+        await tester.tap(find.byKey(ValueKey('tavern-chat-search-hit-$detail')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(go), findsOneWidget);
+      }
+      if (back) {
+        navigator.pop();
+        await tester.pumpAndSettle();
+      }
       final finish = order == 'last then first' ? [target, first] : [first, target];
       for (final node in finish.toSet()) {
         tavern.gates[node]!.complete();
         await tester.pumpAndSettle();
       }
-      expect(jumps, [target]);
-      expect(chatRoute.isCurrent, isTrue);
+      expect(jumps, covered || back ? isEmpty : [target]);
+      if (covered) {
+        expect(find.byKey(go), findsOneWidget);
+        navigator.pop();
+        await tester.pumpAndSettle();
+        expect(searchRoute.isCurrent, isTrue);
+      } else {
+        expect(chatRoute.isCurrent, isTrue);
+      }
       expect((await tavern.path(chat)).last.nodeId, target);
     });
   }
