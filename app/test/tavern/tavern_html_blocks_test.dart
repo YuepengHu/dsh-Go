@@ -17,6 +17,16 @@ void main() {
     }
   });
 
+  test('a less-than comparison cannot consume the next paragraphs as attributes', () {
+    for (final first in ['Compare a<b.', 'Compare a<b']) {
+      const heading = '## Next';
+      const last = 'Return a > b.';
+      final text = [first, heading, last].join('\n\n');
+      expect(tavernHtmlBlocks(text), [first, heading, last]);
+      expect(tavernStoryHtml(text), contains('<h2>Next</h2>'));
+    }
+  });
+
   test('preformatted children and textarea text keep their own closing rules', () {
     for (final panel in [
       '<pre><span title="</pre>">a</span>\n  \nb</pre>',
