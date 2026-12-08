@@ -12,6 +12,8 @@ class _HeldOwners extends InMemorySharedPreferencesStore {
   _HeldOwners() : super.empty();
 
   final writes = <String>[];
+  final enteredFirst = Completer<void>();
+  final enteredSecond = Completer<void>();
   final first = Completer<void>();
   final second = Completer<void>();
 
@@ -19,8 +21,14 @@ class _HeldOwners extends InMemorySharedPreferencesStore {
   Future<bool> setValue(String valueType, String key, Object value) async {
     if (key == 'flutter.companion_identity_owner') {
       writes.add(value as String);
-      if (value == 'A') await first.future;
-      if (value == 'B') await second.future;
+      if (value == 'A') {
+        enteredFirst.complete();
+        await first.future;
+      }
+      if (value == 'B') {
+        enteredSecond.complete();
+        await second.future;
+      }
     }
     return super.setValue(valueType, key, value);
   }
@@ -50,16 +58,19 @@ void main() {
 
     final a = companionAdoptIdentity(ref, 'A');
     final b = companionAdoptIdentity(ref, 'B');
-    await tester.pump();
+    await disk.enteredFirst.future;
     expect(disk.writes, ['A']);
     disk.first.complete();
     expect(await a, isFalse);
-    await tester.pump();
+    final secondIsParked = await Future.any([disk.enteredSecond.future.then((_) => true), b.then((_) => false)]);
+    expect(secondIsParked, isTrue);
     expect(disk.writes, ['A', 'B']);
 
     final c = companionAdoptIdentity(ref, 'C');
     var readFinished = false;
-    final owner = currentSocialRosterOwner().whenComplete(() => readFinished = true);
+    final owner = currentSocialRosterOwner().whenComplete(() {
+      readFinished = true;
+    });
     await tester.pump();
     expect(disk.writes, ['A', 'B']);
     expect(readFinished, isFalse);
@@ -67,6 +78,7 @@ void main() {
     expect(await b, isTrue);
     expect(await c, isTrue);
     expect(disk.writes, ['A', 'B', 'C']);
+    expect((await disk.getAll())['flutter.companion_identity_owner'], 'C');
     expect((jsonDecode((await owner)!) as List).last, 'C');
   });
 }

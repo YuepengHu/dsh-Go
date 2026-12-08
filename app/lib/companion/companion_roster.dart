@@ -68,8 +68,7 @@ Future<String?> currentSocialRosterOwner() async {
 /// It runs wherever she arrives (a switch here, a Workshop install made
 /// elsewhere, a restart after one was cut short), so the settings always
 /// follow whoever is in the room.
-Future<bool> companionAdoptIdentity(WidgetRef ref, String key) =>
-    _enqueue(() => _adopt(ref, key));
+Future<bool> companionAdoptIdentity(WidgetRef ref, String key) => _enqueue(() => _adopt(ref, key));
 
 // Record the target before updating either character's settings. Even if the
 // controller sleeps through A -> B -> A it must reject its old confirmation.
@@ -141,8 +140,7 @@ Future<bool> _adopt(WidgetRef ref, String key) async {
 
 /// [key] left the phone: what was kept for her goes, and if the settings were
 /// hers they go back to the defaults (how she calls the person stays).
-Future<void> companionForgetIdentity(WidgetRef ref, String key) =>
-    _enqueue(() => _forget(ref, key));
+Future<void> companionForgetIdentity(WidgetRef ref, String key) => _enqueue(() => _forget(ref, key));
 
 Future<bool> _forget(WidgetRef ref, String key) async {
   final changes = ref.read(socialRosterChangeProvider.notifier);
