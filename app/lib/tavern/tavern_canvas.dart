@@ -636,23 +636,82 @@ ${lowPower ? tavernCalmJs : ''}
     if(!out.length)throw new TypeError('An empty variable path');
     return out;
   }
+  // The snapshot no longer proves what an explicit number refers to. Ask the
+  // engine once, preserving a negative selector; compare its ref and version
+  // on the write so a move or another change cannot overwrite a successor.
+  function reloadNumber(o){
+    if(loaded||pathRev===null||!o||o.type!=='message'||o.message_id===undefined)return null;
+    var id=o.message_id==='latest'?-1:o.message_id;
+    if(typeof id!=='number'||id%1!==0)throw new TypeError('message_id is a message number');
+    return id;
+  }
+  function editNumber(id,edit){
+    var target={scope:'message',messageId:id};
+    return call('getVariables',{target:target}).then(function(read){
+      var ref=read.target&&read.target.messageRef;
+      if(!ref||typeof read.version!=='string')throw new Error('Message variables have no confirmed target or version');
+      return edit(clone(read.value),function(value){
+        var n=id<0?msgs.length+id:id,m=msgs[n];
+        if(!m||!sameRef(m.ref,ref)){n=msgs.findIndex(function(row){return sameRef(row.ref,ref);});m=msgs[n];}
+        // A moved selector may have read another physical floor in this
+        // snapshot. Publish only to the floor the engine actually confirmed.
+        if(!m||!sameRef(m.ref,ref))m=null;
+        var cell=m?kept(slot({type:'message',message_id:n})):null;
+        var last=m&&n===msgs.length-1?vars.message:null;
+        if(last&&!sameRef((last.target||{}).messageRef,ref))last=null;
+        var previous=m&&m.data,numberValue=cell&&cell.value,tailValue=last&&last.value;
+        var numberSeq=cell&&cell.seq,tailSeq=last&&last.seq;
+        return call('replaceVariables',{target:{scope:'message',messageId:id,messageRef:ref},value:value,
+          expectedVersion:read.version}).then(function(result){
+          function unchanged(e,before){return !e||e.value===before||e.version===read.version;}
+          if(m&&msgs[n]===m&&sameRef((result.target||{}).messageRef,ref)&&vars['message:'+n]===cell&&
+              (m.data===previous||cell.version===read.version)&&unchanged(cell,numberValue)&&
+              (!last||vars.message===last&&unchanged(last,tailValue))){
+            m.data=result.value;cell.value=result.value;cell.version=result.version;
+            if(cell.seq===numberSeq)cell.pending=undefined;
+            if(last){last.value=result.value;last.version=result.version;if(last.seq===tailSeq)last.pending=undefined;}
+          }
+          return clone(result.value);
+        });
+      });
+    });
+  }
   function updateVariablesWith(updater,o){
     return attempt(function(){
+      var id=reloadNumber(o);
+      if(id!==null)return editNumber(id,function(v,write){
+        var changed=updater(v);
+        function save(n){return write(n===undefined?v:n);}
+        return changed&&typeof changed.then==='function'?changed.then(save):save(changed);
+      });
       var v=getVariables(o),r=updater(v);
       var keep=function(n){return replaceVariables(n===undefined?v:n,o);};
       return r&&typeof r.then==='function'?r.then(keep):keep(r);
     });
   }
-  function insertOrAssignVariables(vars,o){return attempt(function(){return replaceVariables(assignDeep(getVariables(o),vars||{}),o);});}
-  function insertVariables(vars,o){return attempt(function(){return replaceVariables(insertDeep(getVariables(o),vars||{}),o);});}
+  function mergeVariables(fields,o,merge){
+    return attempt(function(){
+      var id=reloadNumber(o),input=fields||{};
+      if(id===null)return replaceVariables(merge(getVariables(o),input),o);
+      input=clone(input);
+      return editNumber(id,function(v,write){return write(merge(v,input));});
+    });
+  }
+  function insertOrAssignVariables(vars,o){return mergeVariables(vars,o,assignDeep);}
+  function insertVariables(vars,o){return mergeVariables(vars,o,insertDeep);}
   function deleteVariable(path,o){
     return attempt(function(){
-      var v=getVariables(o),s=steps(path),at=v;
-      for(var i=0;i<s.length-1;i++){if(at===null||typeof at!=='object'||!(s[i] in at))return Promise.resolve({variables:v,delete_occurred:false});at=at[s[i]];}
-      var last=s[s.length-1];
-      if(at===null||typeof at!=='object'||!(last in at))return Promise.resolve({variables:v,delete_occurred:false});
-      if(Array.isArray(at)&&typeof last==='number')at.splice(last,1);else delete at[last];
-      return replaceVariables(v,o).then(function(kept){return {variables:kept,delete_occurred:true};});
+      var id=reloadNumber(o),s=steps(path);
+      function remove(v,write){
+        var at=v;
+        for(var i=0;i<s.length-1;i++){if(at===null||typeof at!=='object'||!(s[i] in at))return Promise.resolve({variables:v,delete_occurred:false});at=at[s[i]];}
+        var last=s[s.length-1];
+        if(at===null||typeof at!=='object'||!(last in at))return Promise.resolve({variables:v,delete_occurred:false});
+        if(Array.isArray(at)&&typeof last==='number')at.splice(last,1);else delete at[last];
+        return write(v).then(function(kept){return {variables:kept,delete_occurred:true};});
+      }
+      if(id!==null)return editNumber(id,remove);
+      return remove(getVariables(o),function(v){return replaceVariables(v,o);});
     });
   }
   [['updateVariablesWith',updateVariablesWith],['insertOrAssignVariables',insertOrAssignVariables],
