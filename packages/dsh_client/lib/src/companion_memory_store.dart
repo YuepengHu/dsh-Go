@@ -1484,11 +1484,13 @@ class CompanionMemoryStore {
   List<MemoryRow> messages({String? sessionId, bool forModel = false, int? limit}) =>
       _readMemoryMessages(sessionId: sessionId, forModel: forModel, limit: limit);
 
+  String? _storedScreenObservation(Object? value) => value is String ? companionScreenObservation(value) : null;
+
   MemoryRow _modelMessage(Row row) => {
     ...row,
     if (isCompanionScreenMemorySource(row)) ...{
       'text': companionScreenLineWords(row['text']! as String),
-      'screen_saw': companionScreenObservation(row['screen_saw'] as String?),
+      'screen_saw': _storedScreenObservation(row['screen_saw']),
     },
   };
 
@@ -2818,9 +2820,7 @@ class CompanionMemoryStore {
       'SELECT text FROM memory_messages WHERE id=? AND source_rev=?', [source['id'], rev],
     ).single['text'] as String;
     final view = Map<String, Object?>.from(source);
-    if (screen && source['screen_saw'] is String) {
-      view['screen_saw'] = companionScreenObservation(source['screen_saw'] as String);
-    }
+    if (screen) view['screen_saw'] = _storedScreenObservation(source['screen_saw']);
     if (excluded.isEmpty && companionScreenLineWords(raw) == raw) return view;
     if (screen) {
       final parts = _screenSourceParts(source, raw, excluded, rev);
