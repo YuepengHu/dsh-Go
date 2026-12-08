@@ -115,4 +115,23 @@ class SafCopyMoveLayoutTest {
         assertEquals(id("item"), ops.rename(id("item"), "item"))
         assertEquals(id("item"), ops.move(id("item"), id()))
     }
+
+    @Test fun movingIntoSshTightensPhysicalChildrenWithoutFollowingDirectoryLinks() {
+        val special = file("tree/name:odd")
+        val nested = file("tree/dir:odd/item")
+        val kept = file("kept/item")
+        for (entry in listOf(special, nested, kept)) posix.chmod(entry, 0x1b6)
+        posix.chmod(nested.parentFile, 0x1ff)
+        link("tree/alias", "/root/workspace/kept")
+        ops.create(id(), ".ssh", directory = true)
+        ops.move(id("tree"), id(".ssh"))
+        val moved = File(root, "root/workspace/.ssh/tree")
+        assertEquals(0x1c0, posix.lstat(moved)!!.permissionBits)
+        assertEquals(0x180, posix.lstat(File(moved, "name:odd"))!!.permissionBits)
+        assertEquals(0x1c0, posix.lstat(File(moved, "dir:odd"))!!.permissionBits)
+        assertEquals(0x180, posix.lstat(File(moved, "dir:odd/item"))!!.permissionBits)
+        assertEquals(SafNodeKind.SYMLINK, posix.lstat(File(moved, "alias"))!!.kind)
+        assertEquals(0x1b6, posix.lstat(kept)!!.permissionBits)
+        assertEquals("keep", kept.readText())
+    }
 }
