@@ -776,12 +776,29 @@ ${lowPower ? tavernCalmJs : ''}
   // variables), fresh from this page's copy at each reading; getContext();
   // the chat's id; its events and the preset in use (tavernCanvasHostJs).
   // The rest of ST's interface is not here, rather than faked.
+  function emptyStObject(value){
+    if(!value||typeof value!=='object'||Array.isArray(value))return false;
+    for(var key in value)return false;
+    return true;
+  }
+  function copyStMessage(out,swipes){
+    if(typeof out.name==='string'&&typeof out.mes==='string'&&Number.isSafeInteger(out.swipe_id)&&emptyStObject(out.extra)){
+      var vars=out.variables,i=0;
+      while(i<vars.length&&emptyStObject(vars[i])&&(!swipes||typeof swipes[i].text==='string'))i++;
+      if(i===vars.length){
+        out.extra={};
+        for(i=0;i<vars.length;i++)vars[i]={};
+        return out;
+      }
+    }
+    return clone(out);
+  }
   function stMessage(x){
     var ss=x.swipes&&x.swipes.length?x.swipes:null;
     var out={name:x.name,is_user:x.role==='user',is_system:!!x.hidden,mes:x.message,extra:x.extra||{},
       swipe_id:x.swipeId||0,variables:ss?ss.map(function(s){return s.data||{};}):[x.data||{}]};
     if(ss)out.swipes=ss.map(function(s){return s.text;});
-    return clone(out);
+    return copyStMessage(out,ss);
   }
   var SillyTavern={
     getContext:function(){return SillyTavern;},
