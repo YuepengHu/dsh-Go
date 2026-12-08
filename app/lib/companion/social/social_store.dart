@@ -286,7 +286,7 @@ class SocialStore {
   });
   /// Zero reserves this slot before POST. A failed POST still counts, since
   /// the server may have received it. On rollback, wait a full new interval.
-  Duration reservePulse(DateTime now) => _transaction(() {
+  Duration reservePulse(DateTime now, {Duration minimumWaitIfReserved = Duration.zero}) => _transaction(() {
     final settings = _db.select('SELECT hidden,pulse FROM settings').single;
     if (settings['hidden'] == 1 || settings['pulse'] == 0) return pulseInterval;
     final at = now.millisecondsSinceEpoch;
@@ -297,8 +297,12 @@ class SocialStore {
         _db.execute('UPDATE pulse_clock SET last_ms=?', [at]);
         return pulseInterval;
       }
-      final remaining = last + pulseInterval.inMilliseconds - at;
-      if (remaining > 0) return Duration(milliseconds: remaining);
+      final remainingMs = last + pulseInterval.inMilliseconds - at;
+      final remaining = remainingMs > 0 ? Duration(milliseconds: remainingMs) : Duration.zero;
+      // A new process cannot infer the prior reservation's age from its wall
+      // clock. Check history and allow the first reservation in one transaction.
+      final wait = remaining > minimumWaitIfReserved ? remaining : minimumWaitIfReserved;
+      if (wait > Duration.zero) return wait;
     }
     _db.execute('INSERT OR REPLACE INTO pulse_clock VALUES (1,?)', [at]);
     return Duration.zero;
