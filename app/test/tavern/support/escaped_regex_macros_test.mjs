@@ -53,10 +53,14 @@ for (const name of [
   });
 }
 
-test('mode zero keeps macros literal in the search pattern', async () => {
-  const page = await canvas({ placement: [2], findRegex: '/{{user}}/g', replaceString: 'Y', substituteRegex: 0 }, 'a.b');
-  assert.equal(page.format('{{user}} a.b axb'), 'Y a.b axb');
-});
+for (const mode of [0, '0', false]) {
+  test('mode ' + JSON.stringify(mode) + ' keeps macros literal in the search pattern', async () => {
+    const page = await canvas({
+      placement: [2], findRegex: '/{{user}}/g', replaceString: 'Y', substituteRegex: mode,
+    }, 'a.b');
+    assert.equal(page.format('{{user}} a.b axb'), 'Y a.b axb');
+  });
+}
 
 test('a roster edit changes only literal matches and preserves the authored captures and flags', async () => {
   const page = await canvas({
