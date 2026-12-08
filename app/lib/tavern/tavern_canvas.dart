@@ -489,7 +489,7 @@ ${lowPower ? tavernCalmJs : ''}
   // what the engine had at the snapshot, written through with dsh.call. A
   // write reads back at once, then settles to what the engine kept, or back
   // to that if it was refused; only the latest write to a scope counts.
-  var vars={},msgs=[],loading=null;
+  var vars={},msgs=[],loading=null,emptyChatId;
   function clone(v){return v===undefined?undefined:JSON.parse(JSON.stringify(v));}
   function slot(o){
     var type=(o&&o.type)||'chat';
@@ -584,6 +584,9 @@ ${lowPower ? tavernCalmJs : ''}
     ready:function(){
       if(!loading)loading=call('snapshot').then(function(s){
         msgs=s.messages||[];
+        // Even without a message ref, a selected chat is identified by this snapshot.
+        var id=!msgs.length&&s.context&&s.context.chatId;
+        emptyChatId=typeof id==='string'&&id?id:undefined;
         for(var k in vars)if(k.indexOf('message:')===0&&vars[k].pending===undefined)delete vars[k];
         (s.variables||[]).forEach(function(v){
           var k=varKey(v.target),e=vars[k]||(vars[k]={seq:0});
@@ -785,7 +788,7 @@ ${lowPower ? tavernCalmJs : ''}
   }
   var SillyTavern={
     getContext:function(){return SillyTavern;},
-    getCurrentChatId:function(){var m=msgs[0];return m&&m.ref?m.ref.chatId:undefined;}
+    getCurrentChatId:function(){var m=msgs[0];return m&&m.ref?m.ref.chatId:emptyChatId;}
   };
   // A Slash script, run by the engine in this chat (酒馆助手's 触发 /STScript
   // page): its pipe, or undefined when it stopped at /abort; a failure is
