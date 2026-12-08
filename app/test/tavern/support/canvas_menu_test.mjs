@@ -8,16 +8,26 @@ const start = '<script nonce="n0nce">';
 const program = html.slice(html.lastIndexOf(start) + start.length, html.lastIndexOf('</script></body>'));
 
 function menu() {
-  const listeners = new Map(), timers = new Map(), menus = [];
+  const timers = new Map(), menus = [];
   let timerId = 0;
-  const chat = {
-    addEventListener(name, callback) {
-      if (!listeners.has(name)) listeners.set(name, []);
-      listeners.get(name).push(callback);
-    },
-  };
+  function events() {
+    const handlers = new Map();
+    return {
+      addEventListener(name, fn) {
+        if (!handlers.has(name)) handlers.set(name, new Set());
+        handlers.get(name).add(fn);
+      },
+      removeEventListener(name, fn) { handlers.get(name)?.delete(fn); },
+      dispatch(name, event) { for (const fn of handlers.get(name) ?? []) fn(event); },
+    };
+  }
+  const chat = events(), document = events();
+  document.getElementById = id => id === 'chat' ? chat : null;
+  const background = { parentNode: document };
+  chat.parentNode = background;
+  chat.ownerDocument = document;
   const page = {
-    document: { getElementById: id => id === 'chat' ? chat : null },
+    document,
     IntersectionObserver: class {},
     customElements: { get: () => true },
     setTimeout(callback) { timers.set(++timerId, callback); return timerId; },
@@ -31,14 +41,21 @@ function menu() {
   vm.runInNewContext(program, page);
   const row = id => ({ dataset: { node: id }, classList: { contains: c => c === 'mes' }, isConnected: true, parentNode: chat });
   function touch(name, target, ...touches) {
-    for (const listener of listeners.get(name)) listener({ target, touches });
+    const event = { target, touches };
+    document.dispatch(name, event);
+    for (let node = target; node; node = node.parentNode) {
+      if (node === chat) {
+        chat.dispatch(name, event);
+        break;
+      }
+    }
   }
   function finishTimers() {
     for (const [id, callback] of [...timers]) {
       if (timers.delete(id)) callback();
     }
   }
-  return { chat, a: { parentNode: row('A') }, b: { parentNode: row('B') }, touch, finishTimers, menus };
+  return { background, chat, a: { parentNode: row('A') }, b: { parentNode: row('B') }, touch, finishTimers, menus };
 }
 
 const first = { identifier: 1, clientX: 40, clientY: 40 };
@@ -91,4 +108,17 @@ test('a move reporting another contact ends the press inside the row', () => {
   touch('touchmove', a, first, second);
   finishTimers();
   assert.deepEqual(menus, []);
+});
+
+test('a second finger on the page outside a short chat cancels the press', () => {
+  const { background, a, b, touch, finishTimers, menus } = menu();
+  touch('touchstart', a, first);
+  touch('touchstart', background, first, second);
+  touch('touchend', background, first);
+  finishTimers();
+  assert.deepEqual(menus, []);
+  touch('touchend', a);
+  touch('touchstart', b, first);
+  finishTimers();
+  assert.deepEqual(menus, ['B']);
 });
