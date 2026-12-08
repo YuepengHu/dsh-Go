@@ -2878,6 +2878,60 @@ void main() {
     }
   }
 
+  for (final cold in [false, true]) {
+    test('numbering a new receipt preserves the order of legacy originals (cold=$cold)', () {
+      final source = say('user::before', '码头还有船吗？', role: 'user');
+      final revision = store.archive['control_revision']! as int;
+      final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+          inputTokens: 3, outputTokens: 2)!;
+      store.markRequestSent(request);
+      final start = now;
+      final lock = sqlite3.open(store.databasePath)..execute('BEGIN IMMEDIATE');
+      try {
+        now = start + 10;
+        expect(store.deferConfirmedHostReply(source: source, requestId: 'host', controlRevision: revision,
+            text: '远处有船。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true)), isTrue);
+        now = start + 20;
+        deferScreen('screen::earlier');
+        now = start + 30;
+        expect(store.deferCompletedChatReply(source: source, requestId: request, controlRevision: revision,
+            text: '船进港了。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+            provider: 'local', model: 'model', usage: {'terminal': 'complete'}), isTrue);
+
+        // Older phones had these three tables without the shared order table.
+        final side = sqlite3.open('${store.databasePath}.screen-usage.sqlite');
+        try {
+          for (final row in side.select("SELECT name FROM sqlite_schema WHERE type='trigger' AND name LIKE '%_order'")) {
+            side.execute("DROP TRIGGER ${row['name']}");
+          }
+          side.execute('DROP TABLE original_receipt_order');
+        } finally {
+          side.close();
+        }
+
+        now = start + 1;
+        final next = shownLine('screen::new', words: '蓝灯也亮了。');
+        expect(() => store.saveShownScreenOriginal(next),
+            throwsA(isA<SqliteException>().having((error) => error.resultCode, 'main lock', SqlError.SQLITE_BUSY)));
+        expect(store.deferShownScreenOriginal(next), isTrue);
+      } finally {
+        lock.execute('ROLLBACK');
+        lock.close();
+      }
+      if (cold) {
+        store.close();
+        open();
+      }
+      say('user::next', '我也看到了。', role: 'user');
+      final expected = ['user::before', 'reply:user::before:host', 'screen::earlier',
+        'reply:user::before:$request', 'screen::new', 'user::next'];
+      expect(store.messages().map((row) => row['id']), expected);
+      store.close();
+      open();
+      expect(store.messages().map((row) => row['id']), expected);
+    });
+  }
+
   test('screen and confirmed chat receipts keep their common order across process restarts', () {
     final question = say('user::original', '灯塔在什么地方？', role: 'user');
     final revision = store.archive['control_revision']! as int;
