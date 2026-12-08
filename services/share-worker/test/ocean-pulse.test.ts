@@ -82,6 +82,31 @@ describe('ocean pulse', () => {
     expect(await f.counts()).toEqual({ at: MIDNIGHT + DAY, today: 0, online: 0 });
   });
 
+  it('keeps the day and last snapshot time across clock rollback, alarm delivery and eviction', async () => {
+    const f = setup();
+    vi.setSystemTime(MIDNIGHT + 1);
+    await f.counts('POST');
+    const firstClient = f.readLimit.keys.at(-1);
+    vi.setSystemTime(MIDNIGHT - 1);
+    f.restart();
+    resetStatsMemo();
+    expect(await f.counts('POST', 'yesterday')).toEqual({ at: MIDNIGHT + 1, today: 1, online: 1 });
+    expect(f.readLimit.keys.at(-1)).not.toBe(firstClient);
+    expect(f.readLimit.keys.join(' ')).not.toContain('192.0.2.1');
+    await f.pulse.alarm();
+    expect(f.storage.setAlarm).toHaveBeenLastCalledWith(MIDNIGHT + DAY);
+    vi.setSystemTime(MIDNIGHT + 2);
+    resetStatsMemo();
+    expect(await f.counts('POST')).toEqual({ at: MIDNIGHT + 2, today: 1, online: 1 });
+    vi.setSystemTime(MIDNIGHT + 300_003);
+    expect(await f.counts()).toEqual({ at: MIDNIGHT + 300_003, today: 1, online: 0 });
+    vi.setSystemTime(MIDNIGHT + 5);
+    f.restart();
+    expect(await f.counts()).toEqual({ at: MIDNIGHT + 300_003, today: 1, online: 0 });
+    vi.setSystemTime(MIDNIGHT + 300_004);
+    expect(await f.counts('POST')).toEqual({ at: MIDNIGHT + 300_004, today: 1, online: 1 });
+  });
+
   it('drops a heartbeat whose daily code arrives after midnight', async () => {
     const f = setup();
     vi.setSystemTime(MIDNIGHT - 1);

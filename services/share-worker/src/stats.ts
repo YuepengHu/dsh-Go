@@ -74,7 +74,8 @@ export async function hmacHex(key: string | CryptoKey, message: string, bytes: n
 
 interface Salt {
   day: string;
-  salt: string;
+  /** Absent after expiry. Retain only the day so a clock rollback cannot recreate an old salt. */
+  salt?: string;
 }
 
 /** One object (named "salt") holds today's random salt; an alarm deletes it
@@ -89,7 +90,7 @@ export class StatsSalt {
     const now = this.now();
     const day = statsDay(now);
     let stored = await this.state.storage.get<Salt>('salt');
-    if (!stored || stored.day !== day) {
+    if (!stored || stored.day < day || (stored.day === day && !stored.salt)) {
       stored = { day, salt: base64url(crypto.getRandomValues(new Uint8Array(32))) };
       await this.state.storage.put('salt', stored);
       await this.state.storage.setAlarm(nextDayStart(now));
@@ -99,11 +100,13 @@ export class StatsSalt {
 
   async alarm(): Promise<void> {
     const stored = await this.state.storage.get<Salt>('salt');
-    if (stored && stored.day === statsDay(this.now())) {
-      await this.state.storage.setAlarm(nextDayStart(this.now()));
+    if (!stored) return;
+    const day = statsDay(this.now());
+    if (stored.day >= day) {
+      if (stored.salt) await this.state.storage.setAlarm(Date.parse(stored.day) + DAY_MS - OFFSET_MS);
       return;
     }
-    await this.state.storage.deleteAll();
+    await this.state.storage.put('salt', { day });
   }
 }
 
