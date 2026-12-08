@@ -1730,6 +1730,8 @@ void main() {
     side.close();
     damageUsagePage(path, 'host_chat_snapshots');
     store.retryDeferredHostChatUsage();
+    expect(store.requests().singleWhere((row) => row['id'] == id)['sent_at_ms'], now);
+    expect(store.messages().map((row) => row['id']), ['user::lamp', 'reply:user::lamp:$id', 'screen::shore']);
     store.close();
     open();
     expect(store.messages().map((row) => row['id']), ['user::lamp', 'reply:user::lamp:$id', 'screen::shore']);
