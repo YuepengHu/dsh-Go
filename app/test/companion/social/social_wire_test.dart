@@ -18,6 +18,8 @@ const _draft = {
   'greetingLine': '听见雨没有？',
 };
 const _dialogue = {
+  'guestGift': '麦茶',
+  'hostGift': '竹哨',
   'rounds': [
     {'guest': '这杯麦茶还热着。', 'host': '收好这只竹哨。'},
   ],
@@ -181,6 +183,8 @@ void main() {
       return _response(
         call == 1
             ? {
+                'guestGift': '麦茶',
+                'hostGift': gift,
                 'rounds': [
                   {'guest': '麦茶还冒着气。', 'host': '这只$gift给你。'},
                 ],
