@@ -182,7 +182,7 @@ export function legacyScreenDirection(message) {
 
 // Match metadata to the assistant lines actually selected for this request.
 // The stored speech and Session events keep their original content.
-function withScreenDetails(session, options) {
+function withScreenDetails(session, options, { includeObservations = true } = {}) {
   const screen = options.messages.filter(message => message.role === 'assistant' && message.id?.startsWith('screen:'));
   if (!screen.length) return options;
   // Screen writes carry one text block. A prepared request may already have
@@ -219,7 +219,7 @@ function withScreenDetails(session, options) {
       const words = screenWords(first.text);
       if (words && words !== first.text) content = [Object.freeze({ ...first, text: words }), ...content.slice(1)];
     }
-    const saw = screenObservation(receipt.saw);
+    const saw = includeObservations ? screenObservation(receipt.saw) : '';
     if (saw) {
       const note = `<companion_context>${contextJson({ type: 'screen_utterance', saw,
         said_at_utc: receipt.saidAtUtc })}</companion_context>`;
@@ -703,6 +703,29 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
     },
     // Called only for a marked main-loop request by the final LlmRuntime
     // adapter boundary. No text is added to Session, projections or snapshots.
+    forCompaction(agent, messages) {
+      if (closed || !live(agent)) return messages;
+      const directions = new Set(messages.filter(legacyScreenDirection).map(message => message.id));
+      const superseded = new Set();
+      // The first visible words may be in the retained tail. A smaller summary
+      // span can omit their obsolete direction without importing the later words.
+      if (directions.size) {
+        for (const seq of agent.session.surface.nodes) {
+          const event = agent.session.eventAt(seq);
+          if (event?.type !== 'assistant/message' || !Number.isSafeInteger(event.data.saidAtUtc)) continue;
+          const message = event.data.message;
+          if (directions.has(message.id) && message.content.length === 1 &&
+              message.content[0].type === 'text' && hasScreenWords(message.content[0].text)) {
+            superseded.add(message.id);
+            directions.delete(message.id);
+            if (!directions.size) break;
+          }
+        }
+      }
+      const selected = superseded.size ? messages.filter(message =>
+        !superseded.has(message.id) || !legacyScreenDirection(message)) : messages;
+      return withScreenDetails(agent.session, { messages: selected }, { includeObservations: false }).messages;
+    },
     forRequest(agent, options) {
       if (retiredPhoneAgents.has(agent)) throw stalePhone();
       const current = lookupPhone(agent);
