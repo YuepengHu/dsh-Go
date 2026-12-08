@@ -43,7 +43,7 @@ void main() {
     return store.cards().singleWhere((row) => row['id'] == cardId);
   }
 
-  MemoryRow story(String characterId, String text) {
+  MemoryRow story(String characterId, String text, {List<String> keywords = const []}) {
     final messageId = id();
     store.submitMessage(
       id: messageId,
@@ -59,7 +59,7 @@ void main() {
       turnId: turnId,
       callId: 'remember-story',
       toolName: 'remember',
-      input: {'collection': 'our_story', 'text': text, 'keywords': <String>[]},
+      input: {'collection': 'our_story', 'text': text, 'keywords': keywords},
     );
     expect(receipt.applied, isTrue);
     store.closeAgentTurn(turnId);
@@ -397,7 +397,7 @@ void main() {
       final other = shared('天文台在另一条路上。', keywords: ['天文台']);
       final role = store.ensureCompanionCharacter(sourceKey: 'test:reader')['id']! as String;
       final otherRole = store.ensureCompanionCharacter(sourceKey: 'test:other')['id']! as String;
-      final hidden = story(otherRole, '另一位角色在咖啡店的私下约定。');
+      final hidden = story(otherRole, '另一位角色在咖啡店 bookshop 的私下约定。', keywords: ['咖啡店', 'bookshop']);
       final memory = CompanionMemoryOwner(
         store, CompanionLocal.at(directory, nowMilliseconds: () => now),
         nowMilliseconds: () => now, embeddings: embeddings,
@@ -414,6 +414,10 @@ void main() {
       const queries = ['再聊聊咖啡店', 'that bookshop'];
       final before = store.cards();
       final control = store.archive['control_revision']! as int;
+      for (final query in queries) {
+        final unscoped = selectMemoryContext(before, input: query, nowMs: now, controlRevision: control);
+        expect(unscoped.ids, contains(hidden['id']));
+      }
       final pageLimit = database.select('PRAGMA max_page_count').single.values.single as int;
       if (failure == 'full') {
         database.execute('CREATE TABLE cache_pressure(data BLOB)');
