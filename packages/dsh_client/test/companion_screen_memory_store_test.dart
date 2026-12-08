@@ -2932,6 +2932,43 @@ void main() {
     });
   }
 
+  for (final earlierScreen in [false, true]) {
+    test('a live callback follows its numbered reply despite a stale legacy copy (earlier screen=$earlierScreen)', () {
+      final source = say('user::before', '码头有船吗？', role: 'user');
+      final revision = store.archive['control_revision']! as int;
+      final request = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+          inputTokens: 3, outputTokens: 2)!;
+      store.markRequestSent(request);
+      final at = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
+      if (earlierScreen) deferScreen('screen::old');
+      expect(store.deferCompletedChatReply(source: source, requestId: request, controlRevision: revision,
+          text: '旧副本。', saidAt: at, provider: 'local', model: 'model', usage: {'terminal': 'complete'}), isTrue);
+      final side = sqlite3.open('${store.databasePath}.screen-usage.sqlite');
+      try {
+        for (final row in side.select("SELECT name FROM sqlite_schema WHERE type='trigger' AND name LIKE '%_order'")) {
+          side.execute("DROP TRIGGER ${row['name']}");
+        }
+        side.execute('DROP TABLE original_receipt_order');
+        side.execute("UPDATE completed_chat_replies SET checksum='invalid'");
+      } finally {
+        side.close();
+      }
+
+      deferScreen('screen::new');
+      expect(store.deferConfirmedHostReply(source: source, requestId: request, controlRevision: revision,
+          text: '船靠岸了。', saidAt: at), isTrue);
+      final id = 'reply:user::before:$request';
+      store.submitMessage(id: id, sessionId: 'light:screen', characterId: character, role: 'assistant',
+          text: '船靠岸了。', saidAtUtc: now, offsetMinutes: 0, expectedControlRevision: revision);
+      final expected = ['user::before', if (earlierScreen) 'screen::old', 'screen::new', id];
+      expect(store.messages().map((row) => row['id']), expected);
+      store.close();
+      open();
+      expect(store.messages().map((row) => row['id']), expected);
+      expect(store.messages().last['text'], '船靠岸了。');
+    });
+  }
+
   test('screen and confirmed chat receipts keep their common order across process restarts', () {
     final question = say('user::original', '灯塔在什么地方？', role: 'user');
     final revision = store.archive['control_revision']! as int;
