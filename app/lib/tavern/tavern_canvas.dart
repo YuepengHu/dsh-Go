@@ -374,7 +374,7 @@ $preload
         return wait?wait.then(append):append();
       });
       function append(){return new Promise(function(done){
-        if(turn.row!==m||!m.isConnected||!old.isConnected||!m.contains(old)){done();return;}
+        if(turn.row!==m||!m.isConnected||!old.isConnected||owner(old,m)!==m){done();return;}
         // MagVarUpdate is built in (Mvu): not fetched.
         if(isMvuSrc(old.getAttribute('src'))){old.remove();done();return;}
         turn.started=true;turn.waitingSwipe=false;
@@ -410,10 +410,10 @@ $preload
   }
   // Only the first unresolved tag can be waiting: the script queue is serial.
   function swipeReady(m,old){
-    if(!m.isConnected||!old.isConnected||inert(old)||scriptSelected(m)||!m._dshSwipe)return null;
+    if(!m.isConnected||!old.isConnected||inert(old)||scriptSelected(m)||!m._dshSwipe||owner(old,m)!==m)return null;
     return new Promise(function(resolve){
       var observer;
-      function retired(){return !m.isConnected||!old.isConnected||!m.contains(old);}
+      function retired(){return !m.isConnected||!old.isConnected||owner(old,m)!==m;}
       function check(){
         if(waitingForSwipe!==check||(!retired()&&(!loaded||!scriptSelected(m))))return;
         waitingForSwipe=null;if(observer)observer.disconnect();resolve();
@@ -1479,7 +1479,16 @@ ${lowPower ? tavernCalmJs : ''}
   if(!window.uninjectPrompts)window.uninjectPrompts=uninjectPrompts;
   var hold=null,from=null;
   function post(o){if(window.DshTavern){o.page=$page;DshTavern.postMessage(JSON.stringify(o));}}
-  function owner(t){while(t&&t!==chat){if(t.classList&&t.classList.contains('mes'))return t;t=t.parentNode;}return null;}
+  function owner(t,expected){
+    // The renderer owns direct chat rows. A card can have decorative .mes
+    // elements, or park a still-connected old row in another container.
+    if(expected&&expected.parentNode!==chat)return null;
+    while(t&&t!==chat){
+      if(expected?t===expected:t.classList&&t.classList.contains('mes'))return t;
+      t=t.parentNode;
+    }
+    return null;
+  }
   chat.addEventListener('touchstart',function(ev){
     var m=owner(ev.target);if(!m||!m.dataset.node)return;
     from=ev.touches[0];
