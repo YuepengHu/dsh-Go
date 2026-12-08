@@ -186,6 +186,7 @@ class CompanionSocialState {
     this.postcards = const [],
     this.outing,
     this.homecoming,
+    this.visitFailure,
     this.pace = const SocialPace(),
     this.sharePulse = true,
     this.hidden = false,
@@ -209,6 +210,8 @@ class CompanionSocialState {
   /// The postcard from a trip that just ended, until the room has told the
   /// owner about it ([CompanionSocialController.acknowledgeHomecoming]).
   final VisitPostcard? homecoming;
+  /// A trip that failed after departure; cleared on the next trip or acknowledgement.
+  final SocialFailure? visitFailure;
   final SocialPace pace;
 
   /// 参与同频统计: heartbeats to Ocean Pulse while the room is open.
@@ -249,6 +252,9 @@ class SocialException implements Exception {
 
 /// Every method that can fail throws [SocialException].
 abstract class CompanionSocialController extends Notifier<CompanionSocialState> {
+  /// Fetch waiting mail and retry pending delivery when the room opens or resumes.
+  Future<void> sync() async {}
+
   /// Fill [CompanionSocialState.draft] with a new AI draft (「换一版」).
   Future<void> draftCard();
 
