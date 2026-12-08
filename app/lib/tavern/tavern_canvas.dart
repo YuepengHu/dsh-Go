@@ -370,6 +370,7 @@ $preload
   }
 $tavernOffscreenJs
 $tavernScopeJs
+  dshWatchStyles(chat);
   var sight=dshOffscreen();
   // 省电渲染: each newly drawn piece's styles calmed.
   var lowPower=$lowPower;
