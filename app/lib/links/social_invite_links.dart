@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart' show VoidCallback;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../companion/social/social_invite_code.dart';
-import '../share_hosted/hosted_link.dart' show hostedOrigins;
 import 'link_router.dart';
 
 /// An incoming invite waits in memory until the person confirms or dismisses it.
@@ -25,7 +24,7 @@ class PendingSocialInvite extends Notifier<Uri?> {
 }
 
 VoidCallback registerSocialInviteLinks(LinkRouter router, PendingSocialInvite pending) {
-  final off = [for (final origin in hostedOrigins) router.registerLinkHandler('${Uri.parse(origin).host}/f', pending._offer)];
+  final off = [for (final host in SocialInviteCode.hosts) router.registerLinkHandler('$host/f', pending._offer)];
   return () {
     for (final unregister in off) {
       unregister();
