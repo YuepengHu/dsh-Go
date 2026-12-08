@@ -292,7 +292,11 @@ class CompanionScreenPace {
     r"""[，,]\s*(?:(?:对|是)(?:吗|吧)|是不是|对不对|还是[^“”‘’「」『』"'，,。！？!?；;\n]*)\s*[？?]|"""
     r'[，,。！？!?；;\n]|\.(?![0-9])',
   );
-  static final _reportedControl = RegExp(r'(?:说|问)(?:道|过)?[：:]?$|(?:提示|页面|屏幕|弹窗|有人)(?:上)?(?:说(?!明)|问道)|据说|听说');
+  static final _reportedControl = RegExp(
+    '(?:说(?!明)|问)(?:道|过)?(?:[：:]?\$|(?=(?!按钮|状态标签)$_controlReference(?:按钮|状态标签)))'
+    r'|(?:据说|听说|提示说|通知说)(?=按钮|状态标签)',
+    unicode: true,
+  );
   static final _conditionalControl = RegExp(r'假设|假如|如果|举例|例如|比如');
 
   static Iterable<(String, String)> _controlClauses(String text) sync* {
