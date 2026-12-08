@@ -88,6 +88,17 @@ import 'tavern_vn_view.dart';
 import 'tavern_tool_strip.dart';
 import 'tavern_widgets.dart';
 
+typedef _CanvasText = ({String source, String html, bool unmarked});
+
+_CanvasText _canvasText(String shown, _CanvasText? previous) {
+  if (previous != null && previous.unmarked && previous.source == shown) return previous;
+  final source = tavernStripMarkers(shown);
+  if (previous != null && previous.source == source) return previous;
+  // Stripping a marker can join its neighbours into another marker. Only the
+  // untouched input can safely skip stripping when it appears again.
+  return (source: source, html: tavernStoryHtml(source), unmarked: identical(source, shown));
+}
+
 class TavernChatPage extends ConsumerStatefulWidget {
   const TavernChatPage({super.key, required this.chatId});
 
@@ -193,7 +204,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
 
   /// Each message's HTML on the canvas, by node, with the text it was made
   /// from.
-  var _canvasHtml = <String, (String, String)>{};
+  var _canvasHtml = <String, _CanvasText>{};
 
   /// [m] as the pages and the canvas show it. A page of display passes comes
   /// in one a frame; each building the whole page (and the canvas's every
@@ -1829,12 +1840,10 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     // Each message's HTML made again only when its shown text changed.
     final canvasEntries = <TavernCanvasEntry>[];
     if (canvas) {
-      final made = <String, (String, String)>{};
+      final made = <String, _CanvasText>{};
       for (final (i, m) in (messages ?? const <TavernMessage>[]).indexed) {
         if (_running && m.nodeId == _streamNode) continue;
-        final source = tavernStripMarkers(shownText[m.nodeId] ?? m.text);
-        final kept = _canvasHtml[m.nodeId];
-        final html = made[m.nodeId] = kept != null && kept.$1 == source ? kept : (source, tavernStoryHtml(source));
+        final text = made[m.nodeId] = _canvasText(shownText[m.nodeId] ?? m.text, _canvasHtml[m.nodeId]);
         canvasEntries.add(
           TavernCanvasEntry(
             mesid: i,
@@ -1842,7 +1851,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
             name: tavernSpeaker(context, m),
             isUser: m.role == TavernRole.user,
             isSystem: m.role == TavernRole.narrator || m.role == TavernRole.system,
-            html: html.$2,
+            html: text.html,
           ),
         );
       }
