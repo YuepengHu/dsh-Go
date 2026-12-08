@@ -181,11 +181,12 @@ test('if the authoritative read and reload fail, no replacement is committed',as
 test('a second structural change cannot redirect a numbered merge already in flight',async()=>{
   const h=await open();const first=h.remove(1); // numbered 2 now belongs to B
   const edit=h.api.insertVariables({note:'forB'},number(2));
-  const observed=Promise.allSettled([edit]);
+  const rejected = assert.rejects(edit, {code: 'revisionConflict'});
   const second=h.remove(1); // remove A: numbered 2 now belongs to T
-  await h.answer();await observed;await Promise.all([first,second]);
+  await h.answer();await rejected;await Promise.all([first,second]);
+  assert.equal(h.calls.filter(([method]) => method === 'replaceVariables').length, 0);
   assert.equal(h.db.get('T').note,undefined);
-  assert.equal(h.db.get('B').owner,'B');
+  assert.equal(h.db.get('B').note,undefined);
 });
 
 
