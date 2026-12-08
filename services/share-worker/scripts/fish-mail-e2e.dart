@@ -182,6 +182,56 @@ class _Mailbox {
     return text.isEmpty ? null : jsonDecode(text);
   }
 
+  Future<List<String>> cleanup(_Fish fish) async {
+    final failures = <String>[];
+    Future<void> attempt(String step, Future<void> Function() action) async {
+      try {
+        await action();
+      } catch (error) {
+        failures.add('${fish.id} $step: $error');
+      }
+    }
+
+    await attempt('acknowledge remaining mail', () async {
+      final inbox = await request(
+        'GET',
+        fish.id,
+        'mail',
+        signer: fish,
+        expected: 200,
+      );
+      final frames = inbox['frames'] as List;
+      if (frames.isNotEmpty) {
+        await request(
+          'POST',
+          fish.id,
+          'mail/ack',
+          signer: fish,
+          body: utf8.encode(
+            jsonEncode({'ids': frames.map((frame) => frame['id']).toList()}),
+          ),
+        );
+      }
+    });
+    await attempt('verify empty mailbox', () async {
+      final inbox = await request(
+        'GET',
+        fish.id,
+        'mail',
+        signer: fish,
+        expected: 200,
+      );
+      _check((inbox['frames'] as List).isEmpty, 'mail remains after cleanup');
+    });
+    await attempt('delete card', () async {
+      await request('DELETE', fish.id, 'card', signer: fish);
+    });
+    await attempt('verify missing card', () async {
+      await request('GET', fish.id, 'card', expected: 404);
+    });
+    return failures;
+  }
+
   Future<void> exchange(
     _Fish sender,
     Json peerCard,
@@ -273,7 +323,6 @@ Future<void> main(List<String> args) async {
     Uri.parse(args.isEmpty ? 'http://127.0.0.1:8787' : args.single),
   );
   final fish = await Future.wait([_Fish.create('小汐'), _Fish.create('泡泡')]);
-  final published = <_Fish>[];
   try {
     final cards = <Json>[];
     for (final f in fish) {
@@ -284,7 +333,6 @@ Future<void> main(List<String> args) async {
         signer: f,
         body: utf8.encode(jsonEncode(f.card)),
       );
-      published.add(f);
       final card =
           await api.request('GET', f.id, 'card', expected: 200) as Json;
       await _verifyCard(card, f.id);
@@ -300,12 +348,12 @@ Future<void> main(List<String> args) async {
     stdout.writeln('ok - 双向 Noise IK 投信、解密、发送者校验、ack 与空箱复读');
   } finally {
     try {
-      await Future.wait(
-        published.map((f) async {
-          await api.request('DELETE', f.id, 'card', signer: f);
-          await api.request('GET', f.id, 'card', expected: 404);
-        }),
-      );
+      final results = await Future.wait(fish.map(api.cleanup));
+      final failures = results.expand((result) => result).toList();
+      if (failures.isNotEmpty) {
+        stderr.writeln('cleanup incomplete:\n${failures.join('\n')}');
+        exitCode = 1;
+      }
     } finally {
       for (final f in fish) {
         f.box.destroy();
@@ -314,5 +362,7 @@ Future<void> main(List<String> args) async {
       api.client.close(force: true);
     }
   }
-  stdout.writeln('ok - 双方深潜，名片均返回 404');
+  if (exitCode == 0) {
+    stdout.writeln('ok - 双方邮箱已清空，名片均返回 404');
+  }
 }
