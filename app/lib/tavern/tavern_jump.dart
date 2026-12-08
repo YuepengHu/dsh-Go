@@ -22,9 +22,12 @@ class TavernJump extends Notifier<String?> {
   var _selection = 0;
   Future<void>? _selecting;
 
+  /// A new branch choice supersedes any destination still waiting to be sent.
+  int beginSelection() => ++_selection;
+
   /// Finish the active branch write before taking the last confirmed destination.
   Future<int> select(String nodeId) async {
-    final choice = ++_selection;
+    final choice = beginSelection();
     final tavern = ref.read(tavernProvider);
     final previous = _selecting;
     if (previous != null) {
@@ -44,7 +47,7 @@ class TavernJump extends Notifier<String?> {
     return choice;
   }
 
-  /// A newer search result or bookmark may have been confirmed while the write was pending.
+  /// Whether this is still the last branch choice made in this chat.
   bool isCurrent(int choice) => choice == _selection;
 
   /// Go to [nodeId] (already on the current path: switch its branch first).
