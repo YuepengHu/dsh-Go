@@ -72,9 +72,16 @@ const _js = r'''
     parseMessage:function(text,old){
       return track(call('parseMvuMessage',{message:String(text),previousData:old||{}}).then(function(r){reportIssues(r.issues);return r.data;}));
     },
-    getCurrentMvuData:function(){return getVariables({type:'message',message_id:getCurrentMessageId()});},
+    getCurrentMvuData:function(){
+      var id=getCurrentMessageId();
+      if(messagePathReloading())currentMvuRef(id);
+      return getVariables({type:'message',message_id:id});
+    },
     replaceCurrentMvuData:function(data){
-      return dsh.scripts.replaceVariables(data,{type:'message',message_id:getCurrentMessageId()}).then(function(){});
+      var id=getCurrentMessageId();
+      if(!messagePathReloading())return dsh.scripts.replaceVariables(data,{type:'message',message_id:id}).then(function(){});
+      var ref=currentMvuRef(id);
+      return track(call('replaceVariables',{target:{scope:'message',messageRef:ref},value:data})).then(function(){});
     },
     // The engine reads [initvar] itself, when MVU starts for a chat.
     reloadInitVar:function(){return Promise.resolve(false);},

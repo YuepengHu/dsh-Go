@@ -522,7 +522,19 @@ ${lowPower ? tavernCalmJs : ''}
     return vars[s.key]={target:s.target||{scope:'message'},version:null,value:m&&m.data?m.data:{},seq:0};
   }
   function getVariables(o){var e=kept(slot(o));return clone(e.pending!==undefined?e.pending:e.value);}
+  // A structural cache delivery invalidates numbering until the replacement
+  // snapshot is installed. An explicit selector still names the native path.
+  function messagePathReloading(){return !loaded&&pathRev!==null;}
+  function reloadingTarget(o){
+    if(!messagePathReloading()||!o||o.type!=='message')return null;
+    var id=o.message_id;
+    if(id===undefined||id==='latest')id=-1;
+    if(typeof id!=='number'||id%1!==0)throw new TypeError('message_id is a message number');
+    return {scope:'message',messageId:id};
+  }
   function replaceVariables(variables,o){
+    var target=reloadingTarget(o);
+    if(target)return call('replaceVariables',{target:target,value:variables}).then(function(r){return clone(r.value);});
     var e=kept(slot(o)),mine=++e.seq;
     e.pending=clone(variables)||{};
     return call('replaceVariables',{target:e.target,value:variables}).then(function(r){
@@ -636,23 +648,54 @@ ${lowPower ? tavernCalmJs : ''}
     if(!out.length)throw new TypeError('An empty variable path');
     return out;
   }
+  function editVariables(o,edit){
+    var target=reloadingTarget(o);
+    if(!target)return edit(getVariables(o),function(value){return replaceVariables(value,o);});
+    // Resolve the unmodified (possibly negative) selector at the engine when
+    // the user asks. A new selection or intervening edit must refuse the write.
+    return call('getVariables',{target:target}).then(function(r){
+      var ref=r.target&&r.target.messageRef;
+      if(!ref||typeof r.version!=='string')throw new Error('Message variables have no confirmed target or version');
+      var checked={scope:'message',messageId:target.messageId,messageRef:ref};
+      return edit(clone(r.value),function(value){
+        return call('replaceVariables',{target:checked,value:value,expectedVersion:r.version}).then(function(next){return clone(next.value);});
+      });
+    });
+  }
   function updateVariablesWith(updater,o){
     return attempt(function(){
+      if(messagePathReloading()&&o&&o.type==='message'){
+        return editVariables(o,function(v,write){
+          var r=updater(v);
+          function keep(n){return write(n===undefined?v:n);}
+          return r&&typeof r.then==='function'?r.then(keep):keep(r);
+        });
+      }
       var v=getVariables(o),r=updater(v);
       var keep=function(n){return replaceVariables(n===undefined?v:n,o);};
       return r&&typeof r.then==='function'?r.then(keep):keep(r);
     });
   }
-  function insertOrAssignVariables(vars,o){return attempt(function(){return replaceVariables(assignDeep(getVariables(o),vars||{}),o);});}
-  function insertVariables(vars,o){return attempt(function(){return replaceVariables(insertDeep(getVariables(o),vars||{}),o);});}
+  function mergeVariables(fields,o,merge){
+    return attempt(function(){
+      var input=fields||{};
+      if(messagePathReloading()&&o&&o.type==='message')input=clone(input);
+      return editVariables(o,function(v,write){return write(merge(v,input));});
+    });
+  }
+  function insertOrAssignVariables(vars,o){return mergeVariables(vars,o,assignDeep);}
+  function insertVariables(vars,o){return mergeVariables(vars,o,insertDeep);}
   function deleteVariable(path,o){
     return attempt(function(){
-      var v=getVariables(o),s=steps(path),at=v;
-      for(var i=0;i<s.length-1;i++){if(at===null||typeof at!=='object'||!(s[i] in at))return Promise.resolve({variables:v,delete_occurred:false});at=at[s[i]];}
-      var last=s[s.length-1];
-      if(at===null||typeof at!=='object'||!(last in at))return Promise.resolve({variables:v,delete_occurred:false});
-      if(Array.isArray(at)&&typeof last==='number')at.splice(last,1);else delete at[last];
-      return replaceVariables(v,o).then(function(kept){return {variables:kept,delete_occurred:true};});
+      var s=steps(path);
+      return editVariables(o,function(v,write){
+        var at=v;
+        for(var i=0;i<s.length-1;i++){if(at===null||typeof at!=='object'||!(s[i] in at))return Promise.resolve({variables:v,delete_occurred:false});at=at[s[i]];}
+        var last=s[s.length-1];
+        if(at===null||typeof at!=='object'||!(last in at))return Promise.resolve({variables:v,delete_occurred:false});
+        if(Array.isArray(at)&&typeof last==='number')at.splice(last,1);else delete at[last];
+        return write(v).then(function(kept){return {variables:kept,delete_occurred:true};});
+      });
     });
   }
   [['updateVariablesWith',updateVariablesWith],['insertOrAssignVariables',insertOrAssignVariables],
@@ -1071,6 +1114,13 @@ ${lowPower ? tavernCalmJs : ''}
     var m=callerMessage(),id=m?floorOf(m.dataset.node):-1;
     if(id<0)throw new Error('getCurrentMessageId: not called from a message on this page');
     return id;
+  }
+  // A current-message edit belongs to the button's physical message, even
+  // if the next path moves it to a different number.
+  function currentMvuRef(id){
+    var element=callerMessage(),m=msgs[id];
+    if(!element||!m||!m.ref||m.ref.nodeId!==element.dataset.node)throw new Error('Current message is not the selected physical message');
+    return m.ref;
   }
   function getIframeName(){
     var s=callerScript();
