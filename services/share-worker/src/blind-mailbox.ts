@@ -1,5 +1,5 @@
 // One public card and one bounded queue of opaque ciphertext per fishId.
-import { json, readCapped } from './api';
+import { json, jsonText, readCapped } from './api';
 import type { Env } from './env';
 import { readFishCardBody } from './fish-card-body';
 import { FISH_CARD_LIMIT, canonicalJson, decodeFishBase64, fishIdFromKey, verifyFishCard } from './fish-canonical';
@@ -152,7 +152,7 @@ export class BlindMailbox {
     const { storage } = this.state;
     if (action === '/card' && method === 'GET') {
       const card = storage.kv.get<string>('card');
-      return card ? json(200, JSON.parse(card), PUBLIC) : json(404, { error: 'not_found' }, PUBLIC);
+      return card ? jsonText(200, card, PUBLIC) : json(404, { error: 'not_found' }, PUBLIC);
     }
     const body = method === 'POST' && action === '/mail' ? new Uint8Array(await request.arrayBuffer()) : null;
     const data = method === 'PUT' || action === '/mail/ack' ? await request.text() : '';
