@@ -39,59 +39,11 @@ import {
   type WhaleIslandClaimResponse,
 } from '../src/whale-island';
 import { makeCtx, makeEnv, workerFirst } from './fakes';
+import { SqliteDoStorage } from './sqlite-do-storage';
 
 const ORIGIN = 'https://go.chimneys.ai';
 const T0 = Date.parse('2026-12-07T10:00:00.000Z');
 const SAMPLE_SALT = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
-
-/** Real in-memory SQLite adapter matching Cloudflare DurableObjectStorage.sql
- *  and transactionSync semantics so DDL, AUTOINCREMENT, UNIQUE constraints,
- *  and rollbacks are exercised against SQLite itself. */
-class SqliteDoStorage {
-  readonly db = new DatabaseSync(':memory:');
-  private txDepth = 0;
-
-  readonly sql = {
-    exec: <T extends Record<string, SqlStorageValue>>(query: string, ...bindings: SqlStorageValue[]) => {
-      const stmt = this.db.prepare(query);
-      const trimmed = query.trimStart().toUpperCase();
-      const rows = trimmed.startsWith('SELECT')
-        ? (stmt.all(...bindings) as T[])
-        : (stmt.run(...bindings), [] as T[]);
-      let index = 0;
-      return {
-        toArray: () => rows.slice(),
-        one: () => {
-          if (rows.length !== 1) throw new Error(`Expected 1 row, got ${rows.length}`);
-          return rows[0]!;
-        },
-        next: () =>
-          index < rows.length ? { done: false as const, value: rows[index++]! } : { done: true as const, value: undefined },
-        [Symbol.iterator]: function* () {
-          yield* rows;
-        },
-      };
-    },
-  };
-
-  transactionSync<T>(closure: () => T): T {
-    const outer = this.txDepth === 0;
-    const savepoint = `sp_${this.txDepth}`;
-    this.txDepth++;
-    this.db.exec(outer ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${savepoint}`);
-    try {
-      const result = closure();
-      this.db.exec(outer ? 'COMMIT' : `RELEASE SAVEPOINT ${savepoint}`);
-      return result;
-    } catch (err) {
-      this.db.exec(outer ? 'ROLLBACK' : `ROLLBACK TO SAVEPOINT ${savepoint}`);
-      if (!outer) this.db.exec(`RELEASE SAVEPOINT ${savepoint}`);
-      throw err;
-    } finally {
-      this.txDepth--;
-    }
-  }
-}
 
 class FakeWhaleIslandNamespace {
   objects = new Map<string, { registry: WhaleIslandRegistry; storage: SqliteDoStorage }>();
@@ -826,11 +778,13 @@ describe('POST /api/island/claim and GET /api/island/stats', () => {
       { name: 'BETA_GUARD', class_name: 'BetaGuard' },
       { name: 'STATS_SALT', class_name: 'StatsSalt' },
       { name: 'WHALE_ISLAND_REGISTRY', class_name: 'WhaleIslandRegistry' },
+      { name: 'OCEAN_PULSE', class_name: 'OceanPulse' },
     ]);
     expect(wrangler.migrations).toEqual([
       { tag: 'v1', new_sqlite_classes: ['BetaGuard'] },
       { tag: 'v2', new_sqlite_classes: ['StatsSalt'] },
       { tag: 'v3', new_sqlite_classes: ['WhaleIslandRegistry'] },
+      { tag: 'v4', new_sqlite_classes: ['OceanPulse'] },
     ]);
     expect(workerFirst('/api/island/claim')).toBe(true);
     expect(workerFirst('/api/island/stats')).toBe(true);
