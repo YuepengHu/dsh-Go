@@ -70,8 +70,17 @@ class DshDocumentsProvider : DocumentsProvider() {
         revocations.call { super.call(method, arg, extras) }
     }
 
-    override fun canonicalize(uri: Uri): Uri? = SafSharePrefs.get(app).state.withDocumentCall {
-        super.canonicalize(uri)
+    override fun canonicalize(uri: Uri): Uri? = documentCall {
+        val state = SafSharePrefs.get(app).state
+        state.withDocumentCall {
+            val segments = uri.pathSegments
+            if (uri.authority == authority && segments.size == 4 && segments[0] == "tree" && segments[2] == "document") {
+                val id = SafDocumentId.parse(segments[3])
+                state.withAccess(id.scope.id, { RuntimeController.get(app).isRootfsSafeForMaintenance() }) {
+                    super.canonicalize(uri)
+                }
+            } else super.canonicalize(uri)
+        }
     }
 
     override fun queryRoots(projection: Array<out String>?): Cursor = documentCall {
