@@ -9,6 +9,7 @@ const DAY_MS = 86_400_000;
 export class OceanPulse {
   now = () => Date.now();
   private midnight = 0;
+  private counts?: { at: number; today: number; online: number };
 
   constructor(private readonly state: DurableObjectState) {
     const sql = state.storage.sql;
@@ -27,20 +28,40 @@ export class OceanPulse {
     const schedule = midnight !== this.midnight;
     if (schedule) this.clearOldDays(midnight);
 
+    const cutoff = at - ONLINE_MS;
+    const previous = this.counts;
+    let counts: { today: number; online: number };
+    if (schedule || !previous || at < previous.at) {
+      counts = sql.exec<{ online: number; today: number }>(
+        'SELECT (SELECT COUNT(*) FROM devices WHERE last_seen >= ?) AS online, (SELECT COUNT(*) FROM devices) AS today',
+        cutoff,
+      ).one();
+    } else {
+      // Only devices in this interval left the online set since the last snapshot.
+      const { expired } = sql.exec<{ expired: number }>(
+        'SELECT COUNT(*) AS expired FROM devices WHERE last_seen >= ? AND last_seen < ?',
+        previous.at - ONLINE_MS, cutoff,
+      ).one();
+      counts = { today: previous.today, online: previous.online - expired };
+    }
+
     // Only the outer Worker supplies these headers. The timestamp belongs to
     // the salt that produced the code, even if the RPC arrived after midnight.
     const code = request.headers.get('X-Pulse-Code');
-    const seenAt = Number(request.headers.get('X-Pulse-Time'));
-    if (code && nextDayStart(seenAt) === midnight) {
-      sql.exec(
-        'INSERT INTO devices (code, last_seen) VALUES (?, ?) ON CONFLICT(code) DO UPDATE SET last_seen = excluded.last_seen WHERE excluded.last_seen > devices.last_seen',
-        code, Math.min(seenAt, at),
-      );
+    const observed = Number(request.headers.get('X-Pulse-Time'));
+    if (code && nextDayStart(observed) === midnight) {
+      const seen = Math.min(observed, at);
+      const prior = sql.exec<{ last_seen: number }>('SELECT last_seen FROM devices WHERE code = ?', code).toArray()[0];
+      if (!prior || seen > prior.last_seen) {
+        sql.exec(
+          'INSERT INTO devices (code, last_seen) VALUES (?, ?) ON CONFLICT(code) DO UPDATE SET last_seen = excluded.last_seen',
+          code, seen,
+        );
+        if (!prior) counts.today++;
+        if (seen >= cutoff && (!prior || prior.last_seen < cutoff)) counts.online++;
+      }
     }
-    const counts = sql.exec<{ online: number; today: number }>(
-      'SELECT (SELECT COUNT(*) FROM devices WHERE last_seen >= ?) AS online, (SELECT COUNT(*) FROM devices) AS today',
-      at - ONLINE_MS,
-    ).one();
+    this.counts = { ...counts, at };
 
     if (schedule) {
       await this.state.storage.setAlarm(midnight);
@@ -53,6 +74,7 @@ export class OceanPulse {
     const midnight = nextDayStart(this.now());
     this.clearOldDays(midnight);
     this.midnight = 0;
+    this.counts = undefined;
     // A delayed or retried alarm must preserve today's first heartbeat and
     // leave a cleanup scheduled for its day, even if the object is evicted.
     if (this.state.storage.sql.exec('SELECT 1 FROM devices LIMIT 1').toArray().length) {
