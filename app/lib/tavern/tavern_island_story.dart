@@ -78,7 +78,7 @@ final class TavernIslandStory {
       global: scope(TavernVariableScope.global),
       character: scope(TavernVariableScope.character),
       characterName: characterName,
-      characterId: s.memberCharacterIds.length == 1 ? s.memberCharacterIds.single : null,
+      characterId: s.context.characterId,
     );
   }
 
