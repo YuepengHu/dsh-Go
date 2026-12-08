@@ -33,15 +33,15 @@ void main() {
         WebViewPlatform.instance = previousWeb ?? _UnavailableWebViewPlatform();
         IslandPlatform.instance = previousGuard;
       });
-      final brightness = ValueNotifier(Brightness.light);
+      final appearance = ValueNotifier((Brightness.light, 0));
       final streaming = ValueNotifier<(String, String)?>(null);
       await tester.pumpWidget(testApp(
-        ValueListenableBuilder<Brightness>(
-          valueListenable: brightness,
+        ValueListenableBuilder<(Brightness, int)>(
+          valueListenable: appearance,
           child: canvas
               ? TavernCanvasView(entries: const [], streaming: streaming, onMenu: (_) {})
               : const TavernHtmlIsland(html: '<details><summary>Story</summary>Open</details>'),
-          builder: (context, mode, child) => Theme(data: testTheme(mode), child: TavernReading(child: child!)),
+          builder: (context, setting, child) => Theme(data: testTheme(setting.$1), child: TavernReading(child: child!)),
         ),
         overrides: [
           tavernSettingsProvider.overrideWith(_Settings.new),
@@ -55,11 +55,17 @@ void main() {
         controller.post('DshTavern', '{"type":"ready","page":1}');
       } else {
         controller.delegate!.onPageFinished!('about:blank');
+        // Older pages report a bare height; newer documents include their generation.
+        controller.post('TavernIsland', '48');
         controller.post('TavernIsland', '{"type":"height","page":1,"height":48}');
       }
       await tester.pump();
+      appearance.value = (Brightness.light, 1);
+      await tester.pump();
+      expect(platform.controllers, [controller]);
+      expect(guard.darkCalls, isEmpty);
       for (final mode in [Brightness.dark, Brightness.light]) {
-        brightness.value = mode;
+        appearance.value = (mode, 1);
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 100));
         expect(platform.controllers, [controller]);
@@ -69,7 +75,7 @@ void main() {
       }
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(milliseconds: 100));
-      brightness.dispose();
+      appearance.dispose();
       streaming.dispose();
     });
   }
