@@ -398,7 +398,39 @@ ${lowPower ? tavernCalmJs : ''}
     block.appendChild(name);block.appendChild(text);m.appendChild(block);
     return m;
   }
-  var stream=null,writing=false;
+  var stream=null,writing=false,streamViewport=0,streamY=0,followStream=false,readingStreamY=null;
+  function streamScrolled(){
+    var y=window.scrollY;
+    if(y===streamY)return;
+    var height=window.innerHeight,extent=document.body.scrollHeight;
+    // A viewport change can clamp scrollY, including when text reflows to
+    // fewer lines. Reaching that new maximum is not a user scroll.
+    if(!(height!==streamViewport&&y+height>=extent-1)){
+      followStream=y+Math.min(height,streamViewport)>=extent-80;
+      readingStreamY=null;
+    }
+    streamY=y;
+  }
+  function streamResized(){
+    var height=window.innerHeight;
+    if(!stream||height===streamViewport)return;
+    streamScrolled();
+    streamViewport=height;
+    // If the old reader is now within 80px, keep their position through
+    // the next render, even if stream(null) arrives before the final reply.
+    readingStreamY=followStream?null:window.scrollY;
+    if(followStream&&window.scrollY+height<document.body.scrollHeight-1){
+      toBottom();streamY=window.scrollY;
+    }
+  }
+  function clearStream(){
+    if(!stream)return;
+    if(window.removeEventListener){
+      window.removeEventListener('scroll',streamScrolled);
+      window.removeEventListener('resize',streamResized);
+    }
+    stream.remove();stream=null;
+  }
   // What a screen reader is told without moving there (#dsh-live): emptied
   // first, so the same words twice are said twice.
   function say(text){
@@ -435,8 +467,9 @@ ${lowPower ? tavernCalmJs : ''}
       c.no(e);
     },
     render:function(list){
-      var stay=nearBottom()||!chat.firstChild;
-      if(stream){stream.remove();stream=null;}
+      var stay=(readingStreamY!==window.scrollY&&nearBottom())||!chat.firstChild;
+      readingStreamY=null;
+      clearStream();
       var replied=writing;writing=false;
       // A message drawn as it was is kept, not drawn again: its HTML (and
       // anything a card put in it) stays as it is.
@@ -474,15 +507,22 @@ ${lowPower ? tavernCalmJs : ''}
       if(stay)toBottom();
     },
     stream:function(name,html){
-      var stay=nearBottom();
-      if(html===null){if(stream){stream.remove();stream=null;}return;}
+      if(html===null){clearStream();return;}
+      var stay=(!stream||readingStreamY!==window.scrollY)&&nearBottom();
       writing=true;
-      if(!stream){stream=mes({mesid:chat.children.length,node:'',name:name,html:'',user:false,system:false});stream.dataset.streaming='1';stream.setAttribute('aria-busy','true');chat.appendChild(stream);}
+      if(!stream){
+        streamViewport=window.innerHeight;streamY=window.scrollY;readingStreamY=null;
+        if(window.addEventListener){
+          window.addEventListener('scroll',streamScrolled,{passive:true});
+          window.addEventListener('resize',streamResized);
+        }
+        stream=mes({mesid:chat.children.length,node:'',name:name,html:'',user:false,system:false});stream.dataset.streaming='1';stream.setAttribute('aria-busy','true');chat.appendChild(stream);}
       else if(stream.getAttribute('ch_name')!==(name||'')){stream.setAttribute('ch_name',name||'');stream.setAttribute('aria-label',name||'');stream.querySelector('.name_text').textContent=name||'';}
       stream.querySelector('.mes_text').innerHTML=html;
       dshScope(stream);
       if(lowPower)dshCalm(stream);
-      if(stay)toBottom();
+      if(window.innerHeight===streamViewport)followStream=stay;
+      if(stay){toBottom();streamY=window.scrollY;}
     }
   };
   // Card scripts' synchronous getters (酒馆助手's shape, P2 §4.3): a copy of
