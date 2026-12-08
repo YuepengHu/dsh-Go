@@ -97,6 +97,25 @@ class NoticeInboxTest {
         assertTrue(inbox.pending().isEmpty())
     }
 
+    @Test fun pendingProjectsTheAgeOfTheFirstArrivalIntoTheCurrentWallClock() {
+        val inbox = NoticeInbox()
+        val elapsed = { System.nanoTime() / 1_000_000L }
+        val firstArrival = elapsed() - 21_000L
+        val publishedBeforeClockCorrection = System.currentTimeMillis() + 30L * 60_000
+        inbox.add("chat", "key", firstArrival, publishedBeforeClockCorrection, "first")
+        inbox.add("chat", "key", elapsed(), publishedBeforeClockCorrection + 1L, "follow-up")
+        val wallBefore = System.currentTimeMillis()
+        val ticksBefore = elapsed()
+        val projected = inbox.pending().single()["atMs"] as Long
+        val ticksAfter = elapsed()
+        val wallAfter = System.currentTimeMillis()
+        val earliest = wallBefore - (ticksAfter - firstArrival)
+        val latest = wallAfter - (ticksBefore - firstArrival)
+        assertTrue("expected $projected in $earliest..$latest", projected in earliest..latest)
+        assertEquals(listOf(publishedBeforeClockCorrection, publishedBeforeClockCorrection + 1L),
+            inbox.take("chat", listOf("key")).single().segments.map { it.atMs })
+    }
+
     @Test fun evictsOldestAtCapacityAndDropsOnlyTheChangedPackage() {
         val inbox = NoticeInbox()
         repeat(201) { inbox.add(if (it == 1) "mail" else "chat", "$it", it.toLong(), it.toLong(), "message") }
