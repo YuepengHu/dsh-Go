@@ -96,7 +96,7 @@ void main() {
         // One adjacent viewport beyond this target is ample room to materialise it.
         expect(laidOut.where((index) => index >= target + 10), isEmpty);
       }
-      expect(find.byKey(const ValueKey(target)), findsOneWidget);
+      expect(find.byKey(ValueKey(target)), findsOneWidget);
     });
   }
 
