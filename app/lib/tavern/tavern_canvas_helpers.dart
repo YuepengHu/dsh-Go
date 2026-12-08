@@ -81,7 +81,7 @@ const _js = r'''
           if(e.value!==undefined)return clone(e.value);
         }
       }
-      return getVariables({type:'message',message_id:id});
+      return snapshotVariables({type:'message',message_id:id});
     },
     replaceCurrentMvuData:function(data){
       var id=getCurrentMessageId();

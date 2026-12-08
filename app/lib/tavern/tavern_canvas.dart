@@ -521,7 +521,48 @@ ${lowPower ? tavernCalmJs : ''}
     var m=s.id===undefined?null:msgs[s.id];
     return vars[s.key]={target:s.target||{scope:'message'},version:null,value:m&&m.data?m.data:{},seq:0};
   }
-  function getVariables(o){var e=kept(slot(o));return clone(e.pending!==undefined?e.pending:e.value);}
+  function snapshotVariables(o){var e=kept(slot(o));return clone(e.pending!==undefined?e.pending:e.value);}
+  // A known structural delta gives the new physical ref at each changed
+  // index. Keep only the ref/data of those positions during the full reload.
+  var reloadIndex=null;
+  function addressDelta(d){
+    var x=d.delta,index=x.indexChanges;
+    if(x.baseRevision!==pathRev||!index)return null;
+    var positions=new Map(),count=msgs.length;
+    Object.keys(index).forEach(function(k){
+      var i=Number(k),ref=index[k];
+      positions.set(i,ref?{ref:ref}:null);
+      if(ref&&i>=count)count=i+1;
+    });
+    while(count&&positions.get(count-1)===null)count--;
+    (x.upsertMessages||[]).forEach(function(m){
+      var i=m.messageId;
+      if(!positions.has(i)||!positions.get(i)||!sameRef(positions.get(i).ref,m.ref))return;
+      positions.set(i,{ref:m.ref,data:m.data});
+    });
+    return {positions:positions,count:count,rev:x.newRevision,seq:d.seq};
+  }
+  function getVariables(o){
+    var target=reloadingTarget(o);
+    if(!target)return snapshotVariables(o);
+    var view=reloadIndex;
+    if(!view)throw new Error('Message numbering is awaiting its snapshot');
+    var id=target.messageId<0?view.count+target.messageId:target.messageId;
+    if(id<0||id>=view.count)return {};
+    var moved=view.positions.has(id),m=moved?view.positions.get(id):msgs[id];
+    if(!m||!m.ref)throw new Error('Message numbering is awaiting its snapshot');
+    var e=reloadEdits&&reloadEdits.rows.get(m.ref.nodeId);
+    if(e&&sameRef(e.ref,m.ref)){
+      if(e.pending!==undefined)return clone(e.pending);
+      if(e.value!==undefined)return clone(e.value);
+    }
+    if(!moved){
+      // A relative selector may now resolve to a different absolute index.
+      return snapshotVariables({type:'message',message_id:id});
+    }
+    if(m.data===undefined)throw new Error('Message variables are awaiting their snapshot');
+    return clone(m.data);
+  }
   // A structural cache delivery invalidates numbering until the replacement
   // snapshot is installed. An explicit selector still names the native path.
   function messagePathReloading(){return !loaded&&pathRev!==null;}
@@ -598,7 +639,7 @@ ${lowPower ? tavernCalmJs : ''}
     })]).then(function(a){delete spresetRuns[r.requestId];post(Object.assign({},a,{type:'spreset'}));},
       function(e){delete spresetRuns[r.requestId];post({type:'spreset',requestId:r.requestId,error:String(e&&e.message||e)});});
   }
-  function reload(){loaded=false;loading=null;dsh.scripts.ready().catch(function(){});}
+  function reload(d){reloadIndex=addressDelta(d);loaded=false;loading=null;dsh.scripts.ready().catch(function(){});}
   function apply(d){
     if(typeof d.seq!=='number'||d.seq<=lastSeq)return;
     lastSeq=d.seq;
@@ -614,7 +655,7 @@ ${lowPower ? tavernCalmJs : ''}
       var found=-1;for(var i=0;i<msgs.length;i++)if(sameRef(msgs[i].ref,up[u].ref))found=i;
       if(found<0)moved=true;else msgs[found]=up[u];
     }
-    if(moved){reload();return;}
+    if(moved){reload(d);return;}
     pathRev=x.newRevision;
   }
   dsh.scripts={
@@ -627,9 +668,10 @@ ${lowPower ? tavernCalmJs : ''}
           e.target=v.target;e.version=v.version;e.value=v.value;
         });
         adoptResources(s.resourceRefs,s.context);
-        lastSeq=s.lastSeq||0;pathRev=s.pathRevision||null;loaded=true;reloadEdits=null;
+        lastSeq=s.lastSeq||0;pathRev=s.pathRevision||null;loaded=true;reloadIndex=null;
         renumber();
         var waiting=held;held=[];waiting.forEach(apply);
+        if(loaded)reloadEdits=null;
         // The library's presets, for getPreset by name, on the way.
         preloadPresets();
         // A held delivery that moved the path read the snapshot again: wait
@@ -653,7 +695,17 @@ ${lowPower ? tavernCalmJs : ''}
       if(d.kind==='press'){press(d.id);return;}
       if(d.kind!=='cache')return;
       // Not asked for yet: a snapshot taken later covers what was dropped.
-      if(!loaded){if(!loading&&held.length>=200)held=[];held.push(d);return;}
+      if(!loaded){
+        // A second structural change ends the earlier index proof. Held
+        // deliveries themselves still replay through the usual snapshot path.
+        if(reloadIndex&&d.seq>reloadIndex.seq&&d.delta){
+          var x=d.delta;
+          if(x.baseRevision!==reloadIndex.rev||(x.removedRefs||[]).length||Object.keys(x.indexChanges||{}).length)reloadIndex=null;
+          else {reloadIndex.rev=x.newRevision;reloadIndex.seq=d.seq;}
+        }
+        if(!loading&&held.length>=200)held=[];
+        held.push(d);return;
+      }
       apply(d);
     },
     getVariables:getVariables,
