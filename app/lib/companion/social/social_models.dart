@@ -1,3 +1,10 @@
+// 伙伴小屋的邻里（docs/design/companion-social.md）: what the room's pages
+// show and ask for. The pages read [companionSocialProvider] and call its
+// controller; how cards are signed, carried and stored stays behind it.
+//
+// Nothing here is private to the person: a [SocialCard] is what friends see,
+// a [VisitPostcard] is what both homes keep.
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'social_types.dart';
