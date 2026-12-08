@@ -688,7 +688,7 @@ class CompanionMemoryStore {
     SqliteException? unreadable;
     var canIsolate = true;
     late final recoveredSequences = _readOriginalSequences(journal);
-    final candidates = <({String table, String message, int? sequence, Object? saidAt, int position, bool Function() replay, bool Function() valid})>[];
+    final candidates = <({String table, String message, int? sequence, int? Function() pendingTime, int position, bool Function() replay, bool Function() valid})>[];
     for (final (table, apply) in [
       ('shown_screen_lines', _replayShownScreenLine),
       ('completed_chat_replies', (MemoryRow current, Row row) =>
@@ -750,7 +750,15 @@ class CompanionMemoryStore {
           sequence = row['receipt_sequence'] as int?;
         }
         final message = table == 'shown_screen_lines' ? '${row['source_id']}' : "reply:${row['source_id']}:${row['request_id']}";
-        candidates.add((table: table, message: message, sequence: sequence, saidAt: row['said_at'],
+        int? pendingTime() {
+          final ready = switch (table) {
+            'confirmed_host_replies' => _hostReplySource(current, row) != null,
+            'completed_chat_replies' => _completedReplySource(current, row)?['sent_at_ms'] != null,
+            _ => row['cutoff'] == current['history_after_seq'] && _hasMemoryCharacter(row['character_id'] as String?),
+          };
+          return ready ? row['said_at'] as int : null;
+        }
+        candidates.add((table: table, message: message, sequence: sequence, pendingTime: pendingTime,
             position: candidates.length, replay: replay, valid: valid));
       }
     }
@@ -776,7 +784,9 @@ class CompanionMemoryStore {
           final latest = <String, int>{};
           final times = <int, int>{};
           for (final receipt in unsettled) {
-            final time = math.max(latest[receipt.table] ?? 0, receipt.saidAt! as int);
+            final saidAt = receipt.pendingTime();
+            if (saidAt == null) continue;
+            final time = math.max(latest[receipt.table] ?? 0, saidAt);
             latest[receipt.table] = time;
             times[receipt.position] = time;
           }
