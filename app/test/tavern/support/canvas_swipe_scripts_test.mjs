@@ -165,6 +165,17 @@ test('a failed recovery read waits for fresh evidence before trying again',async
   assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['B card','B']]);
 });
 
+test('a fresh cache after a full pending batch can recover the same waiting sibling',async()=>{
+  const p=page();await p.initial();p.draw('B','B card');await tick();
+  for(let seq=2;seq<=201;seq++)p.cache('A','B',seq);
+  p.reject();await tick();
+  p.cache('A','B',202);p.reject();await tick();
+  assert.deepEqual(Array.from(p.journal),[]);
+  p.answer('B',202);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['B card','B']]);
+  assert.deepEqual(p.pending,[]);
+});
+
 test('a cache delivery that arrived first and a genuinely new node still work',async()=>{
   const p=page();await p.initial();p.cache('A','B',2);p.draw('B','B card');
   p.answer('B',2);await tick();p.draw('C','C card');p.answer('C',3,['C']);await tick();
