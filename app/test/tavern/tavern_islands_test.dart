@@ -154,6 +154,7 @@ void main() {
     expect(tavernIslandNeeds('zod', '''<button onclick="z['string']()">Read</button>'''), isTrue);
     expect(tavernIslandNeeds('zod', r"<script>row.z?.label; row.z['label']; $z['label']</script>"), isFalse);
     expect(tavernIslandNeeds('zod', "<script>chart.window?.z; chart.self['z']; chart.globalThis?.z</script>"), isFalse);
+    expect(tavernIslandNeeds('zod', r'<script>self?.z$axis; globalThis?.z轴; window?.z_value</script>'), isFalse);
     expect(tavernIslandNeeds('zod', "<script>const z = [7]; show(z[index])</script>"), isFalse);
     expect(tavernIslandNeeds('zod', "<p>z?.string and window['z']</p>"), isFalse);
   });
