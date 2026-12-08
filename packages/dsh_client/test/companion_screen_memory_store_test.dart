@@ -2913,6 +2913,26 @@ void main() {
     });
   }
 
+  test('an unreadable screen observation leaves the spoken line and healthy neighbors available', () {
+    say('screen::boat', '船又出现了。');
+    say('screen::lamp', '岸上的灯也亮了。');
+    database.execute("UPDATE memory_messages SET screen_saw=X'ff01' WHERE id='screen::boat'");
+    database.execute("UPDATE memory_messages SET screen_saw='岸灯' WHERE id='screen::lamp'");
+    store.close();
+    open();
+
+    expect(store.messages().first['screen_saw'], [255, 1]);
+    final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
+    for (final rows in [store.messages(forModel: true), store.modelMessages(characterId: character), sources]) {
+      final boat = rows.singleWhere((row) => row['id'] == 'screen::boat');
+      final lamp = rows.singleWhere((row) => row['id'] == 'screen::lamp');
+      expect(boat['text'], '船又出现了。');
+      expect(boat['screen_saw'], isNull);
+      expect(lamp['screen_saw'], '岸灯');
+    }
+    expect(store.messages().first['screen_saw'], [255, 1]);
+  });
+
   const timing = '这段用时1.5秒。';
   for (final (fact, detail, retained) in [
     ('I like tea.', '“I like tea!”', false),
