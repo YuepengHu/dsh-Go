@@ -398,7 +398,7 @@ ${lowPower ? tavernCalmJs : ''}
     block.appendChild(name);block.appendChild(text);m.appendChild(block);
     return m;
   }
-  var stream=null,writing=false,streamViewport=0,streamY=0,followStream=false,readingStreamY=null,resizeFollows=null;
+  var stream=null,writing=false,streamViewport=0,streamY=0,followStream=false,readingStreamY=null,resizeFollows=null,streamClamp=null;
   function streamScrolled(){
     var y=window.scrollY;
     if(y===streamY)return;
@@ -415,6 +415,13 @@ ${lowPower ? tavernCalmJs : ''}
     }else resizeFollows=null;
     streamY=y;followStream=near;readingStreamY=null;
   }
+  function streamReading(){
+    if(stream&&window.innerHeight!==streamViewport){
+      streamScrolled();
+      return !(resizeFollows===null?followStream:resizeFollows);
+    }
+    return readingStreamY!==null&&(window.scrollY===readingStreamY||(!stream&&window.scrollY<readingStreamY));
+  }
   function streamResized(){
     var height=window.innerHeight;
     if(!stream||height===streamViewport)return;
@@ -430,11 +437,16 @@ ${lowPower ? tavernCalmJs : ''}
   }
   function clearStream(){
     if(!stream)return;
+    var readAt=streamReading()?window.scrollY:null;
     if(window.removeEventListener){
       window.removeEventListener('scroll',streamScrolled);
       window.removeEventListener('resize',streamResized);
     }
     stream.remove();stream=null;
+    if(readAt!==null){
+      readingStreamY=window.scrollY;
+      if(readingStreamY<readAt)streamClamp={from:readingStreamY,to:readAt};
+    }
   }
   // What a screen reader is told without moving there (#dsh-live): emptied
   // first, so the same words twice are said twice.
@@ -472,9 +484,9 @@ ${lowPower ? tavernCalmJs : ''}
       c.no(e);
     },
     render:function(list){
-      var stay=(readingStreamY!==window.scrollY&&nearBottom())||!chat.firstChild;
-      readingStreamY=null;
+      var stay=!streamReading()&&nearBottom()||!chat.firstChild;
       clearStream();
+      var clamp=streamClamp;streamClamp=null;readingStreamY=null;
       var replied=writing;writing=false;
       // A message drawn as it was is kept, not drawn again: its HTML (and
       // anything a card put in it) stays as it is.
@@ -510,13 +522,14 @@ ${lowPower ? tavernCalmJs : ''}
       // The chat's scripts start once the story is drawn, its snapshot in.
       drawn=true;startScripts();
       if(stay)toBottom();
+      else if(clamp&&window.scrollY===clamp.from)window.scrollTo({top:clamp.to,behavior:'instant'});
     },
     stream:function(name,html){
       if(html===null){clearStream();return;}
-      var stay=(!stream||readingStreamY!==window.scrollY)&&nearBottom();
+      var stay=(!stream||!streamReading())&&nearBottom();
       writing=true;
       if(!stream){
-        streamViewport=window.innerHeight;streamY=window.scrollY;readingStreamY=null;resizeFollows=null;
+        streamViewport=window.innerHeight;streamY=window.scrollY;readingStreamY=null;resizeFollows=null;streamClamp=null;
         if(window.addEventListener){
           window.addEventListener('scroll',streamScrolled,{passive:true});
           window.addEventListener('resize',streamResized);
