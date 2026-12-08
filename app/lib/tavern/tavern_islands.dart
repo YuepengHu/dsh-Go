@@ -389,16 +389,17 @@ const _storyJs = r'''
     reloadInitVar:function(){return Promise.resolve(false);}
   };
   // The floors this page has (its own, the first, the latest), as
-  // getChatMessages gives them: a number, 'n', 'a-b' (negatives from the
-  // end); floors it does not have are not in what it gives.
+  // getChatMessages gives them: a number, 'n', or 'a-b'. Negative endpoints
+  // count from the end; {{lastMessageId}} names the current last floor.
+  function rangeEndpoint(s){return s==='{{lastMessageId}}'?d.last:parseInt(s,10);}
   function getChatMessages(range,o){
     o=o||{};
     var a,b;
     if(typeof range==='number'){a=b=range;}
     else{
-      var m=/^\s*(-?\d+)\s*(?:-\s*(-?\d+)\s*)?$/.exec(String(range));
+      var m=/^\s*(-?\d+|\{\{lastMessageId\}\})\s*(?:-\s*(-?\d+|\{\{lastMessageId\}\})\s*)?$/.exec(String(range));
       if(!m)throw new Error('getChatMessages: not a floor or a range: '+range);
-      a=parseInt(m[1],10);b=m[2]===undefined?a:parseInt(m[2],10);
+      a=rangeEndpoint(m[1]);b=m[2]===undefined?a:rangeEndpoint(m[2]);
     }
     a=floor(a);b=floor(b);
     if(a>b){var t=a;a=b;b=t;}
