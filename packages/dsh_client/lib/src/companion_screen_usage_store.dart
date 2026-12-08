@@ -54,6 +54,12 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
     return saved;
   }
 
+  /// Only the filtered receipt for this dispatched notice crosses into the accounting journal.
+  bool deferNoticeUsage({required String requestId, required String model, required Map<String, Object?> usage}) =>
+      _writeScreenReceipt((journal) {
+        _saveUsageReceipt(journal, 'notice_receipts', archiveId, requestId, 'deepseek', model, usage);
+      });
+
   void _saveUsageReceipt(Database journal, String table, String archiveId, String requestId,
       String provider, String model, Object payload) {
     journal.execute('''CREATE TABLE IF NOT EXISTS $table (
@@ -99,7 +105,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
   }
 
   void _retryDeferredScreenUsage({
-    required bool recoverOriginals, String? throughId, Set<String> pendingEarlierScreenIds = const {},
+    required bool recoverOriginals, String? throughId, int? throughTime, Set<String> pendingEarlierScreenIds = const {},
     SqliteException? damagedWrite, bool observedOriginal = false,
   }) {
     SqliteException? usageFailure;
@@ -110,7 +116,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       final disputed = <String>{};
       var unreadable = damagedWrite;
       var readablePrimary = true;
-      for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts']) {
+      for (final table in ['receipts', 'confirmed_receipts', 'unsent_receipts', 'notice_receipts']) {
         if (!tables.contains(table)) continue;
         Iterable<Row> saved;
         try {
@@ -132,7 +138,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       if (unreadable != null) throw unreadable;
     }
     _withScreenUsageJournal(create: false, checkWholeJournal: true, expiredProofs: expiredProofs,
-        beforeIsolatingOriginals: recoverOriginals ? (journal) => _replayOriginals(journal, throughId: throughId,
+        beforeIsolatingOriginals: recoverOriginals ? (journal) => _replayOriginals(journal, throughId: throughId, throughTime: throughTime,
             pendingEarlierScreenIds: pendingEarlierScreenIds, salvaging: true) : null,
         onFailure: (error) => usageFailure = error, (journal) {
       if (recoverOriginals || !_pollingRecoveryJournal) return replay(journal);
@@ -161,7 +167,7 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       log('Companion could not replay usage before journaled originals (SQLite ${error.extendedResultCode})',
           name: 'companion.memory');
     }
-    _recoverDeferredOriginals(throughId: throughId, pendingEarlierScreenIds: pendingEarlierScreenIds);
+    _recoverDeferredOriginals(throughId: throughId, throughTime: throughTime, pendingEarlierScreenIds: pendingEarlierScreenIds);
   }
 
   void _replayScreenUsage(Database journal, String table, Iterable<Row> receipts, Set<String> disputed, {
@@ -192,8 +198,8 @@ extension CompanionScreenUsageStore on CompanionMemoryStore {
       }
       _transaction(() {
         final rows = _db.select(
-          "SELECT * FROM memory_requests WHERE id=? AND category='chat' AND provider=? AND model=?",
-          [saved['request_id'], saved['provider'], saved['model']],
+          'SELECT * FROM memory_requests WHERE id=? AND category=? AND provider=? AND model=?',
+          [requestId, table == 'notice_receipts' ? 'notice' : 'chat', saved['provider'], saved['model']],
         );
         if (rows.isEmpty) return;
         final row = rows.single;
