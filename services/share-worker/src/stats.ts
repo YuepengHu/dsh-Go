@@ -74,8 +74,15 @@ export async function hmacHex(key: string | CryptoKey, message: string, bytes: n
 
 interface Salt {
   day: string;
-  /** Absent after expiry. Retain only the day so a clock rollback cannot recreate an old salt. */
-  salt?: string;
+  salt: string;
+}
+
+// An older deployment sees no `day` on the marker and can immediately mint
+// its own current-day salt after rollback.
+type StoredSalt = Salt | { minDay: string };
+
+function saltDay(stored: StoredSalt): string {
+  return 'minDay' in stored ? stored.minDay : stored.day;
 }
 
 /** One object (named "salt") holds today's random salt; an alarm deletes it
@@ -89,8 +96,10 @@ export class StatsSalt {
     // The saved day and its expiry must agree even when storage I/O crosses midnight.
     const now = this.now();
     const day = statsDay(now);
-    let stored = await this.state.storage.get<Salt>('salt');
-    if (!stored || stored.day < day || (stored.day === day && !stored.salt)) {
+    let stored = await this.state.storage.get<StoredSalt>('salt');
+    const floor = stored && saltDay(stored);
+    const active = stored && 'salt' in stored;
+    if (!floor || floor < day || (floor === day && !active)) {
       stored = { day, salt: base64url(crypto.getRandomValues(new Uint8Array(32))) };
       await this.state.storage.put('salt', stored);
       await this.state.storage.setAlarm(nextDayStart(now));
@@ -99,14 +108,14 @@ export class StatsSalt {
   }
 
   async alarm(): Promise<void> {
-    const stored = await this.state.storage.get<Salt>('salt');
+    const stored = await this.state.storage.get<StoredSalt>('salt');
     if (!stored) return;
     const day = statsDay(this.now());
-    if (stored.day >= day) {
-      if (stored.salt) await this.state.storage.setAlarm(Date.parse(stored.day) + DAY_MS - OFFSET_MS);
+    if (saltDay(stored) >= day) {
+      if ('salt' in stored) await this.state.storage.setAlarm(Date.parse(stored.day) + DAY_MS - OFFSET_MS);
       return;
     }
-    await this.state.storage.put('salt', { day });
+    await this.state.storage.put('salt', { minDay: day });
   }
 }
 

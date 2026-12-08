@@ -56,7 +56,7 @@ describe('daily salt expiry across storage I/O', () => {
       expect(storage.alarm).toBe(MIDNIGHT);
       expect(storage.alarm).toBe(nextDayStart(BEFORE));
       await salt.alarm();
-      expect(storage.data.get('salt')).toEqual({ day: statsDay(MIDNIGHT) });
+      expect(storage.data.get('salt')).toEqual({ minDay: statsDay(MIDNIGHT) });
     });
   }
 
@@ -73,13 +73,13 @@ describe('daily salt expiry across storage I/O', () => {
 
     now = nextDayStart(MIDNIGHT);
     await salt.alarm();
-    const floor = { day: statsDay(now) };
+    const floor = { minDay: statsDay(now) };
     expect(storage.data.get('salt')).toEqual(floor);
     now = MIDNIGHT + 2;
     const restored = object(storage, () => now);
     expect(await (await restored.fetch()).json()).toEqual(floor);
     now = nextDayStart(MIDNIGHT);
-    expect(await (await restored.fetch()).json()).toMatchObject({ ...floor, salt: expect.any(String) });
+    expect(await (await restored.fetch()).json()).toMatchObject({ day: floor.minDay, salt: expect.any(String) });
   });
 
   it('keeps the same-day salt and normal deadline unchanged', async () => {
