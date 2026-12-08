@@ -37,7 +37,7 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 void main() {
-  for (final (n, paged) in [(3, true), (30, false)]) {
+  for (final (n, paged) in [(3, true), (30, false), (72, false)]) {
     testWidgets('a search hit is gone to: line $n (${paged ? 'paged back to' : 'already loaded'})', (tester) async {
       SharedPreferences.setMockInitialValues({});
       final tavern = _Noting();
@@ -65,6 +65,22 @@ void main() {
       );
       await tester.pumpAndSettle();
       final target = find.byWidgetPredicate((w) => w is MarkdownBody && w.text.startsWith('第$n句话'));
+      ScrollPosition? readBack;
+      double? beforeJump;
+      if (n == 72) {
+        // Read older, fully loaded messages before searching for a newer line.
+        final scrollable = find.descendant(
+          of: find.byKey(const ValueKey('tavern-transcript')),
+          matching: find.byType(Scrollable),
+        );
+        final older = find.byWidgetPredicate((w) => w is MarkdownBody && w.text.startsWith('第24句话'));
+        await tester.scrollUntilVisible(older, 300, scrollable: scrollable);
+        unawaited(Scrollable.ensureVisible(tester.element(older), alignment: 0.5));
+        await tester.pumpAndSettle();
+        readBack = tester.state<ScrollableState>(scrollable).position;
+        beforeJump = readBack.pixels;
+        expect(beforeJump, greaterThan(readBack.viewportDimension * 2));
+      }
       expect(target, findsNothing); // not built: paged back to, or off screen
 
       unawaited(Navigator.of(tester.element(find.byType(TavernChatPage))).push(TavernSearchPage.route(chat)));
@@ -81,7 +97,7 @@ void main() {
       final felt = recordHaptics(tester);
       await tester.tap(find.byKey(const ValueKey('tavern-chat-search-go')));
       // Less than the mark's moment: loaded, scrolled, still marked.
-      for (var i = 0; i < 30; i++) {
+      for (var i = 0; i < (n == 72 ? 70 : 30); i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 2)));
         await tester.pump(const Duration(milliseconds: 16));
       }
@@ -91,6 +107,11 @@ void main() {
       expect(find.byType(TavernSearchPage), findsNothing);
       expect(tavern.selected, hasLength(1));
       expect(felt, ['HapticFeedbackType.selectionClick']);
+      if (n == 72) {
+        final path = (await tester.runAsync(() => tavern.path(chat)))!;
+        expect(tavern.selected.single.$1, path.singleWhere((m) => m.text.startsWith('第72句话')).nodeId);
+        expect(readBack!.pixels, lessThan(beforeJump!));
+      }
       expect(target, findsOneWidget);
       final rect = tester.getRect(target);
       expect(rect.top, greaterThan(0));
