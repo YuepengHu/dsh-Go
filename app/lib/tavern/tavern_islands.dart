@@ -105,20 +105,42 @@ bool tavernIsFrontend(String code) => code.contains('html>') || code.contains('<
 // Blank lines separate prose. Consume complete tags so examples in quoted
 // attributes cannot start or end a preformatted block.
 final _blankLine = RegExp(r'\n[ \t]*\n');
-// Accept ordinary attribute syntax across paragraph breaks. Within one
-// paragraph HTML also admits unusual names; quoted values may contain blanks.
-const _tagNameChars = r'''[^ \t\n\f\r/'"<>]''';
-const _tagWithinParagraph = '[a-z]$_tagNameChars*'
-    r'''(?=[ \t\n\f\r/>])(?:[^<>"'\n]|\n(?![ \t]*\n)|"[^"]*"|'[^']*')*''';
-const _multilineName = '[a-z](?:(?=$_tagNameChars*[-:])$_tagNameChars*|[a-z0-9]*)';
-const _attrName = r'''[@#]?[a-z_:\u0080-\uffff][^ \t\n\f\r/'"=<>`]*''';
-const _attrValue = r'''(?:"[^"]*"|'[^']*'|[^ \t\n\f\r"'=<>`]+)''';
-const _multilineTag = '$_multilineName(?:\\s+$_attrName(?:\\s*=\\s*$_attrValue)?)*\\s*/?';
 final _blockToken = RegExp(
-  r'''(\n[ \t]*\n)|<!--|<(/?)''' '(?=([a-z]$_tagNameChars*))'
-  '(?:$_tagWithinParagraph|$_multilineTag)>',
+  r'''(\n[ \t]*\n)|<!--|<(/?)([a-z][^ \t\n\f\r/'"<>]*)(?=[ \t\n\f\r/>])'''
+  r'''(?:(?:[^<>"'\n]|\n(?![ \t]*\n)|"[^"]*"|'[^']*')*|((?:[^<>"']|"[^"]*"|'[^']*')*))>''',
   caseSensitive: false,
 );
+final _assignedAttribute = RegExp(
+  r'''^(?:[ \t\f\r]+[^ \t\n\f\r/'"=<>]+)*[ \t\n\f\r]+[^ \t\n\f\r/'"=<>]+[ \t\n\f\r]*=[ \t\n\f\r]*''',
+);
+final _nextMarkupOrBlank = RegExp(r'<|\n[ \t]*\n');
+final _blockClosingTag = RegExp(r'''</([^ \t\n\f\r/'"<>]+)[ \t\n\f\r]*>''');
+
+bool _inBlockProse(String text, int start) {
+  while (start > 0) {
+    final c = text.codeUnitAt(--start);
+    if (c == 32 || c == 9 || c == 13) continue;
+    return c != 10 && c != 62; // A line start or a preceding > can introduce markup.
+  }
+  return false;
+}
+
+bool _hasInlineAttribute(String attributes) {
+  final match = _assignedAttribute.matchAsPrefix(attributes);
+  if (match == null) return false;
+  // After a paragraph break 'x = 3' may still be an ordinary comparison.
+  return !_blankLine.hasMatch(match[0]!) ||
+      attributes.startsWith('"', match.end) ||
+      attributes.startsWith("'", match.end);
+}
+
+bool _followedByClose(String text, RegExpMatch token) {
+  final mark = _nextMarkupOrBlank.allMatches(text, token.end).firstOrNull;
+  if (mark == null || mark[0] != '<') return false;
+  final close = _blockClosingTag.matchAsPrefix(text, mark.start);
+  return close != null && close[1]!.toLowerCase() == token[3]!.toLowerCase();
+}
+
 final _blockTextEnd = {
   for (final name in ['style', 'script', 'textarea']) name: RegExp('</$name\\s*>', caseSensitive: false),
 };
@@ -143,6 +165,18 @@ List<String> tavernHtmlBlocks(String text) {
       if (end < 0) break;
       tokens = _blockToken.allMatches(text, end + 3).iterator;
     } else {
+      // Only group four crosses a paragraph outside an attribute string.
+      // In ordinary prose, 'a<b ... >' alone is not evidence of a tag.
+      final across = token[4];
+      if (preDepth == 0 &&
+          across != null &&
+          token[2] != '/' &&
+          _inBlockProse(text, token.start) &&
+          !_hasInlineAttribute(across) &&
+          !_followedByClose(text, token)) {
+        tokens = _blockToken.allMatches(text, token.start + 1).iterator;
+        continue;
+      }
       final name = token[3]!.toLowerCase();
       final closing = token[2] == '/';
       final endPattern = _blockTextEnd[name];
