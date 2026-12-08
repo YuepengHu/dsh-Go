@@ -212,7 +212,6 @@ describe('fish cards and blind mail', () => {
     expect((await ack()).status).toBe(204);
     vi.setSystemTime(START + WEEK + 1);
     expect((await ack()).status).toBe(204);
-    boxes.restart(fish.id);
     expect((await post(bytes)).status).toBe(204);
     expect((await post(bytes)).status).toBe(204);
     await expectError(await post(Uint8Array.of(1)), 413, 'mailbox_full');
