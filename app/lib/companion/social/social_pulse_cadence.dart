@@ -3,7 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'social_store.dart';
 
 /// The room can stop listening between two heartbeats. Keep the monotonic
-/// deadline in the app container; SQLite remembers the wall time on restart.
+/// deadline in the app container; SQLite remembers prior reservations.
 final socialPulseCadenceProvider = Provider<SocialPulseCadence>((ref) {
   final clock = Stopwatch()..start();
   return SocialPulseCadence(() => clock.elapsed);
@@ -18,6 +18,16 @@ class SocialPulseCadence {
   Duration get remaining {
     final wait = _due - _elapsed();
     return wait.isNegative ? Duration.zero : wait;
+  }
+
+  /// A reservation surviving a restart may have happened just before launch,
+  /// even if the wall clock advanced hours. A new installation can post at once.
+  bool reserveFor(SocialStore store, DateTime now) {
+    final coldWait = SocialStore.pulseInterval - _elapsed();
+    return reserve(() => store.reservePulse(
+      now,
+      minimumWaitIfReserved: coldWait.isNegative ? Duration.zero : coldWait,
+    ));
   }
 
   /// A failed POST might have reached the relay. Reserve before dispatch and
