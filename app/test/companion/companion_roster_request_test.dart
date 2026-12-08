@@ -73,7 +73,7 @@ void main() {
       Future<String> install(String name) async {
         final file = workshopZip(root, {...workshopRuntime(), ...workshopCharacter(name: name)});
         await settleMixed(tester, store.install(file.path));
-        return (await settleMixed(tester, store.characterKey()))!;
+        return (await settleMixed<String?>(tester, store.characterKey()))!;
       }
 
       final second = await install('Harbor');
