@@ -2029,6 +2029,33 @@ void main() {
     });
   }
 
+  test('an invalid first Host receipt does not move an earlier valid reply behind the live callback', () {
+    final one = say('user::one', '灯在哪里？', role: 'user');
+    final two = say('user::two', '船呢？', role: 'user');
+    final revision = store.archive['control_revision'] as int;
+    for (final (source, request, text, delay) in [(two, 'two', '有帆。', 20), (one, 'one', '蓝灯。', 10)]) {
+      expect(store.deferConfirmedHostReply(source: source, requestId: request, controlRevision: revision,
+          text: text, saidAt: DateTime.fromMillisecondsSinceEpoch(now + delay, isUtc: true)), isTrue);
+    }
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    final side = sqlite3.open(path);
+    side.execute("UPDATE confirmed_host_replies SET checksum='bad' WHERE request_id='two'");
+    for (final row in side.select("SELECT name FROM sqlite_schema WHERE type='trigger'")) {
+      side.execute("DROP TRIGGER ${row['name']}");
+    }
+    side.execute('DROP TABLE original_receipt_order');
+    side.close();
+    damageUsagePage(path, 'sqlite_autoindex_confirmed_host_replies_1');
+
+    now += 20;
+    say('reply:user::two:two', '有帆。', offset: 0);
+    final expected = ['user::one', 'user::two', 'reply:user::one:one', 'reply:user::two:two'];
+    expect(store.messages().map((row) => row['id']), expected);
+    store.close();
+    open();
+    expect(store.messages().map((row) => row['id']), expected);
+  });
+
   test('a damaged legacy reply copy cannot stop a later live callback before an earlier screen', () {
     final q = say('user::q', '灯在哪里？', role: 'user');
     final rev = store.archive['control_revision'] as int;
