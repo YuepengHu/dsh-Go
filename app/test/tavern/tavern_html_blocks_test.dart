@@ -52,6 +52,16 @@ void main() {
     }
   });
 
+  test('multiline attributes stay with an inline control closed after its children', () {
+    for (final tail in ['open', 'open data-end="last"']) {
+      final panel = '<div>Status: <details\n\n title="Example <textarea>"\n\n $tail>'
+          '<summary><b>Read</b></summary></details></div>';
+      final text = '$panel\n\n## Next';
+      expect(tavernHtmlBlocks(text), [panel, '## Next']);
+      expect(tavernStoryHtml(text), '$panel\n<h2>Next</h2>');
+    }
+  });
+
   test('preformatted children and textarea text keep their own closing rules', () {
     for (final panel in [
       '<pre><span title="</pre>">a</span>\n  \nb</pre>',
