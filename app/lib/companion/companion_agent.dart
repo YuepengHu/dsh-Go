@@ -744,7 +744,7 @@ class CompanionAgent extends ChangeNotifier {
               // The provider already answered. Let its stream and the reply finish.
               pendingUsage = usage;
               if (request.completedReply != null) {
-                _journalCompletedReply(run, request, full: error.resultCode == SqlError.SQLITE_FULL);
+                _journalCompletedReply(run, request, retrySeparately: !locked);
               } else {
                 run.memory.store.deferScreenUsage(
                   archiveId: run.memory.store.archiveId, requestId: requestId,
@@ -830,7 +830,7 @@ class CompanionAgent extends ChangeNotifier {
     }
   }
 
-  bool _journalCompletedReply(_CompanionAgentRun run, _CompanionAgentRequest request, {required bool full}) {
+  bool _journalCompletedReply(_CompanionAgentRun run, _CompanionAgentRequest request, {required bool retrySeparately}) {
     if (request.replyJournaled) return true;
     final reply = request.completedReply!;
     // A later room visit can retry this exact receipt without keeping the turn or its transport alive.
@@ -842,7 +842,7 @@ class CompanionAgent extends ChangeNotifier {
     return request.replyJournaled = owner.journalChatReply(id, () => owner.store.deferCompletedChatReply(
       source: source, requestId: id, controlRevision: revision, text: words,
       saidAt: reply.saidAt, provider: reply.provider, model: reply.model, usage: reply.usage,
-    ), fullUsage: full ? reply.usage : null);
+    ), retryUsage: retrySeparately ? reply.usage : null);
   }
 
   void _saveReply(_CompanionAgentRun run, _CompanionAgentRequest request) {
@@ -865,7 +865,8 @@ class CompanionAgent extends ChangeNotifier {
         rethrow;
       }
       run.unpresentedReplies[id] = range;
-    }, journalReply: request.completedReply == null ? null : (full) => _journalCompletedReply(run, request, full: full));
+    }, journalReply: request.completedReply == null ? null : (retrySeparately) =>
+        _journalCompletedReply(run, request, retrySeparately: retrySeparately));
     request.saved = true;
   }
 
