@@ -368,3 +368,45 @@ for (const returns of [false, true]) {
     assert.equal(p.listeners(), 0);
   });
 }
+
+for (const readEarlier of [false, true]) {
+  test('a cleared follower waits through a second layout change: read earlier = ' + readEarlier, () => {
+    const p = setup();
+    p.resize(410, false);
+    p.w.dsh.stream('', null);
+    assert.equal(p.w.scrollY, 3328);
+    p.resize(720);
+    assert.equal(p.w.scrollY, 3280);
+    if (readEarlier) {
+      p.w.scrollY -= 24;
+      p.fire('scroll');
+    }
+    p.commit();
+    if (readEarlier) assert.equal(p.w.scrollY, 3256);
+    else assert.equal(p.gap(), 0);
+    assert.equal(p.listeners(), 0);
+  });
+}
+
+for (const readEarlier of [false, true]) {
+  test('replacing a clamped preview preserves the last reading choice: read earlier = ' + readEarlier, () => {
+    const p = setup(410);
+    p.w.scrollY = 3288;
+    p.fire('scroll');
+    p.resize(720);
+    p.w.dsh.stream('', null);
+    assert.equal(p.w.scrollY, 3280);
+    p.w.dsh.stream('second member', '<p>Next speaker</p>');
+    const target = readEarlier ? 3278 : 3288;
+    if (readEarlier) {
+      p.w.scrollY = target;
+      p.fire('scroll');
+    }
+    p.resize(740);
+    p.w.dsh.stream('', null);
+    assert.equal(p.w.scrollY, 3260);
+    p.commit();
+    assert.equal(p.w.scrollY, target);
+    assert.equal(p.listeners(), 0);
+  });
+}
