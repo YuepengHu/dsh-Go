@@ -425,6 +425,11 @@ ${lowPower ? tavernCalmJs : ''}
     streamY=y;followStream=near;readingStreamY=null;
   }
   function streamReading(){
+    if(!stream&&afterStream&&afterStream.moved){
+      // Once the reader has left the clamp, their current position wins on commit or on the next draft.
+      var earlier=window.scrollY<afterStream.from;afterStream=null;
+      return earlier;
+    }
     if(stream&&window.innerHeight!==streamViewport){
       streamScrolled();
       return !(resizeFollows===null?followStream:resizeFollows);
@@ -439,9 +444,6 @@ ${lowPower ? tavernCalmJs : ''}
   function startStreamIntent(){
     if(afterStream)streamScrolled();
     var reading=streamReading();
-    if(afterStream&&afterStream.moved){
-      reading=window.scrollY<afterStream.from;afterStream=null;
-    }
     var stay=!reading&&((afterStream&&afterStream.to===null)||nearBottom());
     streamViewport=window.innerHeight;streamY=window.scrollY;resizeFollows=null;
     readingStreamY=reading?streamY:null;
