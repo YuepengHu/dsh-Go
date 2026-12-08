@@ -23,9 +23,9 @@ const _js = r'''
     if(context)ctx=context;
     if(!r||!Object.keys(r).length)return;
     var before=(res.presetLibrary||{}).version,was=res.preset;
+    if(card&&r.characterData&&r.characterData.data)card=r.characterData.data;
     res=r;
     presetDelivered(was,r.preset);
-    if(card&&r.characterData&&r.characterData.data)card=r.characterData.data;
     if(r.regex)regexes=regexBuckets(r.regex);
     if((r.presetLibrary||{}).version!==before)storedPresets={};
   }
@@ -834,8 +834,8 @@ const _js = r'''
         });
       });
     }
-    // The open-time card, or a resource event still installing its card, has no matching read version yet.
-    return card&&(!res.characterData||card!==res.characterData.data)?dsh.scripts.ready().then(update):update();
+    // The card embedded in the opening document has no write version yet.
+    return card&&!res.characterData?dsh.scripts.ready().then(update):update();
   });}
   share('replaceCharacter',watched(replaceCharacter));share('updateCharacterWith',watched(updateCharacterWith));
 ''';
