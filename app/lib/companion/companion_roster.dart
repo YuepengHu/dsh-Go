@@ -18,8 +18,16 @@ const _identityPrefix = 'companion_identity_v1:';
 const _ownerKey = 'companion_identity_owner';
 const _handoffKey = 'companion_identity_handoff_v1';
 
-/// One handoff at a time: a second switch waits for the first to finish.
-Future<bool> _queue = Future.value(false);
+/// The last pending handoff. An idle queue holds no future from its caller's zone.
+Future<bool>? _queue;
+
+Future<bool> _enqueue(Future<bool> Function() handoff) {
+  final tail = (_queue ?? Future<bool>.value(false)).then((_) => _safely(handoff));
+  _queue = tail;
+  return tail.whenComplete(() {
+    if (identical(_queue, tail)) _queue = null;
+  });
+}
 
 /// Read a settled durable owner, including on restart after a handoff.
 Future<String?> currentSocialRosterOwner() async {
@@ -61,7 +69,7 @@ Future<String?> currentSocialRosterOwner() async {
 /// elsewhere, a restart after one was cut short), so the settings always
 /// follow whoever is in the room.
 Future<bool> companionAdoptIdentity(WidgetRef ref, String key) =>
-    _queue = _queue.then((_) => _safely(() => _adopt(ref, key)));
+    _enqueue(() => _adopt(ref, key));
 
 // Record the target before updating either character's settings. Even if the
 // controller sleeps through A -> B -> A it must reject its old confirmation.
@@ -134,7 +142,7 @@ Future<bool> _adopt(WidgetRef ref, String key) async {
 /// [key] left the phone: what was kept for her goes, and if the settings were
 /// hers they go back to the defaults (how she calls the person stays).
 Future<void> companionForgetIdentity(WidgetRef ref, String key) =>
-    _queue = _queue.then((_) => _safely(() => _forget(ref, key)));
+    _enqueue(() => _forget(ref, key));
 
 Future<bool> _forget(WidgetRef ref, String key) async {
   final changes = ref.read(socialRosterChangeProvider.notifier);
