@@ -94,6 +94,7 @@ export async function fishMailbox(request: Request, env: Env): Promise<Response>
 export class BlindMailbox {
   now = () => Date.now();
   private initialized = false;
+  private frameBytes?: number;
 
   constructor(private readonly state: DurableObjectState) {}
 
@@ -107,26 +108,29 @@ export class BlindMailbox {
     this.initialized = true;
   }
 
-  // Older mailboxes have only per-frame sizes. Backfill once on first admission.
+  // Rebuild from SQLite on each cold start, including after a rollback to a
+  // version that knows only the frame rows. Warm admissions need no tally I/O.
   private usedBytes(): number {
-    const { kv, sql } = this.state.storage;
-    const stored = kv.get<number>('frameBytes');
-    if (stored !== undefined) return stored;
-    const { used } = sql.exec<{ used: number }>('SELECT COALESCE(SUM(bytes),0) AS used FROM frames').one();
-    kv.put('frameBytes', used);
-    return used;
+    return this.frameBytes ??= this.state.storage.sql
+      .exec<{ used: number }>('SELECT COALESCE(SUM(bytes),0) AS used FROM frames').one().used;
+  }
+
+  private transaction<T>(apply: () => T): T {
+    try { return this.state.storage.transactionSync(apply); }
+    catch (error) {
+      // A failed SQL commit must also discard any tentative in-memory total.
+      this.frameBytes = undefined;
+      throw error;
+    }
   }
 
   private removeFrames(where: string, value: string | number): void {
-    const { kv, sql } = this.state.storage;
+    const { sql } = this.state.storage;
     let freed = 0;
     for (const { bytes } of sql.exec<{ bytes: number }>('DELETE FROM frames WHERE ' + where + ' RETURNING bytes', value)) {
       freed += bytes;
     }
-    if (freed) {
-      const used = kv.get<number>('frameBytes');
-      if (used !== undefined) kv.put('frameBytes', used - freed);
-    }
+    if (this.frameBytes !== undefined) this.frameBytes -= freed;
   }
 
   private expire(now: number): void {
@@ -144,13 +148,14 @@ export class BlindMailbox {
     } else if (this.state.storage.kv.get('card') === undefined) {
       // Dropping individual rows leaves billable SQLite metadata behind.
       this.initialized = false;
+      this.frameBytes = undefined;
       await this.state.storage.deleteAll();
     }
   }
 
   async alarm(): Promise<void> {
     this.schema();
-    this.state.storage.transactionSync(() => this.expire(this.now()));
+    this.transaction(() => this.expire(this.now()));
     await this.schedule();
   }
 
@@ -168,7 +173,7 @@ export class BlindMailbox {
     const data = method === 'PUT' || action === '/mail/ack' ? await request.text() : '';
     this.schema();
     const now = this.now();
-    const result = storage.transactionSync(() => {
+    const result = this.transaction(() => {
       this.expire(now);
       const sql = storage.sql;
       if (body) {
@@ -176,7 +181,7 @@ export class BlindMailbox {
         if (used + body.length > MAILBOX_LIMIT) return error(413, 'mailbox_full');
         const encoded = btoa(String.fromCharCode(...body)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
         sql.exec('INSERT INTO frames VALUES (?, ?, ?, ?)', crypto.randomUUID(), now, encoded, body.length);
-        storage.kv.put('frameBytes', used + body.length);
+        this.frameBytes = used + body.length;
         return done();
       }
 

@@ -195,7 +195,6 @@ describe('fish cards and blind mail', () => {
     vi.setSystemTime(START + 60_000);
     for (let i = 0; i < 7; i++) await post(bytes);
     const { storage } = boxes.entry(fish.id);
-    storage.kv.delete('frameBytes');
     boxes.restart(fish.id);
     await expectError(await post(Uint8Array.of(1)), 413, 'mailbox_full');
     vi.setSystemTime(START + WEEK);
@@ -203,14 +202,33 @@ describe('fish cards and blind mail', () => {
     const { frames } = await (await get()).json();
     expect(frames).toHaveLength(7);
     const ack = () => call(fish.signed('POST', 'mail/ack', JSON.stringify({ ids: [frames[0].id, frames[0].id] })));
-    // A failed ledger write rolls the removal back with it.
-    vi.spyOn(storage.kv, 'put').mockImplementationOnce(() => { throw new Error('storage failure'); });
+    // Fail the SQL commit after applying the mutation: its tentative total must roll back too.
+    const transaction = storage.transactionSync.bind(storage);
+    vi.spyOn(storage, 'transactionSync').mockImplementationOnce(apply => transaction(() => {
+      apply();
+      throw new Error('storage failure');
+    }));
     expect((await ack()).status).toBe(503);
     expect((await ack()).status).toBe(204);
     vi.setSystemTime(START + WEEK + 1);
     expect((await ack()).status).toBe(204);
     boxes.restart(fish.id);
     expect((await post(bytes)).status).toBe(204);
+    expect((await post(bytes)).status).toBe(204);
+    await expectError(await post(Uint8Array.of(1)), 413, 'mailbox_full');
+  });
+
+  it('recounts prior-version inserts and deletes after a rollback and redeployment', async () => {
+    const { fish, boxes, post } = setup();
+    const bytes = new Uint8Array(8192);
+    for (let i = 0; i < 7; i++) await post(bytes);
+    const { db } = boxes.entry(fish.id).storage;
+    // The prior version operates on frame rows while the current code is off-line.
+    db.prepare('INSERT INTO frames VALUES (?, ?, ?, ?)').run('old-id', START, Buffer.from(bytes).toString('base64url'), bytes.length);
+    boxes.restart(fish.id);
+    await expectError(await post(Uint8Array.of(1)), 413, 'mailbox_full');
+    db.prepare('DELETE FROM frames WHERE id = ?').run('old-id');
+    boxes.restart(fish.id);
     expect((await post(bytes)).status).toBe(204);
     await expectError(await post(Uint8Array.of(1)), 413, 'mailbox_full');
   });
