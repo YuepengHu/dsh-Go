@@ -548,6 +548,54 @@ void main() {
     ]);
   });
 
+  testWidgets('script and page button updates rebuild the quick replies without rebuilding the canvas', (tester) async {
+    final card = _script('choices', buttons: ['初始']);
+    final (_, _, canvas) = await _chat(tester, overrides: [_scripts([card])]);
+    await tester.pumpAndSettle();
+    final calls = canvas.calls!;
+    final key = tavernScriptKey(card.owner);
+    final builds = canvas.builds;
+    calls.showButtons(key, ['准备']);
+    calls.hostButtons.value = [(id: '7', label: '网页')];
+    calls.showButtons(key, ['背包']);
+    await tester.pump();
+    expect(find.text('初始'), findsNothing);
+    expect(find.text('准备'), findsNothing);
+    expect(find.text('背包'), findsOneWidget);
+    expect(find.text('网页'), findsOneWidget);
+    expect(canvas.builds, builds);
+
+    calls.showButtons(key, ['背包']); // The later acknowledgement can repeat the optimistic names.
+    await tester.pump();
+    expect(canvas.builds, builds);
+    final pressed = <Map<String, Object?>>[];
+    calls.deliver = (d) async {
+      pressed.add(d);
+      return true;
+    };
+    await tester.tap(find.byKey(const ValueKey('tavern-script-button-0')));
+    await tester.tap(find.byKey(const ValueKey('tavern-script-button-1')));
+    await tester.pump();
+    expect(pressed, [
+      {'kind': 'button', 'key': key, 'name': '背包'},
+      {'kind': 'press', 'id': '7'},
+    ]);
+
+    final input = find.byType(TextField);
+    await tester.enterText(input, '/');
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('tavern-quick-replies')), findsNothing);
+    final whileHidden = canvas.builds;
+    calls.showButtons(key, ['重开']);
+    calls.hostButtons.value = const [];
+    await tester.pump();
+    expect(canvas.builds, whileHidden);
+    await tester.enterText(input, '');
+    await tester.pumpAndSettle();
+    expect(find.text('重开'), findsOneWidget);
+    expect(find.text('网页'), findsNothing);
+  });
+
   testWidgets("what scripts put in ST's QR bar sits after their own buttons; a tap is pressed in the page", (
     tester,
   ) async {
