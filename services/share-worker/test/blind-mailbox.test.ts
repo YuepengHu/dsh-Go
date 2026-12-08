@@ -234,11 +234,11 @@ describe('fish cards and blind mail', () => {
 
   it('limits one IP group to eight queued frames per recipient across restart and ack', async () => {
     const { fish, boxes, post, get, call } = setup();
-    const one = Uint8Array.of(1), source = '2001:db8::1';
-    const attempts = await Promise.all(Array.from({ length: 9 }, (_, i) => post(one, i % 2 ? source : '2001:db8::2')));
+    const one = Uint8Array.of(1), source = '2001:db8::1:2:3:192.0.2.1';
+    const attempts = await Promise.all(Array.from({ length: 9 }, (_, i) => post(one, i % 2 ? source : '2001:db8:0:1:2:3:c000:201')));
     expect(attempts.filter(r => r.status === 204)).toHaveLength(8);
     await expectError(attempts.find(r => r.status === 429)!, 429, 'mailbox_full');
-    expect((await post(one, '2001:db8:0:1::1')).status).toBe(204);
+    expect((await post(one, '2001:db8::2:2:3:192.0.2.1')).status).toBe(204);
     expect((await post(one, source, identity())).status).toBe(204);
     boxes.restart(fish.id);
     await expectError(await post(one, source), 429, 'mailbox_full');

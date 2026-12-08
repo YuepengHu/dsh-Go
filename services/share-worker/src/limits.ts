@@ -26,7 +26,9 @@ function expandV6(ip: string): string[] {
   const [head, tail] = clean.includes('::') ? clean.split('::', 2) : [clean, null];
   const left = head ? head.split(':') : [];
   const right = tail ? tail.split(':') : [];
-  const fill = tail === null ? [] : new Array(Math.max(0, 8 - left.length - right.length)).fill('0');
+  // An IPv4 suffix occupies two groups but remains one split entry.
+  const entryCount = clean.includes('.') ? 7 : 8;
+  const fill = tail === null ? [] : new Array(Math.max(0, entryCount - left.length - right.length)).fill('0');
   return [...left, ...fill, ...right].map((g) => g.replace(/^0+(?=.)/, '') || '0');
 }
 
