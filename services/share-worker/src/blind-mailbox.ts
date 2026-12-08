@@ -117,7 +117,13 @@ export class BlindMailbox {
     const { next } = this.state.storage.sql.exec<{ next: number | null }>(
       'SELECT MIN(deadline) AS next FROM (SELECT MIN(at) + ? AS deadline FROM frames UNION ALL SELECT MIN(until) FROM seen)', WEEK,
     ).one();
-    if (next !== null) await this.state.storage.setAlarm(next);
+    if (next !== null) {
+      await this.state.storage.setAlarm(next);
+    } else if (this.state.storage.kv.get('card') === undefined) {
+      // Dropping individual rows leaves billable SQLite metadata behind.
+      this.initialized = false;
+      await this.state.storage.deleteAll();
+    }
   }
 
   async alarm(): Promise<void> {
