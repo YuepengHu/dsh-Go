@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/ui/bots/bot_chat_kit.dart';
@@ -92,6 +93,12 @@ class _MvuChat extends _Counted {
   }
 }
 
+Finder _composerAction(WidgetTester tester, {required bool stop}) {
+  final l10n = tester.element(find.byType(TextField)).l10n;
+  final label = stop ? l10n.chatStopGenerating : l10n.commonSend;
+  return find.byWidgetPredicate((w) => w is Semantics && w.properties.button == true && w.properties.label == label);
+}
+
 Future<void> _open(
   WidgetTester tester,
   PreviewTavern tavern, {
@@ -146,14 +153,14 @@ void main() {
       final input = find.byType(TextField);
       await tester.enterText(input, 'First question');
       await tester.pump();
-      await tester.tap(find.byIcon(AppIcons.send));
+      await tester.tap(_composerAction(tester, stop: false));
       await tester.pump();
       expect(tavern.sent, isEmpty);
-      await tester.tap(find.byIcon(AppIcons.stopGenerating));
+      await tester.tap(_composerAction(tester, stop: true));
       await tester.pump();
       expect([tavern.stops, tavern.setting.helperStops], [1, 1]);
       expect(tester.widget<TextField>(input).controller!.text, 'First question');
-      expect(find.byIcon(AppIcons.send), findsOneWidget);
+      expect(_composerAction(tester, stop: false), findsOneWidget);
 
       if (failSetting) {
         tavern.setting.ready.completeError(StateError('Setting unavailable'));
@@ -174,16 +181,16 @@ void main() {
     final input = find.byType(TextField);
     await tester.enterText(input, 'Do not send this');
     await tester.pump();
-    await tester.tap(find.byIcon(AppIcons.send));
+    await tester.tap(_composerAction(tester, stop: false));
     await tester.pump();
-    await tester.tap(find.byIcon(AppIcons.stopGenerating));
+    await tester.tap(_composerAction(tester, stop: true));
     await tester.pump();
     expect(tester.widget<TextField>(input).controller!.text, 'Do not send this');
     expect([tavern.stops, tavern.setting.helperStops], [1, 1]);
 
     await tester.enterText(input, 'Second question');
     await tester.pump();
-    await tester.tap(find.byIcon(AppIcons.send));
+    await tester.tap(_composerAction(tester, stop: false));
     await tester.pump();
     expect(tavern.sent, isEmpty);
     tavern.setting.ready.complete();
@@ -194,7 +201,7 @@ void main() {
     expect(tavern.sent, ['Second question']);
     expect(tavern.setting.settings, 1);
     expect(tavern.pieces, greaterThanOrEqualTo(2));
-    await tester.tap(find.byIcon(AppIcons.stopGenerating));
+    await tester.tap(_composerAction(tester, stop: true));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 60));
     expect([tavern.stops, tavern.setting.helperStops], [2, 2]);
@@ -213,13 +220,13 @@ void main() {
     final input = find.byType(TextField);
     await tester.enterText(input, 'Pending question');
     await tester.pump();
-    await tester.tap(find.byIcon(AppIcons.send));
+    await tester.tap(_composerAction(tester, stop: false));
     await tester.pump();
-    expect(find.byIcon(AppIcons.stopGenerating), findsOneWidget);
+    expect(_composerAction(tester, stop: true), findsOneWidget);
 
     await tester.enterText(input, 'An unsent new draft');
     await tester.pump();
-    expect(find.byIcon(AppIcons.stopGenerating), findsNothing);
+    expect(_composerAction(tester, stop: true), findsNothing);
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pump(const Duration(milliseconds: 50));
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
