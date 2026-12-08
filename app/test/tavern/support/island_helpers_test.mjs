@@ -45,6 +45,21 @@ test('zod and YAML are there, and waitGlobalInitialized gives them', async () =>
   assert.equal(await later, 7);
 });
 
+test('the current card name can change while a saved message keeps its speaker', () => {
+  const { window, run } = island();
+  const context = window.SillyTavern.getContext();
+  const saved = window.getChatMessages(2)[0].name;
+  assert.equal(context.name2, saved);
+
+  run("dshStoryUpdate({...dshStory, cardName: '新卡名'})");
+  assert.equal(context.name2, '新卡名');
+  assert.equal(context.chat[2].name, saved);
+  assert.equal(window.getChatMessages(2)[0].name, saved);
+
+  run('dshStoryUpdate(dshStory)');
+  assert.equal(context.name2, saved);
+});
+
 test('getAllVariables: global, character, chat, then this floor, each over the last', () => {
   const { run } = island();
   assert.deepEqual(plain(run('getAllVariables()')), {
