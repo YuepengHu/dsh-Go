@@ -50,6 +50,7 @@ int? _journalHandleCount(String path) {
   try {
     final target = File(path).resolveSymbolicLinksSync();
     var matches = 0;
+    var incomplete = false;
     for (final handle in handles.listSync(followLinks: false)) {
       try {
         final name = handle is Link ? handle.targetSync() : handle.path;
@@ -59,9 +60,12 @@ int? _journalHandleCount(String path) {
       } on PathNotFoundException {
         // The enumeration itself can have already closed its directory handle.
         continue;
+      } on FileSystemException {
+        // Other entries can still prove that a second reader is present.
+        incomplete = true;
       }
     }
-    return matches;
+    return incomplete ? null : matches;
   } on FileSystemException {
     return null;
   }
