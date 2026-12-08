@@ -230,3 +230,29 @@ for(const end of ['latest',-1]){
     assert.equal(h.db.get('B').owner,'B');assert.equal(h.db.get('B').savedFrom,undefined);
   });
 }
+
+for(const phase of ['waiting','failed'])for(const deleted of [1,4]){
+  test('ordinary numbered reads use the same confirmed physical floor: '+phase+', delete '+deleted,async()=>{
+    const h=await open(),moved=h.remove(deleted),opts=number(2);
+    if(phase==='failed'){h.snapshots.shift().reject(Error('snapshot failed'));await moved;}
+    const key=deleted===1?'B':'A';
+    const first=h.api.getVariables(opts);
+    assert.equal(first.owner,key);
+    await h.api.replaceVariables({...first,first:1},opts);
+    const second=h.api.getVariables(opts);
+    assert.equal(second.first,1);
+    await h.api.replaceVariables({...second,second:2},opts);
+    assert.equal(h.db.get(key).owner,key);assert.equal(h.db.get(key).first,1);
+    assert.equal(h.db.get(key).second,2);
+    if(phase==='waiting'){await h.answer();await moved;}
+  });
+}
+
+test('another path change invalidates any earlier numbered readback',async()=>{
+  const h=await open();const first=h.remove(1); // R,A,B,T
+  await h.api.replaceVariables({owner:'B',previous:true},number(2));
+  const second=h.remove(1); // R,B,T. Number 2 now belongs to T.
+  let value;try{value=h.api.getVariables(number(2));}catch{}
+  if(value!==undefined){assert.equal(value.owner,'T');assert.equal(value.previous,undefined);}
+  await h.answer();await Promise.all([first,second]);assert.equal(h.api.getVariables(number(2)).owner,'T');
+});
