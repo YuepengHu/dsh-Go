@@ -119,6 +119,35 @@ describe('ocean pulse', () => {
     expect(await f.counts()).toEqual({ at: START + 300_001, today: 1, online: 1 });
   });
 
+  it('agrees with a full scan as devices expire, return, arrive late, or survive object restarts', async () => {
+    const f = setup();
+    const seen = new Map<string, number>();
+    let seed = 1702, now = MIDNIGHT - 2_000_000;
+    const random = (max: number) => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) % max);
+    for (let i = 0; i < 1000; i++) {
+      const before = now;
+      now += random(16_000);
+      if (before < MIDNIGHT && now >= MIDNIGHT) seen.clear();
+      vi.setSystemTime(now);
+      if (i % 43 === 0) f.restart();
+      if (i % 97 === 0) await f.pulse.alarm();
+      const headers = new Headers();
+      if (random(5) !== 0) {
+        const observed = now - random(420_000);
+        const code = String(random(17));
+        headers.set('X-Pulse-Time', String(observed));
+        headers.set('X-Pulse-Code', code);
+        if ((now < MIDNIGHT) === (observed < MIDNIGHT)) {
+          seen.set(code, Math.max(observed, seen.get(code) ?? 0));
+        }
+      }
+      const response = await f.pulse.fetch(new Request('https://ocean-pulse/', { method: 'POST', headers }));
+      expect(await response.json()).toEqual({
+        at: now, today: seen.size, online: [...seen.values()].filter(t => t >= now - 300_000).length,
+      });
+    }
+  });
+
   it('rejects unsupported methods and nonempty heartbeat bodies before recording', async () => {
     const f = setup();
     expect((await f.call('PUT')).status).toBe(405);
