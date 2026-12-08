@@ -282,12 +282,16 @@ class CompanionScreenPace {
     r'(不?)(?:可以|能)点(?:击)?(?:了)?(?:呀|啊)?$',
     unicode: true,
   );
-  static const _closingQuote = {'“': '”', '「': '」', '『': '』', '"': '"'};
-  // A confirmation tag belongs to the preceding claim. Keep decimal points inside numbers.
+  static const _closingQuote = {'“': '”', '‘': '’', '「': '」', '『': '』', '"': '"', "'": "'"};
+  static const _quoteStart = """[“‘「『"]|(?<![A-Za-z0-9])'""";
+  static final _openingControlQuote = RegExp(_quoteStart);
+  // A confirmation tag belongs to its claim. Keep decimal points and apostrophes inside words.
   static final _controlPunctuation = RegExp(
-    r'["“”「」『』]|[，,]\s*(?:对|是)(?:吗|吧)\s*[？?]|[，,。！？!?；;\n]|\.(?![0-9])',
+    """$_quoteStart|[”’」』]|'(?![A-Za-z0-9])|"""
+    r'[，,]\s*(?:对|是)(?:吗|吧)\s*[？?]|[，,。！？!?；;\n]|\.(?![0-9])',
   );
-  static final _indirectControl = RegExp(r'(?:说|问)(?:道|过)?$|假设|假如|如果|例如|比如');
+  static final _reportedControl = RegExp(r'(?:说|问)(?:道|过)?[：:]?$');
+  static final _conditionalControl = RegExp(r'假设|假如|如果|举例|例如|比如');
 
   static Iterable<(String, String)> _controlClauses(String text) sync* {
     final quotes = <String>[];
@@ -297,8 +301,8 @@ class CompanionScreenPace {
       if (quotes.isNotEmpty && quotes.last == symbol) {
         quotes.removeLast();
       } else if (_closingQuote[symbol] case final close?) {
-        quotes.add(close);
-      } else if (quotes.isEmpty) {
+        if (symbol != "'" || _openingControlQuote.matchAsPrefix(text, mark.start) != null) quotes.add(close);
+      } else if (quotes.isEmpty && !_closingQuote.containsValue(symbol)) {
         yield (text.substring(start, mark.start).trim(), symbol);
         start = mark.end;
       }
@@ -310,13 +314,18 @@ class CompanionScreenPace {
     if (!text.contains('按钮') && !text.contains('状态标签')) return (states: const {}, wording: text);
     final states = <(String, String?), bool?>{};
     final wording = <String>[];
-    var indirect = false;
+    var reported = false, conditional = false;
     for (final (clause, end) in _controlClauses(text)) {
-      final quoteStart = clause.indexOf(RegExp(r'["“「『]'));
+      final quoteStart = clause.indexOf(_openingControlQuote);
       final lead = quoteStart < 0 ? clause : clause.substring(0, quoteStart);
-      final reported = indirect || _indirectControl.hasMatch(lead);
-      indirect = reported && (end == '，' || end == ',') && quoteStart < 0;
-      if (reported || end.endsWith('？') || end.endsWith('?')) {
+      reported |= _reportedControl.hasMatch(lead);
+      conditional |= _conditionalControl.hasMatch(lead);
+      final indirect = reported || conditional;
+      final comma = end == '，' || end == ',';
+      // A closed quotation ends reported speech, while a quoted value can be part of a condition.
+      reported = reported && comma && quoteStart < 0;
+      conditional = conditional && comma;
+      if (indirect || end.endsWith('？') || end.endsWith('?')) {
         wording.add(clause);
         continue;
       }
