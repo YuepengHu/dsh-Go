@@ -24,18 +24,6 @@ String _canvas({bool noScripts = false}) => tavernCanvasDocument(
 );
 
 void main() {
-  test('canvas context detaches empty message data without JSON round trips', () async {
-    final dir = Directory.systemTemp.createTempSync('dsh-context-empty-data-');
-    addTearDown(() => dir.deleteSync(recursive: true));
-    final page = File('${dir.path}/canvas.html')..writeAsStringSync(_canvas());
-    final result = await Process.run(
-      'node',
-      ['--test', 'test/tavern/support/canvas_context_empty_data_test.mjs'],
-      environment: {'DSH_CANVAS_PAGE': page.path},
-    );
-    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
-  });
-
   test('the piece does what it says (under Node)', () async {
     final dir = Directory.systemTemp.createTempSync('dsh-canvas-host-');
     addTearDown(() => dir.deleteSync(recursive: true));
@@ -55,5 +43,17 @@ void main() {
     expect(page, contains('res=r;\n    presetDelivered(was,r.preset);'));
     expect(page, contains('function startFrame(s){\n    hostAnchors();'));
     expect(page, contains("if(d.kind==='press'){press(d.id);return;}"));
+  });
+
+  test('canvas context detaches empty message data without JSON round trips', () async {
+    final dir = Directory.systemTemp.createTempSync('dsh-context-empty-data-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final page = File('${dir.path}/canvas.html')..writeAsStringSync(_canvas());
+    final result = await Process.run(
+      'node',
+      ['--test', 'test/tavern/support/canvas_context_empty_data_test.mjs'],
+      environment: {'DSH_CANVAS_PAGE': page.path},
+    );
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
   });
 }
