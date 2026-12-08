@@ -50,7 +50,8 @@ const tavernCanvasHostJs = r'''
   // compared with what that wrote (stAgain; a later one joins it).
   var stTarget=null,stSaving=false,stAgain=false;
   function saveSettingsDebounced(){
-    if(!stTimer){stBusy++;stTarget=stCopyOf;}
+    if(!stTimer)stBusy++;
+    stTarget=stCopyOf;
     clearTimeout(stTimer);stTimer=setTimeout(saveSettings,300);
   }
   // Not kept (refused, or another preset chosen meanwhile): the preset as it
