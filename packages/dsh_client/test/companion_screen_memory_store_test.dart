@@ -3306,6 +3306,16 @@ void main() {
 
   const timing = '这段用时1.5秒。';
   for (final (fact, detail, retained) in [
+    ('白色救生圈。', '白\u2060色救生圈。', false),
+    ('白色救生圈。', '字幕「白色救\u200b生圈！」', false),
+    ('白色救生圈。', '对白“白\u2060\u200b色救生圈？”', false),
+    ('白\u2060色救生圈。', '白色救生圈！', false),
+    ('白色救生圈。', '字幕「白\u2060色救生圈的标记！」', true),
+    ('白色救生圈。', '片名《「白\u2060色救生圈！」》', true),
+    ('白色救生圈。', '白 色救生圈。', true),
+    ('OPEN.', 'O\u200bPEN.', true),
+    ('👩🚒。', '👩\u200d🚒。', true),
+    ('配速1.5秒。', '配速1.\u200b5秒。', true),
     ('I like tea.', '“I like tea!”', false),
     ('I like tea.', '“I like tea! ”', false),
     ('I like tea.', '「I like tea?\u3000」', false),
