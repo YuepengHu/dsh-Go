@@ -287,8 +287,10 @@ class CompanionScreenPace {
   static final _openingControlQuote = RegExp(_quoteStart);
   // A confirmation tag belongs to its claim. Keep decimal points and apostrophes inside words.
   static final _controlPunctuation = RegExp(
+    r"""\\["'\\]|"""
     """$_quoteStart|[”’」』]|'(?![A-Za-z0-9])|"""
-    r'[，,]\s*(?:对|是)(?:吗|吧)\s*[？?]|[，,。！？!?；;\n]|\.(?![0-9])',
+    r"""[，,]\s*(?:(?:对|是)(?:吗|吧)|是不是|对不对|还是[^“”‘’「」『』"'，,。！？!?；;\n]*)\s*[？?]|"""
+    r'[，,。！？!?；;\n]|\.(?![0-9])',
   );
   static final _reportedControl = RegExp(r'(?:说|问)(?:道|过)?[：:]?$');
   static final _conditionalControl = RegExp(r'假设|假如|如果|举例|例如|比如');
@@ -298,10 +300,13 @@ class CompanionScreenPace {
     var start = 0;
     for (final mark in _controlPunctuation.allMatches(text)) {
       final symbol = mark[0]!;
+      if (symbol.startsWith(r'\')) continue;
       if (quotes.isNotEmpty && quotes.last == symbol) {
         quotes.removeLast();
       } else if (_closingQuote[symbol] case final close?) {
-        if (symbol != "'" || _openingControlQuote.matchAsPrefix(text, mark.start) != null) quotes.add(close);
+        if (symbol != "'" || _openingControlQuote.matchAsPrefix(text, mark.start) != null) {
+          quotes.add(close);
+        }
       } else if (quotes.isEmpty && !_closingQuote.containsValue(symbol)) {
         yield (text.substring(start, mark.start).trim(), symbol);
         start = mark.end;
