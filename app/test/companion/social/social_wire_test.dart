@@ -261,6 +261,7 @@ void main() {
     for (final (gift, guest, host, expectedGuest, expectedHost) in [
       (VisitGift.tea, '麦茶', '竹哨', '麦茶', '竹哨'),
       (VisitGift.tea, '桂花\n红茶', '晒干的\r\n百里香', '桂花 红茶', '晒干的 百里香'),
+      (VisitGift.tea, 'Warm\u000btea', 'Small\u000cspoon', 'Warm tea', 'Small spoon'),
       (VisitGift.tea, '纸条 202\n555\n0147', '标签 202\r\n555\r\n0182', '纸条 •••', '标签 •••'),
       (VisitGift.none, 'ignored\ngift', '一小束\n百里香', '', '一小束 百里香'),
     ]) {
@@ -307,7 +308,7 @@ void main() {
         expect(scene['hostGift'], expectedHost);
       }
     }
-    expect(calls, List.filled(4, [1800, 1000]));
+    expect(calls, List.filled(5, [1800, 1000]));
     expect(failures, isEmpty);
   });
 
