@@ -9,7 +9,7 @@ import '../../usage/usage_stats.dart';
 import '../companion_light.dart' show CompanionUsage;
 import '../companion_memory_worker.dart' show CompanionAuxiliaryError;
 import 'social_generation.dart';
-import 'social_models.dart' show SocialException, SocialFailure;
+import 'social_types.dart' show SocialException, SocialFailure;
 
 String socialLanguage() => appL10n.localeName;
 
@@ -42,10 +42,11 @@ SocialModel socialModel(Ref ref) {
         },
       );
       if (reply.terminal == 'max_tokens') throw const FormatException('Incomplete JSON');
-      if (!reply.complete || reply.terminal != 'complete') throw const SocialException(SocialFailure.noModel);
+      if (!reply.complete || reply.terminal != 'complete') throw const SocialReplyUnavailable();
       return reply.text;
     } on CompanionAuxiliaryError catch (error) {
       if (status == 429 || rejection != null) throw const SocialException(SocialFailure.rateLimited);
+      if (status == 413) throw const SocialReplyUnavailable();
       throw SocialException(error.configuration ? SocialFailure.noModel : SocialFailure.offline);
     }
   };

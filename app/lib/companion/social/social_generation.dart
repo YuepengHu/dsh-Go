@@ -4,7 +4,7 @@ import 'package:flutter/widgets.dart' show StringCharacters;
 
 import '../../diagnostics/ansi.dart';
 import '../../diagnostics/redact.dart';
-import 'social_models.dart' show SocialException, SocialFailure;
+import 'social_types.dart' show SocialException, SocialFailure;
 
 typedef SocialModel = Future<String> Function({
   required String system,
@@ -12,6 +12,11 @@ typedef SocialModel = Future<String> Function({
   required int maxTokens,
   Future<void>? cancelled,
 });
+
+/// The provider could not supply a usable reply. Both social actions report this in their own UI.
+class SocialReplyUnavailable implements Exception {
+  const SocialReplyUnavailable();
+}
 
 final _email = RegExp(
   r"[\p{L}\p{M}\p{N}_.!#$%&'*+/=?^`{|}~-]+@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+",

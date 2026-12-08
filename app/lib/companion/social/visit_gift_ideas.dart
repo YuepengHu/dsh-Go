@@ -1,4 +1,4 @@
-import 'social_models.dart' show VisitGift;
+import 'social_types.dart' show VisitGift;
 
 const _names = {
   VisitGift.tea: [
