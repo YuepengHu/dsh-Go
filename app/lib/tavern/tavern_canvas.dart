@@ -1402,13 +1402,17 @@ ${lowPower ? tavernCalmJs : ''}
   function post(o){if(window.DshTavern){o.page=$page;DshTavern.postMessage(JSON.stringify(o));}}
   function owner(t){while(t&&t!==chat){if(t.classList&&t.classList.contains('mes'))return t;t=t.parentNode;}return null;}
   chat.addEventListener('touchstart',function(ev){
+    cancel();
+    if(ev.touches.length!==1)return;
     var m=owner(ev.target);if(!m||!m.dataset.node)return;
     from=ev.touches[0];
     hold=setTimeout(function(){hold=null;post({type:'menu',node:m.dataset.node});},550);
   },{passive:true});
   function cancel(){if(hold){clearTimeout(hold);hold=null;}}
   chat.addEventListener('touchmove',function(ev){
-    if(!from||!hold)return;var t=ev.touches[0];
+    if(!hold)return;
+    if(ev.touches.length!==1){cancel();return;}
+    var t=ev.touches[0];
     if(Math.abs(t.clientX-from.clientX)+Math.abs(t.clientY-from.clientY)>10)cancel();
   },{passive:true});
   chat.addEventListener('touchend',cancel);
