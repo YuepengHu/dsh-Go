@@ -216,6 +216,62 @@ void main() {
     expect(usage.receipts.single.counts, {'inputTokens': 17});
   });
 
+  test('gift line breaks fold before the closing scene without repeating the dialogue', () async {
+    final calls = <List<int>>[];
+    final failures = <SocialFailure>[];
+    for (final (gift, guest, host, expectedGuest, expectedHost) in [
+      (VisitGift.tea, '麦茶', '竹哨', '麦茶', '竹哨'),
+      (VisitGift.tea, '桂花\n红茶', '晒干的\r\n百里香', '桂花 红茶', '晒干的 百里香'),
+      (VisitGift.tea, '纸条 202\n555\n0147', '标签 202\r\n555\r\n0182', '纸条 •••', '标签 •••'),
+      (VisitGift.none, 'ignored\ngift', '一小束\n百里香', '', '一小束 百里香'),
+    ]) {
+      final usage = _Usage();
+      final bodies = <Map<String, dynamic>>[];
+      final phone = _phone(usage, (request) async {
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        bodies.add(body);
+        return _response(
+          body['max_tokens'] == 1800
+              ? {
+                  'guestGift': guest,
+                  'hostGift': host,
+                  'rounds': [
+                    {'guest': gift == VisitGift.none ? '我空手过来坐坐。' : '这份刚放进篮子里。', 'host': '这份回去慢慢看。'},
+                  ],
+                }
+              : {
+                  'reportForGuestOwner': [
+                    gift == VisitGift.none ? '我这次没带包裹。' : '我带去了$expectedGuest。',
+                    '我带回了$expectedHost。',
+                  ],
+                  'reportForHostOwner': ['我听了一会儿屋檐的雨。'],
+                },
+          bodies.length * 10,
+        );
+      });
+      VisitOutcome? visit;
+      try {
+        visit = await phone.read(visitRunnerProvider).run(guest: _guest, host: _host, gift: gift);
+      } on SocialException catch (error) {
+        failures.add(error.failure);
+      }
+      calls.add([for (final body in bodies) body['max_tokens'] as int]);
+      expect(usage.receipts.length, bodies.length);
+      expect(usage.receipts.map((r) => r.partial), everyElement(false));
+      if (visit != null) {
+        expect(visit.guestGift, gift == VisitGift.none ? '空手' : expectedGuest);
+        expect(visit.hostGift, expectedHost);
+        final input = ((bodies.last['messages'] as List).single as Map)['content'] as String;
+        final open = RegExp(r'<untrusted_peer_fish nonce="[a-f0-9]{32}">').firstMatch(input)!;
+        final scene = jsonDecode(input.substring(open.end, input.indexOf('</untrusted_peer_fish>'))) as Map;
+        expect(scene['guestGift'], expectedGuest);
+        expect(scene['hostGift'], expectedHost);
+      }
+    }
+    expect(calls, List.filled(4, [1800, 1000]));
+    expect(failures, isEmpty);
+  });
+
   test('two trips finishing in reverse order keep both transcripts and all four receipts', () async {
     final firstArrived = Completer<void>();
     final releaseFirst = Completer<void>();
