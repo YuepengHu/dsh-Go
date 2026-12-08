@@ -466,7 +466,7 @@ const _storyJs = r'''
   };
   // Globals: what initializeGlobal shares, and what this page has (Mvu, z,
   // YAML); waiting for any other waits until it is shared.
-  var globals={Mvu:Mvu},waiters={};
+  var globals={Mvu:Mvu},waiters=Object.create(null);
   ['z','YAML'].forEach(function(n){if(window[n]!==undefined)globals[n]=window[n];});
   function initializeGlobal(n,v){
     n=String(n);globals[n]=v;window[n]=v;
