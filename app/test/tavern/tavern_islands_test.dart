@@ -217,6 +217,10 @@ if (page.label !== 'unset') throw Error('coordinate label changed');
     expect(tavernIslandNeeds('zod', guide), isFalse);
     expect(tavernIslandNeeds('zod', '$guide$card'), isTrue);
     expect(tavernIslandNeeds('zod', '$card$guide'), isTrue);
+    const ratioGuide = "<script type='text/x-example'>const ratio=18/count; const f=()=> (window['z']?.string)()</script>";
+    const action = """<button onclick="const f=()=> (window['z']?.string)(); this.textContent=f().parse('ready')">Read</button>""";
+    expect(tavernIslandNeeds('zod', '$ratioGuide$action'), isTrue);
+    expect(tavernIslandNeeds('zod', '$action$ratioGuide'), isTrue);
     expect(tavernIslandNeeds('zod', "<script>const axis='z'; window[axis] ??= {string:()=>3}; label=window['z'].string()</script>"), isFalse);
   });
 
