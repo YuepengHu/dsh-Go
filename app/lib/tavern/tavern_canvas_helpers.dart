@@ -172,11 +172,16 @@ const _js = r'''
   }
   function toYaml(v){var flat=yamlValue(v);return (flat!==null?flat:yamlLines(v,'').join('\n')).replace(/\s+$/,'');}
   function substitudeMacros(text){
+    // V3 uses a nonempty nickname for {{char}}, even when the card's name differs.
+    var nickname=card&&card.nickname;
+    return expandDisplayMacros(text,typeof nickname==='string'&&nickname!==''?nickname:getCurrentCharacterName());
+  }
+  function expandDisplayMacros(text,characterName){
     var chat=getVariables({type:'chat'}),global=null;
     return String(text).replace(/\{\{([^{}]*)\}\}/g,function(all,inner){
       var at=inner.indexOf('::'),name=(at<0?inner:inner.slice(0,at)).trim().toLowerCase(),arg=at<0?'':inner.slice(at+2);
       if(name==='user')return getCurrentPersonaName()||'';
-      if(name==='char')return getCurrentCharacterName()||'';
+      if(name==='char')return characterName||'';
       if(name==='lastmessageid')return String(msgs.length-1);
       if(name==='getvar'){var c=chat[arg.trim()];return c===undefined?'':typeof c==='object'?JSON.stringify(c):String(c);}
       if(name==='getglobalvar'){
@@ -203,12 +208,14 @@ const _js = r'''
     var m=/^\/([\s\S]+)\/([dgimsuvy]*)$/.exec(String(s));
     try{return m?new RegExp(m[1],m[2]):new RegExp(String(s));}catch(e){return null;}
   }
-  function trimmed(s,trims){
-    [].concat(trims||[]).forEach(function(t){if(t)s=s.split(substitudeMacros(t)).join('');});
+  function trimmed(s,trims,characterName){
+    [].concat(trims||[]).forEach(function(t){if(t)s=s.split(expandDisplayMacros(t,characterName)).join('');});
     return s;
   }
   function formatAsTavernRegexedString(text,source,destination,o){
     var place=placements[source],depth=o&&typeof o.depth==='number'?o.depth:null,out=String(text);
+    // An explicit speaker belongs to trim strings only. Search and replacement use the card.
+    var trimName=o&&typeof o.character_name==='string'?o.character_name:getCurrentCharacterName();
     if(!place)throw new TypeError('source is one of '+Object.keys(placements).join(', '));
     if(destination!=='display'&&destination!=='prompt')throw new TypeError('destination is display or prompt');
     ((res.regex||{}).rules||[]).forEach(function(rule){
@@ -224,7 +231,7 @@ const _js = r'''
         var args=[].slice.call(arguments),groups=typeof args[args.length-1]==='object'?args[args.length-1]:{};
         return substitudeMacros(replace.replace(/\$(\d+)|\$<([^>]+)>/g,function(all,n,name){
           var m=n!==undefined?args[+n]:(groups||{})[name];
-          return m?trimmed(String(m),x.trimStrings):'';
+          return m?trimmed(String(m),x.trimStrings,trimName):'';
         }));
       });
     });
