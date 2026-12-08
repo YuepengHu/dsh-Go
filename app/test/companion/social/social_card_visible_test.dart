@@ -62,6 +62,30 @@ void main() {
     await expectLater(drafter.draft(base: _base, persona: '', variant: 0), _privateText);
   });
 
+  for (final mask in ['API_KEY=•••', 'Authorization: Bearer •••']) {
+    test('a masked credential declaration cannot become a public name: $mask', () async {
+      final drafter = ModelSocialCardDrafter(
+        _script([
+          {..._draft, 'ownerAlias': mask},
+        ]),
+        () => 'zh_CN',
+      );
+      await expectLater(drafter.draft(base: _base, persona: '', variant: 0), _privateText);
+    });
+  }
+
+  test('visible words and emoji still count beside credential declarations', () async {
+    final drafter = ModelSocialCardDrafter(
+      _script([
+        {..._draft, 'publicPersona': '她爱听雨，API_KEY=•••', 'greetingLine': '👋 Authorization: Bearer •••'},
+      ]),
+      () => 'zh_CN',
+    );
+    final card = await drafter.draft(base: _base, persona: '', variant: 0);
+    expect(card.publicPersona, contains('她爱听雨'));
+    expect(card.greetingLine, startsWith('👋'));
+  });
+
   test('a visible emoji beside a masked credential is preserved', () async {
     final fixture = 'sk-${'s' * 20}7';
     final drafter = ModelSocialCardDrafter(

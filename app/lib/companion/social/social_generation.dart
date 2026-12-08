@@ -88,6 +88,7 @@ String socialVisibleField(String text, [int? limit]) {
 }
 
 final _credentialMarks = RegExp(
+  r'(?:\b(?:api[_-]?key|authorization)[ \t]*[:=][ \t]*)?'
   '(?:${diagnosticCredentialPrefixes.map(RegExp.escape).join('|')}|(?:Bearer|Basic)\\s+)?$redactionMark',
   caseSensitive: false,
 );
