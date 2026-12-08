@@ -45,6 +45,56 @@ test('zod and YAML are there, and waitGlobalInitialized gives them', async () =>
   assert.equal(await later, 7);
 });
 
+for (const name of ['constructor', 'toString', 'hasOwnProperty']) {
+  test('waitGlobalInitialized queues before sharing ' + name, async () => {
+    const { run, window } = island();
+    const key = JSON.stringify(name);
+    run('var shared = {count: 1};');
+    const outcomes = [];
+    const done = run('waitGlobalInitialized(' + key + ')').then(
+      (value) => outcomes.push({value}),
+      (error) => outcomes.push({error}),
+    );
+    await Promise.resolve();
+    assert.deepEqual(outcomes, []);
+    assert.equal(run('initializeGlobal(' + key + ', shared)'), undefined);
+    await done;
+    assert.equal(outcomes.length, 1);
+    assert.equal(outcomes[0].value, window.shared);
+    assert.equal(window[name], window.shared);
+    assert.equal(await run('waitGlobalInitialized(' + key + ')'), window.shared);
+  });
+
+  test('waitGlobalInitialized reads an already shared ' + name, async () => {
+    const { run, window } = island();
+    const key = JSON.stringify(name);
+    run('var shared = {count: 1};');
+    assert.equal(run('initializeGlobal(' + key + ', shared)'), undefined);
+    assert.equal(await run('waitGlobalInitialized(' + key + ')'), window.shared);
+    assert.equal(window[name], window.shared);
+  });
+}
+
+test('global waiters share identities and later initialization replaces only future reads', async () => {
+  const { run, window } = island();
+  run('var first = {count: 1}, second = {count: 2};');
+  const early = [
+    run("waitGlobalInitialized('CardState')"),
+    run("waitGlobalInitialized('CardState')"),
+  ];
+  const values = Promise.all(early);
+  assert.equal(run("initializeGlobal('CardState', first)"), undefined);
+  const resolved = await values;
+  assert.equal(resolved[0], window.first);
+  assert.equal(resolved[1], window.first);
+  assert.equal(await run("waitGlobalInitialized('CardState')"), window.first);
+  assert.equal(run("initializeGlobal('CardState', second)"), undefined);
+  assert.equal(await run("waitGlobalInitialized('CardState')"), window.second);
+  assert.equal(window.CardState, window.second);
+  assert.equal(resolved[0], window.first);
+  assert.equal(await early[1], window.first);
+});
+
 test('getAllVariables: global, character, chat, then this floor, each over the last', () => {
   const { run } = island();
   assert.deepEqual(plain(run('getAllVariables()')), {
