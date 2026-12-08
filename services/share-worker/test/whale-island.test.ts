@@ -575,6 +575,7 @@ describe('POST /api/island/claim and GET /api/island/stats', () => {
     expect(authentic(next, SAMPLE_FISH_ID)).toBe(false);
     expect(await claim(OTHER_FISH_ID)).toEqual(next);
     expect(await claim()).toEqual(first);
+    expect(await Promise.all([claim(), claim(OTHER_FISH_ID)])).toEqual([first, next]);
     expect(registryNs.getInstance().storage.sql.exec('SELECT * FROM islands').toArray()).toHaveLength(1);
   });
 
