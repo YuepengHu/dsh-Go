@@ -53,7 +53,16 @@ String socialInput(String text) {
     if (contacts != plain && redactDiagnostics(contacts, truncateLongLines: false) != masked) return redactionMark;
   }
   if (_residual.hasMatch(masked)) return redactionMark;
-  return masked.length > maxLineLength ? redactDiagnostics(masked) : masked;
+  if (masked.length <= maxLineLength) return masked;
+  // Contacts and credentials must be masked in full before shortening a line.
+  // Keep the log's size budget in visible characters for these public texts.
+  return masked.replaceAllMapped(RegExp(r'[^\r\n]+'), (match) {
+    final line = match[0]!;
+    if (line.length <= maxLineLength) return line;
+    final head = line.characters.take(maxLineLength).toString();
+    if (head.length == line.length) return line;
+    return '${socialClip(head, maxLineLength - 1)}…';
+  });
 }
 
 String socialOutput(String text) {
