@@ -252,4 +252,23 @@ describe('fish cards and blind mail', () => {
     vi.setSystemTime(peak + HOUR);
     expect((await reserve(4)).status).toBe(204);
   });
+  it('persists expirations even when admission is denied, then accepts the freed byte after a clock correction', async () => {
+    const quotas = namespace(FishMailQuota);
+    const client = 'opaque-test-name';
+    const reserve = (n: number) => quotas.entry(client).object.fetch(new Request('https://quota/reserve', {
+      method: 'POST', body: String(n),
+    }));
+    await reserve(1);
+    vi.setSystemTime(START + HOUR / 2);
+    for (let i = 0; i < 31; i++) await reserve(8192);
+    await reserve(8191);
+    vi.setSystemTime(START + HOUR);
+    await expectError(await reserve(2), 429, 'rate_limited');
+    expect(quotas.entry(client).storage.alarm).toBe(START + HOUR * 1.5);
+    quotas.restart(client);
+    vi.setSystemTime(START + HOUR - 1);
+    expect((await reserve(1)).status).toBe(204);
+    await expectError(await reserve(1), 429, 'rate_limited');
+  });
+
 });
