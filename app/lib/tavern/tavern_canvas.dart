@@ -1406,11 +1406,17 @@ ${lowPower ? tavernCalmJs : ''}
     if(ev.touches.length!==1)return;
     var m=owner(ev.target);if(!m||!m.dataset.node)return;
     from=ev.touches[0];
-    hold=setTimeout(function(){hold=null;post({type:'menu',node:m.dataset.node});},550);
+    document.addEventListener('touchstart',anotherTouch,{capture:true,passive:true});
+    hold=setTimeout(function(){cancel();post({type:'menu',node:m.dataset.node});},550);
   },{passive:true});
-  function cancel(){if(hold){clearTimeout(hold);hold=null;}}
+  function anotherTouch(ev){if(ev.touches.length>1)cancel();}
+  function cancel(){
+    if(hold===null)return;
+    clearTimeout(hold);hold=null;from=null;
+    document.removeEventListener('touchstart',anotherTouch,true);
+  }
   chat.addEventListener('touchmove',function(ev){
-    if(!hold)return;
+    if(hold===null)return;
     if(ev.touches.length!==1){cancel();return;}
     var t=ev.touches[0];
     if(Math.abs(t.clientX-from.clientX)+Math.abs(t.clientY-from.clientY)>10)cancel();
