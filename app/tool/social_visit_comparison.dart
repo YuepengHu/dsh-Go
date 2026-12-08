@@ -20,19 +20,20 @@ Future<({VisitOutcome whole, VisitOutcome turns})> compareVisitWriting({
   final count = whole.transcript.length ~/ 2;
   // Keep the same scene, including the randomly sampled gift ideas. Require
   // the complete production envelope before adding quoted previous turns.
-  final scene = RegExp(r'^([^\n]*)\n<untrusted_peer_fish nonce="[0-9a-f]{32}">([^\n]*)</untrusted_peer_fish>$')
-      .firstMatch(firstInput!);
+  final envelope = RegExp(r'^([^\n]*)\n<untrusted_peer_fish nonce="[0-9a-f]{32}">([^\n]*)</untrusted_peer_fish>$');
+  final scene = envelope.firstMatch(firstInput!);
   if (scene == null) throw StateError('串门请求格式已变化，请更新对照工具。');
   final peer = socialJson(scene[2]!);
   final random = Random.secure();
-  final rounds = <Map<String, String>>[];
-  final gifts = <String, String>{};
   phase('逐轮');
   final turns = await visit(({required system, required input, required maxTokens, cancelled}) async {
-    if (rounds.isNotEmpty) {
+    final quotedScene = socialJson(envelope.firstMatch(input)![2]!);
+    if (quotedScene.containsKey('rounds')) {
       // The production runner has accepted all pairs and asks for its postcard.
       return ask(system: system, input: input, maxTokens: maxTokens, cancelled: cancelled);
     }
+    final rounds = <Map<String, String>>[];
+    final gifts = <String, String>{};
     for (var turn = 1; turn <= count; turn++) {
       final nonce = List.generate(16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
       final quoted = jsonEncode({...peer, ...gifts, 'rounds': rounds})
