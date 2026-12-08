@@ -67,4 +67,44 @@ void main() {
     }
     expect(requests.last, contains('Maple'));
   });
+
+  for (final fault in ['json', 'voice']) {
+    test('a $fault error restarts the sequential comparison', () async {
+      var wholeRequests = 0;
+      final pairIndexes = <int>[];
+      const whole = {'guest': 'A cup of plum tea?', 'host': 'Take this spoon.'};
+      const pair = {'guest': 'Could the lid sit here?', 'host': 'Beside the bowl.'};
+      final result = await compareVisitWriting(
+        visit: visit,
+        ask: ({required system, required input, required maxTokens, cancelled}) async {
+          if (maxTokens == 1000) return jsonEncode(summary);
+          final request = RegExp(r'write only pair (\d) of (\d)').firstMatch(system);
+          if (request == null) {
+            wholeRequests++;
+            return jsonEncode({...gifts, 'rounds': List.filled(2, whole)});
+          }
+          pairIndexes.add(int.parse(request[1]!));
+          if (fault == 'json' && pairIndexes.length == 2) return '{"rounds":';
+          return jsonEncode({
+            ...gifts,
+            'rounds': [
+              if (fault == 'voice' && pairIndexes.length == 2)
+                {'guest': 'As an AI, I brought the lid.', 'host': pair['host']}
+              else
+                pair,
+            ],
+          });
+        },
+        phase: (_) {},
+      );
+      expect(pairIndexes, [1, 2, 1, 2], reason: fault);
+      expect(wholeRequests, 1, reason: fault);
+      expect(result.turns.transcript.map((line) => line.text), [
+        pair['guest'],
+        pair['host'],
+        pair['guest'],
+        pair['host'],
+      ], reason: fault);
+    });
+  }
 }
