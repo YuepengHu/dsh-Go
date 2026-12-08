@@ -367,6 +367,39 @@ void main() {
         ? 'Requires enforced POSIX permissions' : false);
   }
 
+  for (final side in ['host', 'screen']) {
+    testWidgets('a cold owner retries a damaged $side journal after its local reader closes', (tester) async {
+      final dir = Directory.systemTemp.createTempSync('local-journal-reader-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final path = '${dir.path}/archive.sqlite';
+      final journal = File('$path.$side-usage.sqlite');
+      final original = List.filled(1024, 0x51);
+      journal.writeAsBytesSync(original);
+      final peer = sqlite3.open(journal.path, mode: OpenMode.readOnly);
+      var peerClosed = false;
+      final cold = _Fixture(path: path);
+      final owner = cold.owner;
+      try {
+        expect(journal.existsSync(), isTrue);
+        expect(cold.store.hasPendingHostChatUsage, isTrue);
+        await tester.pump(const Duration(seconds: 1));
+        expect(journal.existsSync(), isTrue);
+        peer.close();
+        peerClosed = true;
+        await tester.pump(const Duration(seconds: 15));
+        expect(journal.existsSync(), isFalse);
+        expect(cold.store.hasPendingHostChatUsage, isFalse);
+        final saved = dir.listSync().whereType<File>().where((file) =>
+            file.uri.pathSegments.last.startsWith('${journal.uri.pathSegments.last}.unreadable-'));
+        expect(saved.single.readAsBytesSync(), original);
+      } finally {
+        if (!peerClosed) peer.close();
+        owner.dispose();
+        await cold.store.closed.future;
+      }
+    }, skip: !Platform.isLinux);
+  }
+
   test('a cold owner with a damaged Host journal still settles a new delivery', () async {
     final dir = Directory.systemTemp.createTempSync('damaged-cold-host-usage-');
     addTearDown(() => dir.deleteSync(recursive: true));
