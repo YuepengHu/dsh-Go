@@ -75,6 +75,7 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
   late final WebViewGuard _guard = WebViewGuard(onGone: _onGone);
   double _height = 48;
   bool _gone = false;
+  int _generation = 0;
   (String, bool, bool, bool, int, String?)? _loaded;
 
   /// Its turn to load came ([_IslandQueue]).
@@ -171,12 +172,14 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
     _turn = false;
     _pageLoaded = false;
     _loaded = key;
+    final generation = ++_generation;
     final document = tavernIslandDocument(
       widget.html,
       text: text,
       accent: accent,
       fontSize: theme.textTheme.bodyLarge?.fontSize ?? 15,
       nonce: _nonce(),
+      page: generation,
       noScripts: noScripts,
       offline: offline,
       libraries: _libraries,
@@ -206,9 +209,9 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
           ),
         ].map((f) => f.catchError((_) {})),
       );
-      if (!mounted || controller != _controller) return;
+      if (!mounted || controller != _controller || generation != _generation) return;
       await _guard.attach(controller, dark: dark, textZoom: textZoom).catchError((_) {});
-      if (!mounted || controller != _controller) return;
+      if (!mounted || controller != _controller || generation != _generation) return;
       _darkSent = dark;
       _syncDark();
       await controller.loadHtmlString(document, baseUrl: tavernFrameBaseUrl).catchError((_) {});
@@ -230,6 +233,14 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
       }
       if (data is! Map) return;
       switch (data['type']) {
+        case 'height':
+          final h = data['height'];
+          if (data['page'] != _generation || h is! num || !h.isFinite) return;
+          if (!_live) {
+            _live = true;
+            if (_untold) _tell();
+          }
+          _resize(h.toDouble());
         case 'toast':
           final messenger = ScaffoldMessenger.maybeOf(context);
           if (messenger != null) _toasts.show(messenger, data);
@@ -241,24 +252,27 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
       }
       return;
     }
+    // Older cards may set their height without identifying the document.
     final h = double.tryParse(message);
-    if (h == null) return;
-    if (!_live) {
-      _live = true;
-      if (_untold) _tell();
-    }
+    if (h != null && h.isFinite) _resize(h);
+  }
+
+  void _resize(double h) {
     final height = h.clamp(TavernHtmlIsland.minHeight, TavernHtmlIsland.maxHeight).toDouble();
     if ((height - _height).abs() >= 1) setState(() => _height = height);
   }
 
   /// Tells the page the story as it is now.
   void _tell() {
+    if (_loaded?.$6 != _storyKey) return;
     _untold = false;
     final story = _story;
     final controller = _controller;
     if (story == null || controller == null) return;
     unawaited(
-      controller.runJavaScript('window.dshStoryUpdate&&dshStoryUpdate(${jsonEncode(story)});').catchError((_) {}),
+      controller.runJavaScript(
+        'window.dshIslandPage===$_generation&&window.dshStoryUpdate&&dshStoryUpdate(${jsonEncode(story)});',
+      ).catchError((_) {}),
     );
   }
 

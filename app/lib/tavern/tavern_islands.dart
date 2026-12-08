@@ -267,6 +267,7 @@ String tavernIslandDocument(
   required Color accent,
   required double fontSize,
   required String nonce,
+  int page = 0,
   bool noScripts = false,
   bool offline = false,
   List<String> libraries = const [],
@@ -279,7 +280,7 @@ String tavernIslandDocument(
       : [
           for (final code in libraries) '<script nonce="$nonce">${code.replaceAll('</script', r'<\/script')}</script>',
           if (story != null)
-            '<script nonce="$nonce">var dshStory=${jsonEncode(story).replaceAll('<', r'\u003c')};$_storyJs</script>',
+            '<script nonce="$nonce">window.dshIslandPage=$page;var dshStory=${jsonEncode(story).replaceAll('<', r'\u003c')};$_storyJs</script>',
         ].join('\n');
   final policy = noScripts || offline
       ? [
@@ -314,10 +315,10 @@ $html
 </div>
 <script nonce="$nonce">
 (function(){
-  var last=0;
+  var last=null;
   function report(){
     var h=Math.ceil(document.getElementById('dsh-island').getBoundingClientRect().height);
-    if(h!==last&&window.TavernIsland){last=h;TavernIsland.postMessage(String(h));}
+    if(h!==last&&window.TavernIsland){last=h;TavernIsland.postMessage(JSON.stringify({type:'height',page:$page,height:h}));}
   }
   if(window.ResizeObserver){new ResizeObserver(report).observe(document.getElementById('dsh-island'));}
   window.addEventListener('load',report);
