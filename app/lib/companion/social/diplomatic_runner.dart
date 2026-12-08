@@ -154,7 +154,7 @@ String _line(Object? value, int limit) {
   if (value is! String) throw const FormatException();
   final text = socialOutput(value).trim();
   if (text.isEmpty || _lineBreak.hasMatch(text) || _metaVoice.hasMatch(text)) throw const FormatException();
-  return socialClip(text, limit);
+  return socialVisibleField(text, limit);
 }
 
 final _lineBreak = RegExp(r'[\r\n\u0085\u2028\u2029]');
@@ -187,7 +187,7 @@ String _report(Object? value, int min, int max, bool english) {
   final sentences = <String>[];
   for (final item in value) {
     if (item is! String) throw const FormatException();
-    final sentence = socialOutput(item).trim();
+    final sentence = socialVisibleField(socialOutput(item).trim());
     final ends = _sentenceEnds(sentence);
     if (_lineBreak.hasMatch(sentence) ||
         _metaVoice.hasMatch(sentence) ||
