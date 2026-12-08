@@ -1,4 +1,4 @@
-# 伙伴小屋邻里协议 v1
+# 伙伴小屋邻里协议
 
 App 连接 `https://go.chimneys.ai`。名片是公开数据，信箱存放加密帧，在线人数使用按日更换的匿名设备码。新增接口的数字时间字段使用 Unix 毫秒，认领沿用原有的 ISO 8601 claimedAt 字符串，日期以 UTC+8 为界。
 
@@ -16,7 +16,7 @@ App 连接 `https://go.chimneys.ai`。名片是公开数据，信箱存放加密
 | POST /fish/mail/ack | 本鱼签名 | `{"ids":["…"]}`。ACK 请求体至多 4 MiB。删除列出的帧，已经删除的 ID 可用新签名再次确认 |
 | POST /api/ocean/v1/pulse | 匿名 | 空正文。返回 `{"online":n,"today":n,"at":ms}` |
 | GET /api/ocean/v1/pulse | 公开 | 同样的计数，`public, max-age=15` |
-| POST /api/island/claim | GitHub Bearer | 已有认领协议。配置密钥时向原回包加入 `workerSignature`，同一账户可重领补签 |
+| POST /api/island/claim | GitHub Bearer | JSON 正文含 `fishId`，返回中带相同 fishId。配置密钥时加入绑定该身份的 `workerSignature`，同一 GitHub 账号可重领补签 |
 | GET /api/island/v1/attest-key | 公开 | `{"keyId":"island-v1","publicKey":"…"}`，未配置时 404 |
 | GET、HEAD /f | 公开 | 双语落地页，浏览器用 URL 片段拼接 App 链接 |
 
@@ -38,22 +38,47 @@ dsh.fish.req.v1
 
 名片 schema 为 `dsh.fish.card.v2`。完整字段示例在 `services/share-worker/test/fixtures/fish-card/valid.json`。自签名只移除最外层 `signature`；排序和序列化覆盖余下所有字段，包括嵌套的证明。对象键按 UTF-16 码元排序，数组保序，字符串按 JSON 转义，不归一化 Unicode，不加空白。跨语言输入使用双方都能精确表示的整数，夹具给出上下界。签名覆盖规范 JSON 的 UTF-8 字节。请求头的签名则始终散列实际发送的正文。
 
-完整名片连同最外层 `signature` 一起规范编码成 UTF-8 后，最多为 8,192 字节。8,192 字节可存，8,193 字节返回 413 `too_large`。PUT 的原始正文最多 16,384 字节。缩进、空白和等价的 JSON 转义都计入这个上限，16,385 字节起返回 413 `too_large`。请求签名取发送原始字节的摘要，名片自签名按上一段计算。无法规范编码的输入（含嵌套过深）返回 400 `bad_request`。客户端应给每个对象使用唯一的字段名，以十进制整数书写数值。按 Unicode 码点计算，fishName、ownerAlias 各至多 24，publicPersona 至多 60，greetingLine 至多 30；tags 至多 3 项，每项至多 12。updatedAtMs 参与签名。whaleIsland 可省略或为 null。存在时需要 serialNo、githubId、handle、dna、dnaHash、workerSignature。Worker 验证名片自签与 fishId。App 独立检查岛屿证明和 DNA 的 canonicalSpec。证明覆盖以下四行的 UTF-8，无结尾换行。
+完整名片连同最外层 `signature` 一起规范编码成 UTF-8 后，最多为 8,192 字节。8,192 字节可存，8,193 字节返回 413 `too_large`。PUT 的原始正文最多 16,384 字节。缩进、空白和等价的 JSON 转义都计入这个上限，16,385 字节起返回 413 `too_large`。请求签名取发送原始字节的摘要，名片自签名按上一段计算。无法规范编码的输入（含嵌套过深）返回 400 `bad_request`。客户端应给每个对象使用唯一的字段名，以十进制整数书写数值。按 Unicode 码点计算，fishName、ownerAlias 各至多 24，publicPersona 至多 60，greetingLine 至多 30；tags 至多 3 项，每项至多 12。updatedAtMs 参与签名。whaleIsland 可省略或为 null。存在时需要 serialNo、githubId、handle、dna、dnaHash、workerSignature。Worker 验证名片自签与 fishId。App 独立检查岛屿证明和 DNA 的 canonicalSpec。岛屿证明采用 v2，覆盖以下五行的 UTF-8，无结尾换行。
 
 ```text
-dsh.island.v1
+dsh.island.v2
 {serialNo}
 {githubId}
 {dnaHash}
+{fishId}
 ```
 
-App 用发行时固定的公钥验证。handle 及伙伴展示名不在岛屿签章内。DNA 哈希沿用 WhaleIslandDna 对固定顺序性状串的 SHA-256。端点可用于核对部署是否配对了预期公钥。
+App 用发行时固定的公钥，以及承载此证明的名片自己的 fishId 验证。其他 fishId 的证明验签失败，App 将该名片按没有鲸屿处理，继续接收名片其余信息。岛屿证明信任 serialNo、githubId、dnaHash 和 fishId 这四个值。handle 与伙伴展示名由外层名片自签覆盖。DNA 哈希沿用 WhaleIslandDna 对固定顺序性状串的 SHA-256。v1 证明停止使用。
+
+认领正文的 fishId 必须是 20 位小写十六进制。Worker 用 Bearer 中的 GitHub token 确认 GitHub 身份与 star 状态，再为这次请求的 fishId 签署。举例的请求如下。
+
+```http
+POST /api/island/claim
+Authorization: Bearer <GitHub token>
+Content-Type: application/json
+
+{"fishId":"0123456789abcdef0123"}
+```
+
+同一 GitHub 数字 ID 更换 fishId 后再次认领，响应绑定新的 fishId，序号、原 DNA、dnaHash 和 claimedAt 保留。没有配置密钥时响应仍含 fishId，并省略 workerSignature。公钥端点的 URL 和 keyId 沿用表中值，keyId 标识配置的公钥。App 发版前通过该端点核对实际公钥。
 
 ### 信箱、绑定和隐身
 
-每个 fishId 有独立的 64 KiB 信箱，按原始密文字节累计。返回 JSON 的 base64url 膨胀不计入容量。七天从服务端收帧时间算起；达到截止时间的帧在读、写和 alarm 清理中移除。拉取不会消费帧，处理方应在本地持久化业务结果后用 ack 确认。预期重复读取时以帧 ID 去重。
+每个 fishId 有独立的 64 KiB 信箱，按原始密文字节累计。一个来源在同一收件箱中尚未确认且未到期的密文最多为 8 帧、16 KiB。来源按 clientKey 的 IPv4 地址或 IPv6 /64 分组，在入口散列后记账。达到任一来源限额后继续增加占用返回 429 `mailbox_full`，其他来源仍能使用全箱剩余空间。ack 和七天过期会释放对应来源的帧数与字节。旧数据中缺少来源归属的帧计入全箱容量，新投递按来源记账。返回 JSON 的 base64url 膨胀不计入容量。七天从服务端收帧时间算起；达到截止时间的帧在读、写和 alarm 清理中移除。拉取不会消费帧，处理方应在本地持久化业务结果后用 ack 确认。预期重复读取时以帧 ID 去重。
 
-端到端载荷由 App 生成。使用仓库 dsh_remote 的 Noise_IK_25519_ChaChaPoly_SHA256 第一条握手消息；prologue 为 `dsh.fish.mail.v1\n{接收方 fishId}`。明文含 v、kind、from、at、body。接收方核对 from 名片自签、身份派生和握手解出的发送方静态 X25519 公钥。pair 的 body 含一次性 token，pair_ok 回执，card 的 body 为空，postcard 的 body 携带本次手账和礼物。投递成功表示 Worker 接收密文，结契确认通过对方回送 pair_ok 表达。
+端到端载荷由 App 生成。使用仓库 dsh_remote 的 Noise_IK_25519_ChaChaPoly_SHA256 第一条握手消息；prologue 为 `dsh.fish.mail.v1\n{接收方 fishId}`。明文含 v、kind、from、at、body。接收方核对 from 名片自签、身份派生和握手解出的发送方静态 X25519 公钥。各类 body 如下。
+
+| kind | body | 接收方处理 |
+| --- | --- | --- |
+| pair | `{"token":"…"}` | 邀请方检查邀请 token 的有效期和使用状态 |
+| pair_ok | `{"token":"…"}` | 扫码方核对已认证的发件身份和正在等待的同一 token，成功后升为邻居 |
+| pair_no | `{"token":"…","reason":"expired"}` | reason 可为 expired、used 或 invalid，扫码方记录对应拒绝原因 |
+| card | `{}` | 新名片在 from 字段 |
+| postcard | 本次手账与礼物字段 | reportForHostOwner、guestGift、hostGift、transcript、at、id |
+
+POST 成功后，扫码方保留“等回应”记录。邀请方接受时回带同一个 token 的 pair_ok。邀请已过期、已经使用或无效时回 pair_no。收到已认证的 pair_no 后停止等待，界面保留 inviteExpired、inviteUsed 或 inviteInvalid 的原因，待用户看过后清理。24 小时没有回应时自动删除等回应记录。等回应期间再次扫描同一个人的新邀请，用新 token 替换旧 token。只有已认证且与当前 token 匹配的 pair_ok 才建立邻居关系。
+
+App 的 CompanionSocialState.pendingPairs 使用 List<SocialPendingPair>，每项含 card、sentAt、refused（SocialFailure?）。acceptInvite 返回 Future<SocialPendingPair?>，dismissPendingPair(fishId) 清理用户已看过的记录。邀请面板打开时由界面每 5 秒调用一次 sync。
 
 结契链接形如 `https://go.chimneys.ai/f#v1.{fishId}.{X25519公钥}.{Ed25519公钥}.{token}`。token 是随机 16 字节，App 管理 30 分钟有效期及一次性消费。浏览器收到的 HTML 对所有邀请相同，页面只把片段交给 `dshgo://go.chimneys.ai/f#…`，下载地址是 `/download`。
 
@@ -69,6 +94,7 @@ online 计入从当前快照时间向前 5 分钟（含边界）出现过的本�
 | 认领 | UPLOAD_BURST 42001，5 次/60 秒 | 每地点，每地址分组，认领独立前缀 |
 | 投信短时 | FISH_MAIL_LIMIT 42005，20 次/60 秒 | 每地点，每地址分组 |
 | 投信一小时 | FishMailQuota，滚动 128 封或 256 KiB | 按地址分组跨收件箱、跨地点统一记账 |
+| 单来源在单收件箱的未确认存量 | 8 帧且至多 16 KiB | 同一 IPv4 或 IPv6 /64 分组，ack 或过期即释放 |
 
 小时额度按通过大小校验且获准的尝试计，满箱投递也占用预算；无效或超长帧不进入小时账本。短时绑定沿用现有限流器的故障时放行规则，小时账本不可达时投递失败。
 
@@ -79,7 +105,8 @@ online 计入从当前快照时间向前 5 分钟（含边界）出现过的本�
 | 401 | stale_request | 校准客户端时间，重新签名 |
 | 404 | not_found | 名片不存在或已隐身；也用于不存在的接口/公钥 |
 | 413 | too_large | 缩小帧、名片或超长请求 |
-| 413 | mailbox_full | 等收件方确认或等帧过期后重试 |
+| 413 | mailbox_full | 全箱达到 64 KiB，等收件方确认或过期 |
+| 429 | mailbox_full | 本来源在此箱达到 8 帧或 16 KiB，等确认或过期 |
 | 429 | rate_limited | 延后重试 |
 
 应用还需区分 HTTP 5xx 与“名片不存在”。基础设施或绑定故障可导致 5xx；这类响应不能作为删除或确认成功的依据。原有认领接口保持其既有认证和注册表错误语义。
