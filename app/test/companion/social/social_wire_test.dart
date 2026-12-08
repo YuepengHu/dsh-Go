@@ -205,17 +205,6 @@ void main() {
     expect(usage.receipts.single.counts, isEmpty);
   });
 
-  test('a complete-looking JSON body without message_stop remains partial', () async {
-    final usage = _Usage();
-    final phone = _phone(usage, (_) async => _response(_dialogue, 17, stopped: false));
-    await expectLater(
-      phone.read(visitRunnerProvider).run(guest: _guest, host: _host, gift: VisitGift.tea),
-      _failure(SocialFailure.offline),
-    );
-    expect(usage.receipts.single.partial, isTrue);
-    expect(usage.receipts.single.counts, {'inputTokens': 17});
-  });
-
   test('gift line breaks fold before the closing scene without repeating the dialogue', () async {
     final calls = <List<int>>[];
     final failures = <SocialFailure>[];
@@ -270,6 +259,17 @@ void main() {
     }
     expect(calls, List.filled(4, [1800, 1000]));
     expect(failures, isEmpty);
+  });
+
+  test('a complete-looking JSON body without message_stop remains partial', () async {
+    final usage = _Usage();
+    final phone = _phone(usage, (_) async => _response(_dialogue, 17, stopped: false));
+    await expectLater(
+      phone.read(visitRunnerProvider).run(guest: _guest, host: _host, gift: VisitGift.tea),
+      _failure(SocialFailure.offline),
+    );
+    expect(usage.receipts.single.partial, isTrue);
+    expect(usage.receipts.single.counts, {'inputTokens': 17});
   });
 
   test('two trips finishing in reverse order keep both transcripts and all four receipts', () async {

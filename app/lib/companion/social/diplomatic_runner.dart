@@ -96,10 +96,7 @@ Return only {"guestGift":"…","hostGift":"…","rounds":[{"guest":"…","host":
         final rounds = <Map<String, String>>[];
         for (final row in rows.take(4)) {
           if (row is! Map) throw const FormatException();
-          rounds.add({
-            'guest': _line(row['guest'], 120, foldBreaks: true),
-            'host': _line(row['host'], 120, foldBreaks: true),
-          });
+          rounds.add({'guest': _line(row['guest'], 120), 'host': _line(row['host'], 120)});
         }
         return (
           rounds: rounds,
@@ -178,11 +175,10 @@ String _envelope(Object data) {
   return '<untrusted_peer_fish nonce="$nonce">${_data(data)}</untrusted_peer_fish>';
 }
 
-String _line(Object? value, int? limit, {bool foldBreaks = false, bool allowEmpty = false}) {
+String _line(Object? value, int? limit, {bool allowEmpty = false}) {
   if (value is! String) throw const FormatException();
   var text = socialOutput(value).trim();
   if (_lineBreak.hasMatch(text)) {
-    if (!foldBreaks) throw const FormatException();
     text = socialOutput(text.replaceAll(_lineBreak, ' '));
   }
   final shown = socialWrittenField(text, limit);
@@ -201,9 +197,6 @@ final _metaVoice = RegExp(
 
 String _report(Object? value, int max, bool english) {
   if (value is! List || value.isEmpty) throw const FormatException();
-  final items = value
-      .take(max)
-      .map((item) => _line(item, null, foldBreaks: true, allowEmpty: true))
-      .where((s) => s.isNotEmpty);
+  final items = value.take(max).map((item) => _line(item, null, allowEmpty: true)).where((s) => s.isNotEmpty);
   return _line(items.join(english ? ' ' : ''), null);
 }
