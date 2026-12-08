@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:dsh_app/tavern/tavern_bookmarks.dart';
 import 'package:dsh_app/tavern/tavern_jump.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
+import 'package:dsh_app/ui/tavern/tavern_bookmarks_page.dart';
 import 'package:dsh_app/ui/tavern/tavern_chat_page.dart';
 import 'package:dsh_app/ui/tavern/tavern_search_page.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
@@ -69,10 +71,10 @@ Future<void> _type(WidgetTester tester, String text) async {
 }
 
 void main() {
-  for (final order in ['first then last', 'last then first', 'retry the same hit', 'read another hit', 'leave search']) {
+  for (final order in ['first then last', 'last then first', 'retry the same hit', 'read another hit', 'leave search', 'open a bookmark']) {
     testWidgets('two confirmed search hits open the last choice: $order', (tester) async {
       final tavern = _PendingChoices();
-      final (chat, first, last, detail) = (await tester.runAsync(() async {
+      final (chat, first, last, detail, bookmark) = (await tester.runAsync(() async {
         final chat = await tavern.createChat('sample-innkeeper');
         await tavern.send(chat, 'search target question').drain<void>();
         final initial = await tavern.path(chat);
@@ -82,7 +84,9 @@ void main() {
         await tavern.regenerate(chat, first).drain<void>();
         final last = (await tavern.path(chat)).last.nodeId;
         await tavern.edit(chat, last, 'search target B');
-        return (chat, first, last, detail);
+        if (order == 'open a bookmark') await tavern.regenerate(chat, last).drain<void>();
+        final bookmark = (await tavern.path(chat)).last;
+        return (chat, first, last, detail, bookmark);
       }))!;
       expect(first, isNot(last));
       const home = SizedBox(key: ValueKey('lobby'));
@@ -118,21 +122,33 @@ void main() {
       const go = ValueKey('tavern-chat-search-go');
       final covered = order == 'read another hit';
       final back = order == 'leave search';
+      final openBookmark = order == 'open a bookmark';
       if (covered) {
         await tester.tap(find.byKey(ValueKey('tavern-chat-search-hit-$detail')));
         await tester.pumpAndSettle();
         expect(find.byKey(go), findsOneWidget);
       }
-      if (back) {
+      if (back || openBookmark) {
         navigator.pop();
         await tester.pumpAndSettle();
       }
-      final finish = order == 'last then first' ? [target, first] : [first, target];
+      if (openBookmark) {
+        await container.read(tavernBookmarksProvider(chat).notifier).toggle(bookmark);
+        tavern.gates[bookmark.nodeId] = Completer<void>();
+        unawaited(navigator.push(TavernBookmarksPage.route(chat)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(ValueKey('tavern-bookmark-${bookmark.nodeId}')));
+        await tester.pumpAndSettle();
+      }
+      final finish = openBookmark
+          ? [first, bookmark.nodeId, target]
+          : order == 'last then first' ? [target, first] : [first, target];
       for (final node in finish.toSet()) {
         tavern.gates[node]!.complete();
         await tester.pumpAndSettle();
       }
-      expect(jumps, covered || back ? isEmpty : [target]);
+      final expected = openBookmark ? bookmark.nodeId : target;
+      expect(jumps, covered || back ? isEmpty : [expected]);
       if (covered) {
         expect(find.byKey(go), findsOneWidget);
         navigator.pop();
@@ -141,7 +157,7 @@ void main() {
       } else {
         expect(chatRoute.isCurrent, isTrue);
       }
-      expect((await tavern.path(chat)).last.nodeId, target);
+      expect((await tavern.path(chat)).last.nodeId, expected);
     });
   }
 
