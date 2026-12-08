@@ -125,6 +125,25 @@ void main() {
     }
   });
 
+  test('the final redaction pass cannot turn a full report into a partial one', () async {
+    final inputs = <String>[];
+    final runner = DiplomaticRunner(
+      _script([
+        _first,
+        {
+          ..._last,
+          'reportForGuestOwner': ['松针茶换线轴书签，${'a' * 1100}。', '${'b' * 1100}。', '我到家了。'],
+        },
+      ], inputs),
+      () => 'zh',
+    );
+    await expectLater(
+      runner.run(guest: _guest, host: _host, gift: VisitGift.tea),
+      throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.noModel)),
+    );
+    expect(inputs, hasLength(2));
+  });
+
   test('an English empty-handed visit has a return gift and reads as separate sentences', () async {
     final inputs = <String>[];
     final runner = DiplomaticRunner(

@@ -166,5 +166,10 @@ String _report(Object? value, int min, int max, bool english) {
     }
     sentences.add(sentence);
   }
-  return socialOutput(sentences.join(english ? ' ' : ''));
+  final report = socialOutput(sentences.join(english ? ' ' : ''));
+  final endings = _sentenceEnds(report);
+  if (endings.length != sentences.length || !_closing.hasMatch(report.substring(endings.last.end))) {
+    throw const FormatException();
+  }
+  return report;
 }
