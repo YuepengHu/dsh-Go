@@ -680,15 +680,36 @@ void main() {
     expect(store.requests().singleWhere((row) => row['id'] == next)['raw_usage'], usage);
   });
 
-  for (final pendingOriginal in [false, true]) {
-    test('usage recovery after a damaged write only holds chat for an earlier original (pending: $pendingOriginal)', () {
+  for (final variant in ['no originals', 'pending', 'empty damaged index', 'pending damaged index', 'invalid receipt']) {
+    test('usage recovery after a damaged write only holds chat for an earlier original ($variant)', () {
       final older = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
           inputTokens: 4, outputTokens: 3)!;
       store.markRequestUncertain(older);
       const usage = {'terminal': 'complete', 'input_tokens': 4};
       expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: older, provider: 'local',
           model: 'model', usage: usage, observedSentAtMs: now), isTrue);
-      if (pendingOriginal) deferScreen('screen::earlier');
+      final pendingOriginal = variant.startsWith('pending');
+      final path = '${store.databasePath}.screen-usage.sqlite';
+      if (variant != 'no originals') {
+        deferScreen('screen::earlier');
+        final side = sqlite3.open(path);
+        if (variant == 'empty damaged index') side.execute('DELETE FROM shown_screen_lines');
+        if (variant == 'invalid receipt') side.execute("UPDATE shown_screen_lines SET checksum='invalid'");
+        side.close();
+      }
+      if (variant.endsWith('damaged index')) {
+        const index = 'sqlite_autoindex_shown_screen_lines_1';
+        damageUsagePage(path, index);
+        final probe = sqlite3.open(path, mode: OpenMode.readOnly);
+        try {
+          expect(probe.select('SELECT source_id FROM shown_screen_lines NOT INDEXED'), hasLength(pendingOriginal ? 1 : 0));
+          expect(() => probe.select('SELECT source_id FROM shown_screen_lines INDEXED BY $index WHERE archive_id=?',
+              [store.archiveId]), throwsA(isA<SqliteException>()
+              .having((e) => e.resultCode, 'damaged original index', SqlError.SQLITE_CORRUPT)));
+        } finally {
+          probe.close();
+        }
+      }
       final next = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
           inputTokens: 4, outputTokens: 3)!;
       store.markRequestSent(next);
@@ -697,7 +718,7 @@ void main() {
           'WHEN NEW.raw_usage IS NOT NULL BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
       final pages = database.select('PRAGMA page_count').single.values.single as int;
       database.execute('PRAGMA max_page_count=${pages + 16}');
-      damageUsagePage('${store.databasePath}.screen-usage.sqlite', 'receipts');
+      damageUsagePage(path, 'receipts');
       expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: next, provider: 'local',
           model: 'model', usage: usage), isFalse);
       expect(store.requests().singleWhere((row) => row['id'] == older)['sent_at_ms'], isNull);
