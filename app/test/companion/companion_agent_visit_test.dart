@@ -2516,8 +2516,11 @@ void main() {
     ('usage', 'keep'), ('reply', 'keep'), ('both', 'keep'),
     ('both', 'correct'), ('both', 'delete'), ('both and journal', 'keep'),
     ('both and journal', 'recover both'), ('both and journal', 'recover journal'), ('both and journal', 'recover archive'),
+    ('read-only and journal', 'recover archive'), ('read-only and journal', 'recover journal'),
   ]) {
-    test('a displayed chat reopens after the archive fills ($pressure, $sourceChange)', () async {
+    final readOnly = pressure == 'read-only and journal';
+    final status = readOnly ? 'becomes read-only' : 'fills';
+    test('a displayed chat reopens after the archive $status ($pressure, $sourceChange)', () async {
       final room = Directory.systemTemp.createTempSync('full-displayed-chat-');
       addTearDown(() => room.deleteSync(recursive: true));
       final path = '${room.path}/memory.sqlite';
@@ -2532,6 +2535,13 @@ void main() {
           memoryPath: path, beforeReply: (_) async {
         if (visit.requests.length > 1) return;
         final db = visit.database;
+        if (readOnly) {
+          db.execute('PRAGMA query_only=ON');
+          expect(() => db.execute('UPDATE memory_requests SET state=state'),
+              throwsA(isA<SqliteException>().having((e) => e.resultCode, 'code', SqlError.SQLITE_READONLY)));
+          lockedJournal = sqlite3.open('$path.screen-usage.sqlite')..execute('BEGIN EXCLUSIVE');
+          return;
+        }
         db.execute('CREATE TABLE pressure(data BLOB)');
         if (pressure != 'reply') {
           db.execute('CREATE TEMP TRIGGER full_usage BEFORE UPDATE OF raw_usage ON memory_requests '
@@ -2565,8 +2575,9 @@ void main() {
           lockedJournal?.close();
           lockedJournal = null;
         }
-        if (nextTurn || archiveOnly) visit.database.execute('PRAGMA max_page_count=20000');
-        if (archiveOnly) {
+        if (readOnly && archiveOnly) visit.database.execute('PRAGMA query_only=OFF');
+        if (!readOnly && (nextTurn || archiveOnly)) visit.database.execute('PRAGMA max_page_count=20000');
+        if (!readOnly && archiveOnly) {
           visit.database.execute('DROP TRIGGER full_usage');
           visit.database.execute('DROP TRIGGER full_reply');
         }
@@ -2577,6 +2588,19 @@ void main() {
           expect([settled['id'], settled['sent_at_ms'], settled['terminal'], settled['input_uncached'], settled['output_tokens']],
               [sent['id'], sent['sent_at_ms'], 'complete', 12, 8]);
           expect(settled['raw_usage'], isNotNull);
+        }
+        if (readOnly && !archiveOnly) {
+          // Inspect the original receipt before restoring write access to the main archive.
+          final side = sqlite3.open('$path.screen-usage.sqlite', mode: OpenMode.readOnly);
+          try {
+            final present = side.select("SELECT 1 FROM sqlite_schema WHERE name='completed_chat_replies'").isNotEmpty;
+            final words = present ? side.select('SELECT words FROM completed_chat_replies WHERE request_id=?',
+                [sent['id']]).map((row) => row['words']).toList() : [];
+            expect(words, [reply]);
+          } finally {
+            side.close();
+            visit.database.execute('PRAGMA query_only=OFF');
+          }
         }
         if (nextTurn) {
           await visit.attachment.submit('换个话题。');
