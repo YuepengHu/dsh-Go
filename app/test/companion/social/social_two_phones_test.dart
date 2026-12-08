@@ -29,6 +29,8 @@ class _Worker {
   final mail = <String, List<Map<String, Object?>>>{};
   int nextId = 0;
   DateTime now = DateTime(2026, 12, 9, 12);
+  Duration elapsed = Duration.zero;
+
   String? preserveNextAckFor;
   String? duplicateNextPostFor;
   String? loseNextPostResponseFor;
@@ -36,6 +38,11 @@ class _Worker {
   bool offlinePulse = false;
   WhaleIslandClaimResult? claim;
   final claimHeaders = <String?>[];
+
+  void advance(Duration interval) {
+    now = now.add(interval);
+    elapsed += interval;
+  }
 
   Future<http.Response> handle(http.Request req) async {
     http.Response json(Object? value, [int code = 200]) => http.Response.bytes(utf8.encode(jsonEncode(value)), code);
@@ -180,8 +187,8 @@ class _Phone {
       }),
       socialNowProvider.overrideWithValue(() => worker.now),
       socialPulseCadenceProvider.overrideWith((_) {
-        final start = worker.now;
-        return SocialPulseCadence(() => worker.now.difference(start));
+        final start = worker.elapsed;
+        return SocialPulseCadence(() => worker.elapsed - start);
       }),
       socialWaitProvider.overrideWithValue((duration) {
         waitStarted.complete(duration);
@@ -273,7 +280,7 @@ void main() {
     expect(delay, greaterThan(Duration.zero));
     expect(delay, lessThanOrEqualTo(const Duration(minutes: 1)));
     expect(departure.elapsed + delay, greaterThanOrEqualTo(const Duration(minutes: 1)));
-    worker.now = worker.now.add(delay);
+    worker.advance(delay);
     guest.finishWait.complete();
     await guest.until((s) => s.homecoming != null);
     expect(guest.state.postcards.single.report, '我回来啦。');
@@ -384,7 +391,7 @@ void main() {
   test('automatic daily visits skip an older hidden home and respect the next local day', () async {
     await pair();
     await host.actions.setHidden(true);
-    worker.now = worker.now.add(const Duration(minutes: 1));
+    worker.advance(const Duration(minutes: 1));
     final other = _Phone(worker, '小螺');
     addTearDown(other.dispose);
     await other.publish();
@@ -396,13 +403,13 @@ void main() {
     expect(guest.state.outing?.neighbor.card.fishId, other.id);
     expect(guest.runner.calls.single.note, isNull);
     final delay = await guest.waitStarted.future;
-    worker.now = worker.now.add(delay);
+    worker.advance(delay);
     guest.finishWait.complete();
     await guest.until((s) => s.homecoming != null);
     await guest.actions.sync();
     expect(guest.runner.calls, hasLength(1));
     await host.actions.setHidden(false);
-    worker.now = worker.now.add(const Duration(days: 1));
+    worker.advance(const Duration(days: 1));
     guest.waitStarted = Completer();
     guest.finishWait = Completer();
     await guest.actions.sync();
@@ -416,7 +423,7 @@ void main() {
   test('the issuer spends no token delivered at the thirty-minute expiry boundary', () async {
     final invite = await host.actions.createInvite();
     await guest.actions.acceptInvite(invite.link.toString());
-    worker.now = invite.expiresAt;
+    worker.advance(invite.expiresAt.difference(worker.now));
     await host.actions.sync();
     expect(host.state.neighbors, isEmpty);
     expect(worker.mail[host.id], isEmpty);
@@ -494,13 +501,13 @@ void main() {
     worker.offlinePulse = false;
     guest.restart();
     await guest.actions.sync();
-    worker.now = worker.now.add(const Duration(seconds: 179));
+    worker.advance(const Duration(seconds: 179));
     expect((await openRoom())?.online, 2);
-    worker.now = worker.now.add(const Duration(seconds: 1));
+    worker.advance(const Duration(seconds: 1));
     expect((await openRoom())?.today, 2);
     expect(worker.pulseMethods, ['POST', 'GET', 'POST']);
 
-    worker.now = worker.now.add(const Duration(minutes: 5));
+    worker.advance(const Duration(minutes: 5));
     await guest.actions.setSharePulse(false);
     expect(await openRoom(), isNull);
     await guest.actions.setHidden(true);
@@ -510,6 +517,15 @@ void main() {
     await guest.actions.setHidden(false);
     expect((await openRoom())?.online, 2);
     expect(worker.pulseMethods, ['POST', 'GET', 'POST', 'POST']);
+
+    // The room was closed by openRoom(). The date jumps six hours while one
+    // real second passes. Wall-only admission would grant an immediate POST.
+    worker.now = worker.now.add(const Duration(hours: 6));
+    worker.elapsed += const Duration(seconds: 1);
+    expect((await openRoom())?.online, 2);
+    worker.advance(const Duration(seconds: 179));
+    expect((await openRoom())?.online, 2);
+    expect(worker.pulseMethods, ['POST', 'GET', 'POST', 'POST', 'GET', 'POST']);
   });
 
   test('leaving foreground clears a watched pulse; closing the room cancels its next refresh', () async {
@@ -526,7 +542,7 @@ void main() {
     } finally {
       sub.close();
       await guest.container.pump();
-      worker.now = worker.now.add(const Duration(minutes: 5));
+      worker.advance(const Duration(minutes: 5));
       binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     }
     await guest.actions.sync();
