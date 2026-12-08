@@ -155,4 +155,16 @@ class SafDocumentStreamTest {
         assertEquals(0x1ed, handle.mode)
         stream.close()
     }
+
+    @Test fun aWriteOnlyHeaderCanBeRecognizedFromTheBytesJustWritten() {
+        val state = SafShareState()
+        maintenance(state, true)
+        for (header in listOf(byteArrayOf(0x7f, 0x45, 0x4c, 0x46), "#!".toByteArray())) {
+            val handle = MemoryHandle().apply { readablePrefix = false; mode = 0x80 }
+            val stream = stream(state, handle, SafOpenMode.WRITE, "/usr/bin/tool", scope = SafScope.ROOTFS)
+            assertEquals(header.size, stream.write(0, header.size, header))
+            assertEquals(0x1ed, handle.mode)
+            stream.close()
+        }
+    }
 }
