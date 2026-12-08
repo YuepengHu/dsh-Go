@@ -1556,7 +1556,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   void _renamedTo(String name) {
     if (!mounted || !_stageReady) return;
     final l10n = context.l10n;
-    _remember('renamed', '对方刚给你起了新名字「$name」');
+    const renamed = '对方刚给你起了新名字';
+    final detail = '$renamed「$name」';
+    _remember('renamed', detail.runes.length <= 160 ? detail : renamed);
     _stage.command('emotion', {'name': 'happy', 'hold': 3200});
     _stage.command('action', {'name': 'hop'});
     _say(l10n.companionRenamed(name));
@@ -2408,7 +2410,7 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
         _showBubble(error, hold: const Duration(seconds: 6), error: true, clearTasks: false);
       } else if (reply.words.isNotEmpty) {
         if (!_replyClearedWidget) {
-          _widgetUpdate(line: reply.words.length > 80 ? '${reply.words.substring(0, 79)}…' : reply.words);
+          _widgetUpdate(line: reply.words.length > 80 ? '${CharacterRange.at(reply.words, 79).stringBefore}…' : reply.words);
         }
         _bubbleTimer?.cancel();
         _bubbleTimer = Timer(Duration(milliseconds: 9000 + reply.words.length * 60), () {
