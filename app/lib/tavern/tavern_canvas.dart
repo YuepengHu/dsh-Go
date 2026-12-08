@@ -426,26 +426,53 @@ ${lowPower ? tavernCalmJs : ''}
     p.then(gone,gone);
     return p;
   }
-  var jumpNode=null,jumpRequest=0,jumpDelivery=0,jumpCount=0,jumpIndex=0,jumpMark=null,jumpY=0,jumpTimer=null;
+  var jumpNode=null,jumpRequest=0,jumpDelivery=0,jumpCount=0,jumpIndex=0,jumpMark=null,jumpY=null,jumpTimer=null;
+  function stopJumpFollow(){
+    if(jumpY!==null&&window.removeEventListener)window.removeEventListener('scroll',jumpScrolled);
+    jumpY=null;
+  }
+  function jumpScrolled(){
+    if(jumpY===null||window.scrollY===jumpY)return;
+    var end=Math.max(0,document.body.scrollHeight-window.innerHeight);
+    if(window.scrollY===Math.min(jumpY,end))jumpY=window.scrollY;
+    else stopJumpFollow();
+  }
+  function clearJumpMark(){
+    stopJumpFollow();
+    if(jumpMark)jumpMark.classList.remove('dsh-jump');
+    jumpMark=null;
+    clearTimeout(jumpTimer);jumpTimer=null;
+    if(window.removeEventListener)window.removeEventListener('pagehide',clearJumpMark);
+  }
   function placeJump(row){
     row.classList.remove('dsh-off');
     var rect=row.getBoundingClientRect();
     var top=Math.max(0,(window.innerHeight-rect.height)/2);
     var shift=rect.top-top;
     if(Math.abs(shift)>=0.5)window.scrollTo({top:window.scrollY+shift,behavior:'instant'});
+    if(jumpY===null&&window.addEventListener)window.addEventListener('scroll',jumpScrolled,{passive:true});
     jumpY=window.scrollY;
   }
   function showRequestedMessage(keep){
     if(jumpNode===null){
-      if(keep&&jumpMark&&jumpMark.parentNode===chat)placeJump(jumpMark);
+      if(!jumpMark)return;
+      if(jumpMark.parentNode!==chat){
+        var id=jumpMark.dataset.node;
+        jumpMark.classList.remove('dsh-jump');
+        jumpMark=Array.prototype.find.call(chat.children,function(row){return row.dataset.node===id;});
+        if(!jumpMark){clearJumpMark();return;}
+        jumpMark.classList.add('dsh-jump');
+      }
+      if(keep)placeJump(jumpMark);
       return;
     }
     var row=chat.children[jumpIndex];
     if(lastList.length!==jumpCount||!row||row.dataset.node!==jumpNode)return;
+    clearJumpMark();
+    jumpMark=row;row.classList.add('dsh-jump');
     placeJump(row);
-    if(jumpMark)jumpMark.classList.remove('dsh-jump');
-    clearTimeout(jumpTimer);jumpMark=row;row.classList.add('dsh-jump');
-    jumpTimer=setTimeout(function(){row.classList.remove('dsh-jump');jumpMark=null;},1600);
+    if(window.addEventListener)window.addEventListener('pagehide',clearJumpMark);
+    jumpTimer=setTimeout(clearJumpMark,1600);
     var node=jumpNode;jumpNode=null;
     post({type:'jumped',node:node,request:jumpRequest,delivery:jumpDelivery});
   }
@@ -453,11 +480,7 @@ ${lowPower ? tavernCalmJs : ''}
     showMessage:function(node,request,page,count,index,delivery){
       if(page!==$page||delivery<=jumpDelivery)return;
       jumpDelivery=delivery;jumpRequest=request;jumpNode=node;jumpCount=count;jumpIndex=index;
-      if(node===null){
-        clearTimeout(jumpTimer);
-        if(jumpMark)jumpMark.classList.remove('dsh-jump');
-        jumpMark=null;return;
-      }
+      if(node===null){clearJumpMark();return;}
       showRequestedMessage(false);
     },
     call:function(method,params){return track(call(method,params));},
@@ -470,7 +493,7 @@ ${lowPower ? tavernCalmJs : ''}
     },
     render:function(list){
       // Preserve a freshly selected row across a pending render while the reader stays there.
-      if(jumpMark&&window.scrollY!==jumpY)jumpY=null;
+      jumpScrolled();
       var keepJump=jumpMark&&jumpY!==null;
       var stay=nearBottom()||!chat.firstChild;
       if(stream){stream.remove();stream=null;}
