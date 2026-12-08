@@ -522,10 +522,13 @@ ${lowPower ? tavernCalmJs : ''}
     return vars[s.key]={target:s.target||{scope:'message'},version:null,value:m&&m.data?m.data:{},seq:0};
   }
   function getVariables(o){var e=kept(slot(o));return clone(e.pending!==undefined?e.pending:e.value);}
-  function replaceVariables(variables,o){
+  function replaceVariables(variables,o){return storeVariables(variables,o);}
+  function storeVariables(variables,o,checked,version){
     var e=kept(slot(o)),mine=++e.seq;
     e.pending=clone(variables)||{};
-    return call('replaceVariables',{target:e.target,value:variables}).then(function(r){
+    var params={target:checked||e.target,value:variables};
+    if(version!==undefined)params.expectedVersion=version;
+    return call('replaceVariables',params).then(function(r){
       e.value=r.value;e.version=r.version;
       if(e.seq===mine)e.pending=undefined;
       return clone(r.value);
@@ -636,9 +639,6 @@ ${lowPower ? tavernCalmJs : ''}
     if(!out.length)throw new TypeError('An empty variable path');
     return out;
   }
-  // The snapshot no longer proves what an explicit number refers to. Ask the
-  // engine once, preserving a negative selector; compare its ref and version
-  // on the write so a move or another change cannot overwrite a successor.
   function reloadNumber(o){
     if(loaded||pathRev===null||!o||o.type!=='message'||o.message_id===undefined)return null;
     var id=o.message_id==='latest'?-1:o.message_id;
@@ -646,33 +646,19 @@ ${lowPower ? tavernCalmJs : ''}
     return id;
   }
   function editNumber(id,edit){
-    var target={scope:'message',messageId:id};
-    return call('getVariables',{target:target}).then(function(read){
-      var ref=read.target&&read.target.messageRef;
-      if(!ref||typeof read.version!=='string')throw new Error('Message variables have no confirmed target or version');
-      return edit(clone(read.value),function(value){
-        var n=id<0?msgs.length+id:id,m=msgs[n];
-        if(!m||!sameRef(m.ref,ref)){n=msgs.findIndex(function(row){return sameRef(row.ref,ref);});m=msgs[n];}
-        // A moved selector may have read another physical floor in this
-        // snapshot. Publish only to the floor the engine actually confirmed.
-        if(!m||!sameRef(m.ref,ref))m=null;
-        var cell=m?kept(slot({type:'message',message_id:n})):null;
-        var last=m&&n===msgs.length-1?vars.message:null;
-        if(last&&!sameRef((last.target||{}).messageRef,ref))last=null;
-        var previous=m&&m.data,numberValue=cell&&cell.value,tailValue=last&&last.value;
-        var numberSeq=cell&&cell.seq,tailSeq=last&&last.seq;
-        return call('replaceVariables',{target:{scope:'message',messageId:id,messageRef:ref},value:value,
-          expectedVersion:read.version}).then(function(result){
-          function unchanged(e,before){return !e||e.value===before||e.version===read.version;}
-          if(m&&msgs[n]===m&&sameRef((result.target||{}).messageRef,ref)&&vars['message:'+n]===cell&&
-              (m.data===previous||cell.version===read.version)&&unchanged(cell,numberValue)&&
-              (!last||vars.message===last&&unchanged(last,tailValue))){
-            m.data=result.value;cell.value=result.value;cell.version=result.version;
-            if(cell.seq===numberSeq)cell.pending=undefined;
-            if(last){last.value=result.value;last.version=result.version;if(last.seq===tailSeq)last.pending=undefined;}
-          }
-          return clone(result.value);
-        });
+    var o={type:'message',message_id:id};
+    function selected(){return msgs[id<0?msgs.length+id:id];}
+    function changed(){var e=new Error('The selected message changed during its variable update');e.code='revisionConflict';return e;}
+    var reading=call('getVariables',{target:{scope:'message',messageId:id}});
+    return Promise.all([reading,dsh.scripts.ready()]).then(function(answers){
+      var read=answers[0],ref=read.target&&read.target.messageRef,row=selected();
+      if(!loaded||!ref||!row||!sameRef(row.ref,ref))throw changed();
+      var data=read.value,version=read.version;
+      if(typeof version!=='string')throw changed();
+      return edit(clone(data),function(value){
+        var current=selected();if(!loaded||!current||!sameRef(current.ref,ref))throw changed();
+        var target={scope:'message',messageId:id,messageRef:ref};
+        return storeVariables(value,o,target,version);
       });
     });
   }
@@ -680,9 +666,9 @@ ${lowPower ? tavernCalmJs : ''}
     return attempt(function(){
       var id=reloadNumber(o);
       if(id!==null)return editNumber(id,function(v,write){
-        var changed=updater(v);
+        var r=updater(v);
         function save(n){return write(n===undefined?v:n);}
-        return changed&&typeof changed.then==='function'?changed.then(save):save(changed);
+        return r&&typeof r.then==='function'?r.then(save):save(r);
       });
       var v=getVariables(o),r=updater(v);
       var keep=function(n){return replaceVariables(n===undefined?v:n,o);};
