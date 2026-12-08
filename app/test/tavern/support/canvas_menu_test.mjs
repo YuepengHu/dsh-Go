@@ -84,3 +84,11 @@ test('a tap or a scrolling finger leaves the menu closed', () => {
   finishTimers();
   assert.deepEqual(menus, []);
 });
+
+test('a move reporting another contact ends the press inside the row', () => {
+  const { a, touch, finishTimers, menus } = menu();
+  touch('touchstart', a, first);
+  touch('touchmove', a, first, second);
+  finishTimers();
+  assert.deepEqual(menus, []);
+});
