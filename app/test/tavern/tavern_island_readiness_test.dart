@@ -156,6 +156,13 @@ void main() {
   testWidgets('changing the HTML on a live island updates its story subscription', (tester) async {
     const plain = '<script>document.title = "ready";</script><p>eventEmit</p>';
     final html = ValueNotifier(plain);
+    Future<void> show(String value) async {
+      html.value = value;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+    }
+
     try {
       var reads = 0;
       await _mount(
@@ -169,14 +176,19 @@ void main() {
           builder: (_, value, _) => TavernHtmlIsland(html: value),
         ),
       );
+      final documents = platform.controllers.single.documents;
       expect(reads, 0);
-      html.value = '<script>eventMakeFirst("paint", () => {});</script>';
-      await tester.pumpAndSettle();
+      expect(documents.last, contains(plain));
+      expect(documents.last, isNot(contains('var dshStory=')));
+      const events = '<script>eventMakeFirst("paint", () => {});</script>';
+      await show(events);
       expect(reads, 1);
-      expect(_loadedStory(platform.controllers.single.documents.last)['messageId'], 2);
-      html.value = plain;
-      await tester.pumpAndSettle();
-      expect(platform.controllers.single.documents.last, isNot(contains('var dshStory=')));
+      expect(documents.last, contains(events));
+      expect(_loadedStory(documents.last)['messageId'], 2);
+      await show(plain);
+      expect(documents.last, contains(plain));
+      expect(documents.last, isNot(contains('var dshStory=')));
+      expect(reads, 1);
     } finally {
       await _unmount(tester, []);
       html.dispose();
