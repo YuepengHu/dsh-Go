@@ -1216,6 +1216,7 @@ class _FakePhone {
 class _NoticeInbox extends FakeCompanionNotices {
   final firstJudged = Completer<void>();
   final firstSaid = Completer<void>();
+  final segmentsByKey = <String, List<CompanionNoticeSegment>>{};
   @override
   Future<CompanionNoticeBatch?> takeBatch(String pkg, List<String> keys, int expected) async {
     final batch = await super.takeBatch(pkg, keys, expected);
@@ -1231,7 +1232,8 @@ class _NoticeInbox extends FakeCompanionNotices {
           (
             key: item.key,
             segments: [
-              for (final segment in item.segments) (text: segment.text, atMs: segment.atMs, personId: 'a' * 64),
+              for (final segment in segmentsByKey[item.key] ?? item.segments)
+                (text: segment.text, atMs: segment.atMs, personId: 'a' * 64),
             ],
           ),
       ],
@@ -1248,11 +1250,11 @@ class _NoticeInbox extends FakeCompanionNotices {
 }
 
 const _offer = '聊天里小石问起周末安排，要我帮你想个回复吗？';
-http.Response _noticeOutput({bool remember = false}) => _message(
+http.Response _noticeOutput({bool remember = false, int segment = 0}) => _message(
   words: jsonEncode([
     {
       'id': 0,
-      'segment': 0,
+      'segment': segment,
       'action': remember ? 'remember' : 'say',
       'person': '小石',
       'text': remember ? '周五有包裹要领。' : _offer,
@@ -7062,6 +7064,58 @@ void main() {
           }
         } finally {
           cold.close();
+        }
+      } finally {
+        if (!resume.isCompleted) resume.complete();
+      }
+    });
+  }
+
+  for (final sample in [
+    (name: 'old version after rollback', index: 0, secondOffset: -30000, shift: -86400000, keep: false),
+    (name: 'new version after rollback', index: 1, secondOffset: -30000, shift: -86400000, keep: true),
+    (name: 'one millisecond ahead at dispatch', index: 1, secondOffset: 1, shift: 0, keep: true),
+    (name: 'reaches publication time at reply', index: 1, secondOffset: 40000, shift: 0, keep: true),
+    (name: 'still in the future at reply', index: 1, secondOffset: 40001, shift: 0, keep: false),
+  ]) {
+    test('a classified notice uses the selected segment lifetime: ${sample.name}', () async {
+      const week = 7 * 86400000, transit = 40000;
+      final inbox = _NoticeInbox();
+      addTearDown(inbox.events.close);
+      final key = 'b' * 64;
+      final oldAt = _now - 8 * 86400000, newAt = _now + sample.secondOffset;
+      inbox.post('a', key, DateTime.fromMillisecondsSinceEpoch(_now - 120000), '首批到件');
+      inbox.segmentsByKey[key] = [
+        (text: '小石 · 上周行程有调整', atMs: oldAt, personId: null),
+        (text: '小石 · 请留意门房刚到的快件', atMs: newAt, personId: null),
+      ];
+      final entered = Completer<void>(), resume = Completer<void>();
+      var wall = _now, mono = 100000;
+      final visit = await _Visit.open(
+        [_noticeOutput(remember: true, segment: sample.index)],
+        notices: inbox,
+        clock: () => CompanionInitiativeClock(wallMs: wall, monoMs: mono, offsetMinutes: 480),
+        beforeReply: (_) async {
+          entered.complete();
+          await resume.future;
+        },
+      );
+      try {
+        await entered.future.timeout(const Duration(seconds: 5));
+        mono += transit;
+        wall += transit + sample.shift;
+        resume.complete();
+        await inbox.firstJudged.future.timeout(const Duration(seconds: 5));
+        await pumpEventQueue();
+        expect(visit.requests, hasLength(1));
+        expect(inbox.judged, 1);
+        final rows = visit.memory.store.noticeMemories();
+        expect(rows, hasLength(sample.keep ? 1 : 0));
+        if (sample.keep) {
+          final selected = sample.index == 0 ? oldAt : newAt;
+          expect(rows.single['source_at_ms'], selected);
+          expect((rows.single['source']! as Map)['observed_at_ms'], selected);
+          expect(rows.single['expires_at_ms'], selected + sample.shift + week);
         }
       } finally {
         if (!resume.isCompleted) resume.complete();
