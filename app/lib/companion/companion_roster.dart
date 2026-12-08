@@ -105,10 +105,11 @@ Future<bool> _adopt(WidgetRef ref, String key) async {
   if (!incomplete) {
     // Save the old settings before marking a handoff in progress. A restart
     // must never replace that snapshot with half of the incoming settings.
-    if (!await prefs.setString(
+    final kept = await prefs.setString(
       '$_identityPrefix$owner',
       jsonEncode({'name': ref.read(companionNameProvider), 'custom': persona.custom}),
-    )) return false;
+    );
+    if (!kept) return false;
   }
   if (!await _beginHandoff(prefs, key)) return false;
   Map<Object?, Object?>? saved;

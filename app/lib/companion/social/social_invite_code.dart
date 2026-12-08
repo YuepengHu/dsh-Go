@@ -14,8 +14,14 @@ class SocialInviteCode {
       SocialInviteCode._(self.fishId, self.publicKey, self.signingKey, randomSocialId());
 
   static SocialInviteCode? parse(Uri uri) {
-    if (!{'https', 'dshgo'}.contains(uri.scheme) || !hosts.contains(uri.host) ||
-        uri.userInfo.isNotEmpty || uri.hasPort || uri.path != '/f' || uri.hasQuery) return null;
+    if (!{'https', 'dshgo'}.contains(uri.scheme) ||
+        !hosts.contains(uri.host) ||
+        uri.userInfo.isNotEmpty ||
+        uri.hasPort ||
+        uri.path != '/f' ||
+        uri.hasQuery) {
+      return null;
+    }
     final fields = uri.fragment.split('.');
     if (fields.length != 5 || fields[0] != 'v1') return null;
     try {

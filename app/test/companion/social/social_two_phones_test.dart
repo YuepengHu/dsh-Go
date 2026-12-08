@@ -139,7 +139,13 @@ class _Runner implements VisitRunner {
   final calls = <({String host, VisitGift gift, String? note})>[];
 
   @override
-  Future<VisitOutcome> run({required SocialCard guest, required SocialCard host, required VisitGift gift, String? note}) async {
+  Future<VisitOutcome> run({
+    required SocialCard guest,
+    required SocialCard host,
+    required VisitGift gift,
+    String? note,
+    Completer<void>? cancel,
+  }) async {
     calls.add((host: host.fishId, gift: gift, note: note));
     return const VisitOutcome(
       reportForGuestOwner: '我回来啦。', reportForHostOwner: '客人带来了茶。', guestGift: '茶', hostGift: '贝壳',

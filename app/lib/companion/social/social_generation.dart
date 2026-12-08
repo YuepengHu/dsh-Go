@@ -107,7 +107,7 @@ final _credentialMarks = RegExp(
   '(?:${diagnosticCredentialPrefixes.map(RegExp.escape).join('|')}|(?:Bearer|Basic)\\s+)?$redactionMark',
   caseSensitive: false,
 );
-final _visibleCharacter = RegExp(r'[^\p{P}\p{C}\s\uFE0E\uFE0F]|\p{Extended_Pictographic}', unicode: true);
+final _visibleCharacter = RegExp(r'[^\p{P}\p{C}\s\uFE0E\uFE0F]', unicode: true);
 
 String socialClip(String text, int limit) {
   final chars = text.characters;
