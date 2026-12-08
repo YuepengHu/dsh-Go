@@ -48,7 +48,9 @@ String _maskContacts(String text) {
   var cleaned = text.replaceAll(_privateKey, redactionMark);
   if (cleaned.contains('@')) cleaned = cleaned.replaceAll(_email, redactionMark);
   if (_urlMarker.hasMatch(cleaned)) cleaned = cleaned.replaceAllMapped(_url, _maskWithPunctuation);
-  if (cleaned.contains('/') && cleaned.contains('.')) {
+  // A host/path link needs a dot before a slash. A local filename may end in .txt.
+  final dot = cleaned.indexOf('.');
+  if (dot >= 0 && cleaned.indexOf('/', dot + 1) >= 0) {
     cleaned = cleaned.replaceAllMapped(_hostPath, _maskWithPunctuation);
   }
   return cleaned
