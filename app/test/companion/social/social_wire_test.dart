@@ -216,6 +216,82 @@ void main() {
     expect(usage.receipts.single.counts, {'inputTokens': 17});
   });
 
+  for (final limitedStage in ['draft', 'dialogue', 'report']) {
+    test('an output-limit $limitedStage is validated before deciding whether to retry', () async {
+      for (final truncatedAttempts in [1, 2, 0]) {
+        final usage = _Usage();
+        final stages = <String>[];
+        final budgets = <int>[];
+        final nonces = <String>[];
+        final phone = _phone(usage, (request) async {
+          final body = jsonDecode(request.body) as Map;
+          final budget = body['max_tokens'] as int;
+          final stage = switch (budget) {
+            384 => 'draft',
+            1800 => 'dialogue',
+            _ => 'report',
+          };
+          final attempt = stages.where((value) => value == stage).length + 1;
+          final truncated = stage == limitedStage && attempt <= truncatedAttempts;
+          final atLimit = truncated || (stage == limitedStage && attempt == 1);
+          stages.add(stage);
+          budgets.add(budget);
+          if (stage != 'draft') {
+            final input = body['messages'][0]['content'] as String;
+            nonces.add(RegExp(r'<untrusted_peer_fish nonce="([0-9a-f]{32})">').firstMatch(input)![1]!);
+          }
+          final reply = jsonEncode(switch (stage) {
+            'draft' => _draft,
+            'dialogue' => _dialogue,
+            _ => _report('竹哨'),
+          });
+          return _response(
+            truncated ? reply.substring(0, reply.length - 1) : reply,
+            10 * stages.length,
+            stopReason: atLimit ? 'max_tokens' : 'end_turn',
+          );
+        });
+        Future<void> action() async {
+          if (limitedStage == 'draft') {
+            final card = await phone.read(socialCardDrafterProvider).draft(base: _guest, persona: '', variant: 0);
+            expect(card.publicPersona, _draft['publicPersona']);
+          } else {
+            final visit = await phone.read(visitRunnerProvider).run(guest: _guest, host: _host, gift: VisitGift.tea);
+            expect(visit.guestGift, '麦茶');
+            expect(visit.hostGift, '竹哨');
+            expect(visit.transcript.map((line) => line.text), ['这杯麦茶还热着。', '收好这只竹哨。']);
+          }
+        }
+
+        if (truncatedAttempts == 2) {
+          await expectLater(
+            action(),
+            _failure(limitedStage == 'draft' ? SocialFailure.noModel : SocialFailure.visitFailed),
+          );
+        } else {
+          await action();
+        }
+        final expected = [
+          if (limitedStage == 'draft') ...[
+            384,
+            if (truncatedAttempts > 0) 384,
+          ] else ...[
+            1800,
+            if (truncatedAttempts > 0 && limitedStage == 'dialogue') 1800,
+            if (!(limitedStage == 'dialogue' && truncatedAttempts == 2)) 1000,
+            if (truncatedAttempts > 0 && limitedStage == 'report') 1000,
+          ],
+        ];
+        expect(nonces.toSet(), hasLength(nonces.length));
+        expect(usage.receipts.map((r) => r.partial), List.filled(budgets.length, false));
+        expect(usage.receipts.map((r) => r.counts), [
+          for (var i = 1; i <= budgets.length; i++) {'inputTokens': i * 10, 'outputTokens': i * 10 + 1},
+        ]);
+        expect(budgets, expected, reason: '$limitedStage truncatedAttempts=$truncatedAttempts');
+      }
+    });
+  }
+
   test('two trips finishing in reverse order keep both transcripts and all four receipts', () async {
     final firstArrived = Completer<void>();
     final releaseFirst = Completer<void>();

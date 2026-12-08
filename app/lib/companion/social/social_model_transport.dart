@@ -41,8 +41,10 @@ SocialModel socialModel(Ref ref) {
           }
         },
       );
-      if (reply.terminal == 'max_tokens') throw const FormatException('Incomplete JSON');
-      if (!reply.complete || reply.terminal != 'complete') throw const SocialReplyUnavailable();
+      // A budget stop can still finish a JSON value. Callers validate its fields.
+      if (!reply.complete || (reply.terminal != 'complete' && reply.terminal != 'max_tokens')) {
+        throw const SocialReplyUnavailable();
+      }
       return reply.text;
     } on CompanionAuxiliaryError catch (error) {
       if (status == 429 || rejection != null) throw const SocialException(SocialFailure.rateLimited);
