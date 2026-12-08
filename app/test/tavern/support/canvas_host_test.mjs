@@ -78,13 +78,13 @@ function page({ loadedPresetId = 'p1', refuse = false, working = false, slow = 0
         this.target = target;
         this.options = options;
       }
-      change(type, name) {
+      change(type, name, target = this.target, oldValue = null) {
         const options = this.options;
         if (type === 'attributes') {
           if (!(options.attributes ?? !!options.attributeFilter)) return;
           if (options.attributeFilter && !options.attributeFilter.includes(name)) return;
         } else if (!options[type]) return;
-        this.fn();
+        this.fn([{ type, attributeName: name, target, oldValue: options.attributeOldValue ? oldValue : null }]);
       }
     },
   };
@@ -440,16 +440,42 @@ test('a menu item can gain and lose its button role after it is attached', () =>
   const made = dom(w);
   w.hostAnchors();
   const item = button('背包');
+  let classes = '';
+  item.getAttribute = name => name === 'class' ? classes : null;
   let lastId;
   for (const key of ['role', 'class', 'onclick']) {
     made[0].found = [item];
-    observers[0].change('attributes', key);
+    classes = key === 'class' ? 'menu_button' : '';
+    observers[0].change('attributes', key, item, '');
     const buttons = posts.at(-1)?.buttons ?? [];
     assert.deepEqual(buttons.map(b => b.label), ['背包']);
     if (lastId) assert.equal(buttons[0].id, lastId);
     lastId = buttons[0].id;
     made[0].found = [];
-    observers[0].change('attributes', key);
+    const oldClasses = classes;
+    classes = '';
+    observers[0].change('attributes', key, item, oldClasses);
     assert.deepEqual(posts.at(-1).buttons, []);
   }
+});
+
+test('toggling selection on a menu item does not rescan the composer menu', () => {
+  const { w, posts, observers } = page();
+  const made = dom(w);
+  w.hostAnchors();
+  const host = made[0];
+  const item = button('外观');
+  let classes = 'menu_button';
+  item.getAttribute = name => name === 'class' ? classes : null;
+  host.found = [item];
+  observers[0].change('childList');
+  let scans = 0;
+  host.querySelectorAll = () => { scans++; return host.found; };
+  for (const next of ['menu_button active', 'active qr--button', 'qr--button']) {
+    const previous = classes;
+    classes = next;
+    observers[0].change('attributes', 'class', item, previous);
+  }
+  assert.equal(scans, 0);
+  assert.equal(posts.length, 1);
 });
