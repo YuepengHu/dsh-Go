@@ -476,8 +476,18 @@ class CompanionScreenPace {
 
   // A direct label or clickability claim can change by a single character.
   // Compare only claims about the same control and the same property.
+  // An unquoted Chinese caption starts with a familiar UI action. Other prose
+  // before 按钮 keeps the ordinary text comparison.
+  static const _controlCaption =
+      r'(?:(?:保存|发送|付款|支付|提交|确认|取消|撤销|重试|刷新|返回|收藏|导入|导出|上传|下载|连接|继续|重新|上一|下一)'
+      r'[\p{Script=Han}A-Za-z0-9]{0,22}|[A-Za-z][A-Za-z0-9]{0,23})';
   static const _controlReference =
-      r'(?:(?:页面|屏幕|标题|列表|窗口|这个|那个|左|右|上|下|该)[\p{Script=Han}0-9、]{0,24}|保存|发送)?';
+      r'(?:(?:页面|屏幕|标题|列表|窗口|这个|那个|左|右|上|下|该)[\p{Script=Han}0-9、]{0,24}'
+      '|$_controlCaption)?';
+  static final _namedControl = RegExp('^$_controlCaption(?:按钮|状态标签)\$', unicode: true);
+  static final _positionedControl = RegExp(r'^(?:页面|屏幕|标题|列表|窗口|左|右|上|下)');
+  static bool _identifiedControl(String name) => _namedControl.hasMatch(name) || _positionedControl.hasMatch(name);
+  static final _controlIntro = RegExp(r'^(?:目前|现在|可以看到|能看到)+');
   static final _labelState = RegExp(
     '^($_controlReference(?:按钮|状态标签))(?:上)?(?:写着|显示(?:为)?)'
     r'\s*(“|「|『|")(已经|已|尚未|未)([\p{Script=Han}]+)(”|」|』|")$',
@@ -525,10 +535,11 @@ class CompanionScreenPace {
     if (start < text.length) yield (text.substring(start).trim(), '');
   }
 
-  static ({Map<(String, String?), bool?> states, String wording}) _controlStates(String text) {
-    if (!text.contains('按钮') && !text.contains('状态标签')) return (states: const {}, wording: text);
+  static ({Map<(String, String?), bool?> states, String wording, String surrounding}) _controlStates(String text) {
+    if (!text.contains('按钮') && !text.contains('状态标签')) return (states: const {}, wording: text, surrounding: text);
     final states = <(String, String?), bool?>{};
     final wording = <String>[];
+    final surrounding = <String>[];
     var reported = false, conditional = false;
     for (final (clause, end) in _controlClauses(text)) {
       final quoteStart = clause.indexOf(_openingControlQuote);
@@ -542,28 +553,32 @@ class CompanionScreenPace {
       conditional = conditional && comma;
       if (indirect || end.endsWith('？') || end.endsWith('?')) {
         wording.add(clause);
+        surrounding.add(clause);
         continue;
       }
-      final label = _labelState.firstMatch(clause);
+      final claim = clause.replaceFirst(_controlIntro, '');
+      final label = _labelState.firstMatch(claim);
       final (String, String?) key;
       final bool positive;
       if (label != null && _closingQuote[label[2]] == label[5]) {
         key = (label[1]!, label[4]!);
         positive = label[3]!.startsWith('已');
       } else {
-        final button = _buttonState.firstMatch(clause);
+        final button = _buttonState.firstMatch(claim);
         if (button == null) {
           wording.add(clause);
+          surrounding.add(clause);
           continue;
         }
         key = (button[1]!, null);
         positive = button[2]!.isEmpty;
       }
       wording.add(key.$2 == null ? '${key.$1}可以点击' : '${key.$1}写着${key.$2}');
+      if (!_identifiedControl(key.$1)) surrounding.add(clause);
       // Conflicting statements about this control do not establish its state.
       states.update(key, (old) => old == positive ? positive : null, ifAbsent: () => positive);
     }
-    return (states: states, wording: wording.join('，'));
+    return (states: states, wording: wording.join('，'), surrounding: surrounding.join('，'));
   }
 
   static bool _alike(String left, String right) {
@@ -589,6 +604,14 @@ class CompanionScreenPace {
     final current = _withoutClockTimes(line);
     final words = _words(current);
     final controls = _controlStates(current);
+    // Track each clearly identified property by the actual title or position
+    // the speaker used. A bare button supplies no evidence about either.
+    final pending = {
+      for (final entry in controls.states.entries)
+        if (entry.value != null && _identifiedControl(entry.key.$1)) entry.key,
+    };
+    final trackIdentified = pending.isNotEmpty;
+    bool? sameDescription;
     for (final old in earlier.toList().reversed) {
       if (!_hasQuipWords(old)) continue;
       final previous = _withoutClockTimes(old);
@@ -598,6 +621,24 @@ class CompanionScreenPace {
       var alike = _alike(_words(oldScore), newScore == current ? words : _words(newScore));
       if (controls.states.isNotEmpty) {
         final past = _controlStates(oldScore);
+        if (trackIdentified) {
+          var shared = false, otherChanged = false;
+          for (final entry in past.states.entries) {
+            final now = controls.states[entry.key];
+            if (entry.value == null || now == null) continue;
+            if (_identifiedControl(entry.key.$1)) {
+              shared = true;
+              if (pending.remove(entry.key) && entry.value != now) return false;
+            } else if (entry.value != now) {
+              otherChanged = true;
+            }
+          }
+          if (shared && (alike || _words(past.surrounding) == _words(controls.surrounding))) {
+            sameDescription ??= !otherChanged && _numbers(oldScore) == _numbers(newScore);
+          }
+          if (pending.isEmpty && sameDescription != null) return sameDescription;
+          continue;
+        }
         final opposite = past.states.entries.any((state) {
           final now = controls.states[state.key];
           return now != null && state.value != null && now != state.value;
