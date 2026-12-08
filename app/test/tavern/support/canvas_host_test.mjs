@@ -237,6 +237,61 @@ test('a working copy in use: written there, as generation reads it, not to the l
   assert.equal(calls[0][1].expectedVersion, 'v1');
 });
 
+for (const working of [false, true]) {
+  test(`removing an optional setting persists on the ${working ? 'working' : 'stored'} preset`, async () => {
+    const { w, calls } = page({ working });
+    delete w.SillyTavern.chatCompletionSettings.temperature;
+    w.SillyTavern.saveSettingsDebounced();
+    await wait(400);
+
+    const writes = calls.filter(([method]) => method === 'replacePreset');
+    assert.equal(writes.length, 1);
+    assert.equal(Object.hasOwn(writes[0][1].raw, 'temperature'), false);
+    assert.equal(writes[0][1].expectedVersion, working ? 'v1' : 's1');
+    assert.deepEqual(writes[0][1].raw.prompts, preset().prompts);
+  });
+}
+
+test('a top-level removal and edit preserve fields introduced since the panel was opened', async () => {
+  const { w, calls } = page();
+  w.res.preset.raw.top_p = 0.91;
+  const settings = w.SillyTavern.chatCompletionSettings;
+  const call = w.call;
+  w.call = async (method, params) => {
+    const result = await call(method, params);
+    if (method === 'readPreset') return { ...result, raw: { ...result.raw, top_p: 0.91, seed: 22 } };
+    return result;
+  };
+  delete settings.top_p;
+  settings.temperature = 0.6;
+  w.SillyTavern.saveSettingsDebounced();
+  await wait(400);
+
+  const writes = calls.filter(([method]) => method === 'replacePreset');
+  assert.equal(writes.length, 1);
+  const raw = writes[0][1].raw;
+  assert.equal(Object.hasOwn(raw, 'top_p'), false);
+  assert.equal(raw.temperature, 0.6);
+  assert.equal(raw.seed, 22);
+});
+
+test('restoring the original value while its removal is in flight sends the second edit', async () => {
+  const { w, calls } = page({ slow: 500 });
+  const settings = w.SillyTavern.chatCompletionSettings;
+  delete settings.temperature;
+  w.SillyTavern.saveSettingsDebounced();
+  await wait(350);
+  settings.temperature = 1;
+  w.SillyTavern.saveSettingsDebounced();
+  await wait(1100);
+
+  const writes = calls.filter(([method]) => method === 'replacePreset');
+  assert.equal(writes.length, 2);
+  assert.equal(Object.hasOwn(writes[0][1].raw, 'temperature'), false);
+  assert.equal(writes[1][1].raw.temperature, 1);
+  assert.equal(writes[1][1].expectedVersion, 's2');
+});
+
 test('an edit due while a write is out: written after it, against what it wrote', async () => {
   // The first write is out from 300 ms to 900; the second edit is due at 650.
   const { w, calls } = page({ slow: 600 });
