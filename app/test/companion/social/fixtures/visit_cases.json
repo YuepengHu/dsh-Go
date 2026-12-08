@@ -45,7 +45,9 @@
           "guest": "叮的一声，比壶盖清脆。",
           "host": "拿枚苇叶哨吧，回家可以吹着配雨声。"
         }
-      ]
+      ],
+      "guestGift": "焙米茶",
+      "hostGift": "苇叶哨"
     },
     "postcardReply": {
       "guestGift": "焙米茶",
@@ -104,7 +106,9 @@
           "guest": "I brought a linen bookmark with a soft edge.",
           "host": "It fits the cookery book; the little blue button is free to go home with you."
         }
-      ]
+      ],
+      "guestGift": "linen bookmark",
+      "hostGift": "blue button"
     },
     "postcardReply": {
       "guestGift": "linen bookmark",
@@ -166,7 +170,9 @@
           "guest": "还真是，像石头有条小围裙。",
           "host": "这块蓝布角给你擦口袋。"
         }
-      ]
+      ],
+      "guestGift": "白脊石",
+      "hostGift": "蓝布角"
     },
     "postcardReply": {
       "guestGift": "白脊石",
@@ -228,7 +234,9 @@
           "guest": "It was curled up like a sleeping moth.",
           "host": "Take this beeswax curl; it smells of the hive."
         }
-      ]
+      ],
+      "guestGift": "dusk shell",
+      "hostGift": "beeswax curl"
     },
     "postcardReply": {
       "guestGift": "dusk shell",
@@ -292,7 +300,9 @@
           "guest": "它都卷成小小的信筒了。",
           "host": "留给你，听说明天要刮南风。"
         }
-      ]
+      ],
+      "guestGift": "",
+      "hostGift": "卷叶"
     },
     "postcardReply": {
       "guestGift": "",
@@ -354,7 +364,9 @@
           "guest": "That little line is my spool, rolling downhill.",
           "host": "Here, a wax pencil for your own map."
         }
-      ]
+      ],
+      "guestGift": "ginger tea",
+      "hostGift": "wax pencil"
     },
     "postcardReply": {
       "guestGift": "ginger tea",
@@ -416,7 +428,9 @@
           "guest": "那我还欠这趟车一眼河水。",
           "host": "给你这片紫纸角，放在窗边像水纹。"
         }
-      ]
+      ],
+      "guestGift": "票根书签",
+      "hostGift": "紫纸角"
     },
     "postcardReply": {
       "guestGift": "票根书签",
@@ -486,7 +500,9 @@
           "guest": "I had better dry it before I put it down.",
           "host": "Take the knotted string; the stone can dry here."
         }
-      ]
+      ],
+      "guestGift": "striped pebble",
+      "hostGift": "knotted string"
     },
     "postcardReply": {
       "guestGift": "striped pebble",

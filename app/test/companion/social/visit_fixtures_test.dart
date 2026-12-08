@@ -83,6 +83,7 @@ void main() {
         final runner = DiplomaticRunner(({required system, required input, required maxTokens, cancelled}) async {
           calls++;
           return jsonEncode({
+            ...dialogue,
             'rounds': [...rounds, rounds.last],
           });
         }, () => locale);
@@ -98,6 +99,7 @@ void main() {
         const emoji = '👩🏽‍🌾';
         final replies = [
           {
+            ...dialogue,
             'rounds': [
               {'guest': emoji * 121, 'host': '坐。'},
             ],
