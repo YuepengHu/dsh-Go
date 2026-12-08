@@ -1,7 +1,8 @@
 // One public card and one bounded queue of opaque ciphertext per fishId.
 import { json, readCapped } from './api';
 import type { Env } from './env';
-import { canonicalJson, decodeFishBase64, fishIdFromKey, verifyFishCard } from './fish-canonical';
+import { readFishCardBody } from './fish-card-body';
+import { FISH_CARD_LIMIT, canonicalJson, decodeFishBase64, fishIdFromKey, verifyFishCard } from './fish-canonical';
 import { burstAllowed, clientKey } from './limits';
 import { sha256 } from './workshop-common';
 
@@ -22,7 +23,7 @@ function parse(bytes: Uint8Array): unknown {
   try { return JSON.parse(decoder.decode(bytes)); } catch { return undefined; }
 }
 
-async function signedHeaders(request: Request, fishId: string, body: Uint8Array): Promise<Headers | Response> {
+async function signedBody(request: Request, fishId: string, limit: number): Promise<{ headers: Headers; bytes: Uint8Array } | Response> {
   const key = decodeFishBase64(request.headers.get('X-Fish-Key'), 32);
   const sigText = request.headers.get('X-Fish-Sig');
   const sig = decodeFishBase64(sigText, 64);
@@ -32,11 +33,24 @@ async function signedHeaders(request: Request, fishId: string, body: Uint8Array)
   }
   if (Math.abs(Date.now() - Number(time)) > WINDOW) return error(401, 'stale_request');
   if (await fishIdFromKey(key) !== fishId) return error(401, 'bad_signature');
+  let bytes: Uint8Array;
+  let hash: string;
+  if (request.method === 'PUT') {
+    const card = await readFishCardBody(request);
+    if (!card) return error(413, 'too_large');
+    bytes = card.bytes;
+    hash = card.hash;
+  } else {
+    const raw = await readCapped(request, limit);
+    if (!raw) return error(413, 'too_large');
+    bytes = raw;
+    hash = await sha256(raw);
+  }
   const path = new URL(request.url).pathname;
-  const payload = encoder.encode(`dsh.fish.req.v1\n${request.method}\n${path}\n${time}\n${await sha256(body)}`);
+  const payload = encoder.encode(`dsh.fish.req.v1\n${request.method}\n${path}\n${time}\n${hash}`);
   const signingKey = await crypto.subtle.importKey('raw', key, 'Ed25519', false, ['verify']);
   if (!await crypto.subtle.verify('Ed25519', signingKey, sig, payload)) return error(401, 'bad_signature');
-  return new Headers({ 'X-Fish-Time': time, 'X-Fish-Sig': sigText });
+  return { headers: new Headers({ 'X-Fish-Time': time, 'X-Fish-Sig': sigText }), bytes };
 }
 
 export async function fishMailbox(request: Request, env: Env): Promise<Response> {
@@ -68,17 +82,21 @@ export async function fishMailbox(request: Request, env: Env): Promise<Response>
     }
 
     // Even a queue of 65,536 one-byte frames fits in a single ack of UUIDs.
-    const cap = action === 'mail/ack' ? 4 * 1024 * 1024 : method === 'PUT' ? FRAME_LIMIT : 0;
-    const bytes = await readCapped(request, cap);
-    if (!bytes) return error(413, 'too_large');
-    const headers = await signedHeaders(request, fishId, bytes);
-    if (headers instanceof Response) return headers;
+    const signed = await signedBody(request, fishId, action === 'mail/ack' ? 4 * 1024 * 1024 : 0);
+    if (signed instanceof Response) return signed;
+    const { headers, bytes } = signed;
     let body: string | undefined;
     if (method === 'PUT') {
       const card = parse(bytes);
       if (card === undefined) return error(400, 'bad_request');
+      try {
+        body = canonicalJson(card);
+      } catch (cause) {
+        if (cause instanceof TypeError || cause instanceof RangeError) return error(400, 'bad_request');
+        throw cause;
+      }
+      if (encoder.encode(body).byteLength > FISH_CARD_LIMIT) return error(413, 'too_large');
       if (!await verifyFishCard(card, fishId)) return error(401, 'bad_signature');
-      body = canonicalJson(card);
     } else if (action === 'mail/ack') {
       const ack = parse(bytes) as { ids?: unknown } | undefined;
       if (!Array.isArray(ack?.ids) || !ack.ids.every(id => typeof id === 'string')) return error(400, 'bad_request');

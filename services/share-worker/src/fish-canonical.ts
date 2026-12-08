@@ -1,5 +1,6 @@
 // Signed JSON is serialized directly: JSON.stringify on a sorted object would
 // reorder integer-like property names before emitting them.
+export const FISH_CARD_LIMIT = 8192;
 const utf8 = new TextEncoder();
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -66,7 +67,7 @@ export async function verifyFishCard(value: unknown, fishId: string): Promise<bo
     throw error;
   }
   // The full card adds one comma, the signature key, and its quoted ASCII value.
-  if (utf8.encode(canonical).length + ',"signature":""'.length + (signature as string).length > 8192) return false;
+  if (utf8.encode(canonical).length + ',"signature":""'.length + (signature as string).length > FISH_CARD_LIMIT) return false;
   const key = await crypto.subtle.importKey('raw', rawKey, 'Ed25519', false, ['verify']);
   return crypto.subtle.verify('Ed25519', key, sig, utf8.encode(canonical));
 }
