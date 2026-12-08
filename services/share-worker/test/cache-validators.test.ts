@@ -53,6 +53,24 @@ it('keeps If-None-Match ahead of If-Modified-Since on a native cache hit', async
     expect(response.status).toBe(206);
     expect(response.headers.get('content-range')).toBe('bytes 2-5/32');
     expect(body).toEqual(bytes.slice(2, 6));
+
+    const past = new Date(Date.parse(full.headers.get('last-modified')!) - 60_000).toUTCString();
+    const controls: { name: string; headers: Record<string, string>; status: number; bytes: Uint8Array }[] = [
+      { name: 'matching tag precedes date', headers: { Range: 'bytes=2-5', 'If-None-Match': full.headers.get('etag')!, 'If-Modified-Since': past }, status: 304, bytes: new Uint8Array() },
+      { name: 'date alone', headers: { Range: 'bytes=2-5', 'If-Modified-Since': future }, status: 304, bytes: new Uint8Array() },
+      { name: 'ordinary range', headers: { Range: 'bytes=2-5' }, status: 206, bytes: bytes.slice(2, 6) },
+      { name: 'ordinary full hit', headers: {}, status: 200, bytes },
+      { name: 'invalid tag does not fall back to date', headers: { Range: 'bytes=2-5', 'If-None-Match': 'invalid-tag', 'If-Modified-Since': future }, status: 206, bytes: bytes.slice(2, 6) },
+    ];
+    for (const control of controls) {
+      const response = await runtime.dispatchFetch(url, { headers: control.headers });
+      const body = new Uint8Array(await response.arrayBuffer());
+      expect(response.headers.get('x-cache'), control.name).toBe('HIT');
+      expect(response.headers.get('x-test-r2-reads'), control.name).toBe('0');
+      expect(response.status, control.name).toBe(control.status);
+      expect(response.headers.get('content-range'), control.name).toBe(control.status === 206 ? 'bytes 2-5/32' : null);
+      expect(body, control.name).toEqual(control.bytes);
+    }
   } finally {
     await runtime.dispose();
     rmSync(persistence, { recursive: true, force: true });

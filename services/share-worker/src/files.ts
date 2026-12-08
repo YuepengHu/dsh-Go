@@ -180,13 +180,12 @@ export async function serveObject(request: Request, env: Env, ctx: Ctx, options:
   const { key, name, cacheControl, edgeKey } = options;
   const head = request.method === 'HEAD';
   const edge = edgeKey && typeof caches !== 'undefined' ? caches.default : null;
+  const onlyIf = validators(request);
 
   if (edge && edgeKey && !head) {
-    const lookup = new Headers();
-    for (const h of ['Range', 'If-None-Match', 'If-Modified-Since']) {
-      const v = request.headers.get(h);
-      if (v) lookup.set(h, v);
-    }
+    const lookup = new Headers(onlyIf);
+    const range = request.headers.get('Range');
+    if (range) lookup.set('Range', range);
     const hit = await edge.match(new Request(edgeKey, { headers: lookup }));
     if (hit) {
       const res = new Response(hit.body, hit);
@@ -197,7 +196,6 @@ export async function serveObject(request: Request, env: Env, ctx: Ctx, options:
   }
 
   const headers = new Headers({ ...COMMON, ...fileHeaders(name), 'Cache-Control': cacheControl, 'Accept-Ranges': 'bytes' });
-  const onlyIf = validators(request);
   if (head && !onlyIf) {
     const object = await env.BUCKET.head(key);
     if (!object) return plain(404, 'Not found');
