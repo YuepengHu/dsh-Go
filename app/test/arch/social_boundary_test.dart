@@ -16,6 +16,8 @@ bool _privateCapability(String path) {
   return path.startsWith('phone/') ||
       file == 'companion_memory.dart' ||
       file.startsWith('companion_memory_') ||
+      file.startsWith('companion_agent_memory_') ||
+      file == 'companion_local_store.dart' ||
       file == 'companion_screen_observer.dart' ||
       (file.startsWith('companion_') && file.endsWith('_tools.dart'));
 }
@@ -28,6 +30,18 @@ void main() {
     while (pending.isNotEmpty) {
       final from = pending.removeLast();
       if (!seen.add(from)) continue;
+      // scanLib follows app files. Both public client barrels also export
+      // CompanionMemoryStore; include its package imports in the same guard.
+      final source = File('lib/$from').readAsStringSync();
+      final clientUris = RegExp(r'''['"]package:dsh_client/([^'"]+)['"]''').allMatches(source);
+      for (final match in clientUris) {
+        final uri = match[1]!;
+        expect(
+          uri == 'companion.dart' || uri == 'dsh_client.dart' || _privateCapability(uri.replaceFirst('src/', '')),
+          isFalse,
+          reason: '$from -> package:dsh_client/$uri',
+        );
+      }
       final targets = graph[from];
       expect(targets, isNotNull, reason: 'Missing source: $from');
       for (final to in targets!) {
