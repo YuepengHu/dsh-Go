@@ -46,6 +46,38 @@ class _TavernSearchPageState extends ConsumerState<TavernSearchPage> {
   /// Counts searches, so an older answer arriving late is not shown.
   int _ticket = 0;
 
+  String? _nextHit;
+  bool _openingHit = false;
+
+  Future<void> _go(String nodeId) async {
+    _nextHit = nodeId;
+    if (_openingHit) return;
+    _openingHit = true;
+    final page = ModalRoute.of(context);
+    try {
+      // A second result can be confirmed while the first branch selection is pending.
+      // Finish one selection at a time and open the latest confirmed physical message.
+      while (_nextHit != null) {
+        final target = _nextHit!;
+        _nextHit = null;
+        try {
+          await ref.read(tavernProvider).selectSibling(widget.chatId, target);
+        } on Object {
+          if (_nextHit == null) rethrow;
+        }
+        if (!mounted || page == null || !page.isCurrent) return;
+        if (_nextHit != null) continue;
+        Feel.tick();
+        ref.read(tavernJumpProvider(widget.chatId).notifier).go(target);
+        page.navigator!.pop();
+        return;
+      }
+    } finally {
+      _nextHit = null;
+      _openingHit = false;
+    }
+  }
+
   @override
   void dispose() {
     _pause?.cancel();
@@ -125,7 +157,7 @@ class _TavernSearchPageState extends ConsumerState<TavernSearchPage> {
           ),
           SheetGroup(
             margin: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-            children: [for (final hit in hits) _Hit(chatId: widget.chatId, message: hit, query: _asked)],
+            children: [for (final hit in hits) _Hit(message: hit, query: _asked, onGo: _go)],
           ),
         ],
       ],
@@ -135,9 +167,9 @@ class _TavernSearchPageState extends ConsumerState<TavernSearchPage> {
 
 /// One hit: who said it and when, and the words around the match.
 class _Hit extends StatelessWidget {
-  const _Hit({required this.chatId, required this.message, required this.query});
+  const _Hit({required this.message, required this.query, required this.onGo});
 
-  final String chatId;
+  final Future<void> Function(String nodeId) onGo;
   final TavernMessage message;
   final String query;
 
@@ -216,13 +248,8 @@ class _Hit extends StatelessWidget {
                 child: FilledButton(
                   key: const ValueKey('tavern-chat-search-go'),
                   onPressed: () async {
-                    final container = ProviderScope.containerOf(context, listen: false);
-                    final page = Navigator.of(context);
                     Navigator.of(sheet).pop();
-                    await container.read(tavernProvider).selectSibling(chatId, message.nodeId, message.siblingIndex);
-                    Feel.tick();
-                    container.read(tavernJumpProvider(chatId).notifier).go(message.nodeId);
-                    if (page.mounted) page.pop();
+                    await onGo(message.nodeId);
                   },
                   child: Text(l10n.tavernSearchGoTo),
                 ),
