@@ -3188,12 +3188,10 @@ void main() {
     });
   }
 
-  test('a changed connection label can be shown after reopening the room', () async {
+  Future<void> reopenWithControlLabel(String off, String on) async {
     final dir = await Directory.systemTemp.createTemp('screen-control-label-');
     addTearDown(() => dir.delete(recursive: true));
     final path = '${dir.path}/memory.sqlite';
-    const off = '标题下面这个小按钮写着“未连接”。';
-    const on = '标题下面这个小按钮写着“已连接”。';
     var visit = await _Visit.open([], memoryPath: path);
     var ui = _AmbientUi();
     var resident = _screenStoryResident(visit, ui);
@@ -3219,7 +3217,14 @@ void main() {
     expect(await show(off), isTrue);
     expect(ui.presented.map((line) => line.text), [on, off]);
     expect(visit.memory.store.messages().map((row) => row['text']), [off, on, off]);
-  });
+  }
+
+  test('a changed connection label can be shown after reopening the room', () =>
+      reopenWithControlLabel('标题下面这个小按钮写着“未连接”。', '标题下面这个小按钮写着“已连接”。'));
+
+  test('a named control label can be shown after reopening the room', () => reopenWithControlLabel(
+        '连接按钮写着“未连接”，页面还在显示设备详情。', '连接按钮写着“已连接”，页面还在显示设备详情。',
+      ));
 
   test('a corrected clock ages previously shown speech after a later conversation and a cold open', () async {
     final dir = await Directory.systemTemp.createTemp('screen-history-clock-');
