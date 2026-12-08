@@ -5,6 +5,12 @@
 // Nothing here is private to the person: a [SocialCard] is what friends see,
 // a [VisitPostcard] is what both homes keep.
 
+import 'dart:async';
+
+import 'companion_social_controller.dart';
+import 'social_identity.dart';
+import 'social_pulse.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../whale_island/whale_island_dna.dart';
@@ -304,44 +310,30 @@ abstract interface class VisitRunner {
 final socialCardDrafterProvider = Provider<SocialCardDrafter>((ref) => throw UnimplementedError());
 final visitRunnerProvider = Provider<VisitRunner>((ref) => throw UnimplementedError());
 
-/// Overridden by the real controller once it is wired; until then the room
-/// shows no social entry at all.
+/// The room reads this provider and calls its notifier for social actions.
 final companionSocialProvider = NotifierProvider<CompanionSocialController, CompanionSocialState>(
-  _UnavailableSocialController.new,
+  () => RealCompanionSocialController(socialCardDrafterProvider, visitRunnerProvider),
 );
 
-/// Null while hidden, offline or not sharing: the room then shows no count.
-/// Watching it is what keeps the heartbeat going, so only the open room does.
-final oceanPulseProvider = StreamProvider.autoDispose<OceanPulse?>((ref) => Stream.value(null));
-
-class _UnavailableSocialController extends CompanionSocialController {
-  @override
-  CompanionSocialState build() => const CompanionSocialState();
-
-  Never _no() => throw const SocialException(SocialFailure.offline);
-
-  @override
-  Future<void> draftCard() async => _no();
-  @override
-  Future<void> publishCard(SocialCard card) async => _no();
-  @override
-  Future<SocialInvite> createInvite() async => _no();
-  @override
-  Future<SocialNeighbor> acceptInvite(String text) async => _no();
-  @override
-  Future<void> sendVisit(String fishId, {required VisitGift gift, String? note}) async => _no();
-  @override
-  void acknowledgeHomecoming() {}
-  @override
-  Future<void> markRead(String postcardId) async {}
-  @override
-  Future<void> keepPostcard(String postcardId) async {}
-  @override
-  Future<void> setPace(SocialPace pace) async {}
-  @override
-  Future<void> setSharePulse(bool on) async {}
-  @override
-  Future<void> setHidden(bool on) async {}
-  @override
-  Future<void> removeNeighbor(String fishId, {bool block = false}) async {}
+/// Called from the startup link host. First-time users create keys only when
+/// they first use the room's social feature.
+Future<void> resumeExistingSocial(WidgetRef ref) async {
+  try {
+    final storage = ref.read(socialIdentityStoreProvider);
+    if (await storage.read(socialIdentityKey) != null && ref.context.mounted) {
+      await ref.read(companionSocialProvider.notifier).sync();
+    }
+  } on Exception {
+    // Local startup remains available offline. Opening the room retries sync.
+  }
 }
+
+/// The room's subscription also refreshes incoming mail when the room opens.
+final oceanPulseProvider = StreamProvider.autoDispose<OceanPulse?>((ref) {
+  final enabled = ref.watch(companionSocialProvider.select((s) => s.ready && s.sharePulse && !s.hidden));
+  final controller = ref.read(companionSocialProvider.notifier);
+  void sync() => unawaited(controller.sync().catchError((Object _) {}));
+  ref.onResume(sync);
+  scheduleMicrotask(() { if (ref.mounted) sync(); });
+  return watchSocialPulse(ref, enabled: enabled);
+});

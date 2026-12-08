@@ -47,6 +47,7 @@ class WhaleIslandClaimResult {
     required this.dnaHash,
     required this.claimedAt,
     required this.totalClaimed,
+    this.workerSignature,
   });
 
   final int schemaVersion;
@@ -57,6 +58,7 @@ class WhaleIslandClaimResult {
   final String dnaHash;
   final String claimedAt;
   final int totalClaimed;
+  final String? workerSignature;
 
   DateTime? get claimedAtTime => DateTime.tryParse(claimedAt);
 
@@ -69,6 +71,7 @@ class WhaleIslandClaimResult {
     'dna': dna.toJson(),
     'claimedAt': claimedAt,
     'totalClaimed': totalClaimed,
+    if (workerSignature != null) 'workerSignature': workerSignature,
   };
 
   static WhaleIslandClaimResult? fromJson(Object? raw) {
@@ -98,6 +101,7 @@ class WhaleIslandClaimResult {
       dnaHash: dnaHash,
       claimedAt: claimedAt,
       totalClaimed: totalClaimed,
+      workerSignature: raw['workerSignature'] is String ? raw['workerSignature'] as String : null,
     );
   }
 }

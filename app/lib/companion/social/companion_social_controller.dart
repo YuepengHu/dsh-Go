@@ -1,0 +1,467 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
+
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
+
+import '../../state/easter_egg_state.dart';
+import '../../state/workshop_account_state.dart';
+import '../../whale_island/whale_island_client.dart';
+import '../companion_float.dart' show companionPackNameProvider;
+import '../companion_state.dart' show companionNameProvider, companionPersonaProvider;
+import 'social_card_codec.dart';
+import 'social_client.dart';
+import 'social_identity.dart';
+import 'social_invite_code.dart';
+import 'social_mail.dart';
+import 'social_public_text.dart';
+import 'social_store.dart';
+import 'social_types.dart';
+
+final socialNowProvider = Provider<DateTime Function()>((_) => DateTime.now);
+final socialWaitProvider = Provider<Future<void> Function(Duration)>((_) => (delay) => Future<void>.delayed(delay));
+final socialStoreProvider = FutureProvider<SocialStore>((ref) async {
+  final root = Directory('${(await getApplicationSupportDirectory()).path}/companion');
+  await root.create(recursive: true);
+  if (!ref.mounted) throw const SocialException(SocialFailure.offline);
+  final store = SocialStore.open(root.path);
+  ref.onDispose(store.close);
+  return store;
+});
+
+class RealCompanionSocialController extends CompanionSocialController {
+  RealCompanionSocialController(this.drafter, this.runner);
+  final Provider<SocialCardDrafter> drafter;
+  final Provider<VisitRunner> runner;
+
+  late SocialIdentity _self;
+  late SocialStore _db;
+  SignedSocialCard? _own;
+  Future<void>? _opening, _syncing;
+  Future<void> _tail = Future.value();
+  CompanionSocialState? _saved;
+  int _revision = -1;
+  (int, int, int, int)? _day;
+  bool _drafting = false;
+  SocialOuting? _outing;
+  VisitPostcard? _homecoming;
+  SocialFailure? _visitFailure;
+  SocialClient get _client => ref.read(socialClientProvider);
+  DateTime get _now => ref.read(socialNowProvider)();
+
+  @override
+  CompanionSocialState build() {
+    final listener = AppLifecycleListener(onResume: _backgroundSync);
+    ref.onDispose(listener.dispose);
+    scheduleMicrotask(_backgroundSync);
+    return const CompanionSocialState();
+  }
+
+  void _backgroundSync() {
+    if (ref.mounted) unawaited(sync().catchError((Object _) {}));
+  }
+
+  Future<void> _ready() => _opening ??= _open().catchError((Object e, StackTrace trace) {
+    _opening = null;
+    Error.throwWithStackTrace(e, trace);
+  });
+
+  Future<void> _open() async {
+    _self = await ref.read(socialIdentityProvider.future);
+    _checkLive();
+    _db = await ref.read(socialStoreProvider.future);
+    _checkLive();
+    final wire = _db.ownWire;
+    if (wire != null) {
+      _own = await _client.codec.verify(wire);
+      if (_own!.signingKey != _self.signingKey || _own!.publicKey != _self.publicKey) {
+        throw const SocialException(SocialFailure.offline);
+      }
+    }
+    _checkLive();
+    _render();
+  }
+
+  void _checkLive() {
+    if (!ref.mounted) throw const SocialException(SocialFailure.offline);
+  }
+
+  Future<T> _ordered<T>(Future<T> Function() action) {
+    final next = _tail.then((_) async {
+      _checkLive();
+      try {
+        await _ready();
+        _checkLive();
+        return await action();
+      } on SocialException {
+        rethrow;
+      } on FormatException {
+        throw const SocialException(SocialFailure.inviteInvalid);
+      } on Exception {
+        throw const SocialException(SocialFailure.offline);
+      }
+    });
+    _tail = next.then<void>((_) {}, onError: (Object _) {});
+    return next;
+  }
+
+  void _render() {
+    if (!ref.mounted) return;
+    final now = _now.toLocal();
+    final day = (now.year, now.month, now.day, now.timeZoneOffset.inMinutes);
+    final revision = _db.revision;
+    if (_revision != revision || day != _day) {
+      _saved = _db.snapshot(now);
+      _revision = revision;
+      _day = day;
+    } else if (state.drafting == _drafting && state.outing == _outing &&
+        state.homecoming == _homecoming && state.visitFailure == _visitFailure) {
+      return;
+    }
+    final s = _saved!;
+    state = CompanionSocialState(ready: true, card: s.card, draft: s.draft,
+      neighbors: s.neighbors, postcards: s.postcards, pace: s.pace, hidden: s.hidden,
+      sharePulse: s.sharePulse, drafting: _drafting, outing: _outing,
+      homecoming: _homecoming, visitFailure: _visitFailure);
+  }
+
+  SignedSocialCard _published() => _own ?? (throw const SocialException(SocialFailure.inviteInvalid));
+
+  @override
+  Future<void> draftCard() => _ordered(() async {
+    _drafting = true;
+    _render();
+    try {
+      await ref.read(companionPersonaProvider.notifier).ready;
+      _checkLive();
+      final name = ref.read(companionNameProvider) ?? await ref.read(companionPackNameProvider.future) ?? '';
+      _checkLive();
+      final alias = ref.read(workshopAccountProvider).login;
+      final base = SocialCard(fishId: _self.fishId, fishName: socialPublicText(name),
+          ownerAlias: socialPublicText(alias ?? ''), githubLogin: alias);
+      final persona = socialPublicText(ref.read(companionPersonaProvider).custom);
+      final card = await ref.read(drafter).draft(base: base, persona: persona, variant: _db.nextDraftVariant());
+      _checkLive();
+      _db.saveDraft(SocialCard(fishId: base.fishId, fishName: socialPublicText(name.isEmpty ? card.fishName : name),
+        ownerAlias: socialPublicText(card.ownerAlias), githubLogin: alias, publicPersona: socialPublicText(card.publicPersona),
+        tags: card.tags.map(socialPublicText).toList(), greetingLine: socialPublicText(card.greetingLine)));
+    } on UnimplementedError {
+      throw const SocialException(SocialFailure.noModel);
+    } finally {
+      _drafting = false;
+      _render();
+    }
+  });
+
+  @override
+  Future<void> publishCard(SocialCard card) => _ordered(() async {
+    requirePublicText(socialCardText(card));
+    final account = ref.read(workshopAccountProvider);
+    final record = ref.read(easterEggProvider).stargazer;
+    Map<String, dynamic>? island;
+    if (account.credential != null && record != null && record.hasClaimedIsland &&
+        account.id == record.githubId && card.githubLogin == account.login) {
+      final claim = await ref.read(whaleIslandClientProvider).claim(account.credential!.token);
+      _checkLive();
+      if (claim.githubId == record.githubId && claim.workerSignature != null &&
+          identical(account.credential, ref.read(workshopAccountProvider).credential)) {
+        requirePublicText([claim.handle]);
+        island = claim.toJson();
+      }
+    }
+    final stamp = max(_now.millisecondsSinceEpoch, (_own?.updatedAtMs ?? -1) + 1);
+    final signed = await _client.codec.sign(card, _self, updatedAtMs: stamp, whaleIsland: island);
+    _checkLive();
+    final updates = <String, Uint8List>{};
+    if (!state.hidden) {
+      for (final peer in state.neighbors) {
+        final wire = _db.neighborWire(peer.card.fishId);
+        if (wire == null) continue;
+        final to = await _client.codec.verify(wire);
+        _checkLive();
+        updates[peer.card.fishId] = sealSocialMail(self: _self, from: signed, to: to,
+            kind: 'card', at: stamp, body: const {});
+      }
+    }
+    _db.savePublished(signed.card, signed.json, updates: updates);
+    _own = signed;
+    _render();
+    await _applyHosting();
+    // Public hosting is complete. Each peer update can retry on next sync.
+    await _drainOutbox();
+  });
+
+  Future<void> _applyHosting() async {
+    final rev = _db.pendingHosting;
+    if (rev == null) return;
+    if (state.hidden) {
+      try {
+        await _client.deleteCard(_self);
+      } on SocialClientException catch (e) {
+        if (e.code != 'not_found') rethrow;
+      }
+    } else if (_own case final card?) {
+      await _client.putCard(_self, card);
+    }
+    _checkLive();
+    _db.hostingApplied(rev);
+  }
+
+  @override
+  Future<SocialInvite> createInvite() => _ordered(() async {
+    _published();
+    if (state.hidden) throw const SocialException(SocialFailure.neighborGone);
+    await _applyHosting();
+    final code = SocialInviteCode.create(_self);
+    final until = _now.add(SocialStore.inviteLifetime);
+    _db.issueInvite(code.token, until);
+    return SocialInvite(link: code.link, expiresAt: until);
+  });
+
+  @override
+  Future<SocialNeighbor> acceptInvite(String text) => _ordered(() async {
+    final code = SocialInviteCode.fromText(text);
+    if (code == null) throw const SocialException(SocialFailure.inviteInvalid);
+    if (code.fishId == _self.fishId) throw const SocialException(SocialFailure.ownInvite);
+    if (_db.scannedInviteUsed(code.fishId, code.token)) throw const SocialException(SocialFailure.inviteUsed);
+    if (_db.isBlocked(code.fishId)) throw const SocialException(SocialFailure.inviteInvalid);
+    if (_db.neighborWire(code.fishId) != null) throw const SocialException(SocialFailure.alreadyNeighbors);
+    final from = _published();
+    final to = await _client.getCard(code.fishId);
+    _checkLive();
+    if (to == null) throw const SocialException(SocialFailure.neighborGone);
+    if (to.signingKey != code.signingKey || to.publicKey != code.publicKey) {
+      throw const SocialException(SocialFailure.inviteInvalid);
+    }
+    final now = _now;
+    final frame = sealSocialMail(self: _self, from: from, to: to, kind: 'pair',
+        at: now.millisecondsSinceEpoch, body: {'token': code.token});
+    final id = _db.stagePair(to.card, to.json, now, frame, token: code.token);
+    final pending = _db.pendingMail().firstWhere((entry) => entry.id == id);
+    await _client.postMail(pending.fishId, pending.frame);
+    _checkLive();
+    _db.mailSent(id);
+    _render();
+    return _neighbor(code.fishId);
+  });
+
+  SocialNeighbor _neighbor(String fishId) => state.neighbors.firstWhere((n) => n.card.fishId == fishId,
+      orElse: () => throw const SocialException(SocialFailure.neighborGone));
+
+  @override
+  Future<void> sync() => _syncing ??= _ordered(() async {
+    _render();
+    // A full outbound mailbox must not prevent this phone from receiving.
+    SocialException? pending;
+    try {
+      await _applyHosting();
+    } on SocialException catch (e) {
+      pending = e;
+    }
+    final first = await _drainOutbox();
+    pending ??= first;
+    final frames = await _client.fetchMail(_self);
+    final ack = <String>[];
+    for (final item in frames) {
+      _checkLive();
+      SocialMail mail;
+      try {
+        mail = await openSocialMail(_self, item.body, codec: _client.codec);
+      } on FormatException {
+        ack.add(item.id);
+        continue;
+      }
+      _checkLive();
+      await _receive(mail);
+      ack.add(item.id);
+    }
+    _render();
+    await _client.ackMail(_self, ack);
+    _checkLive();
+    if (frames.isNotEmpty) {
+      final next = await _drainOutbox();
+      pending ??= next;
+    }
+    if (pending != null) throw pending;
+    await _autoVisit();
+  }).whenComplete(() => _syncing = null);
+
+  Future<SocialException?> _drainOutbox() async {
+    SocialException? first;
+    for (final item in _db.pendingMail()) {
+      _checkLive();
+      if (_db.isBlocked(item.fishId)) continue;
+      try {
+        await _client.postMail(item.fishId, item.frame);
+        _checkLive();
+        _db.mailSent(item.id);
+      } on SocialException catch (e) {
+        first ??= e;
+      }
+    }
+    _render();
+    return first;
+  }
+
+  Future<void> _receive(SocialMail mail) async {
+    final from = mail.from;
+    final id = from.card.fishId;
+    final self = _own;
+    if (self == null || id == _self.fishId || _db.isBlocked(id)) return;
+    if (mail.kind == 'pair') {
+      final reply = sealSocialMail(self: _self, from: self, to: from, kind: 'pair_ok',
+          at: _now.millisecondsSinceEpoch, body: const {});
+      _db.redeemInvite(mail.body['token']! as String, from.card, from.json, _now, reply);
+      return;
+    }
+    if (_db.neighborWire(id) == null) return;
+    _db.updateNeighbor(from.card, from.json);
+    if (mail.kind != 'postcard') return;
+    final body = mail.body;
+    final lines = body['transcript']! as List;
+    _db.receivePostcard(VisitPostcard(id: body['id']! as String, kind: PostcardKind.received,
+      guest: from.card, host: self.card, at: DateTime.fromMillisecondsSinceEpoch(body['at']! as int),
+      report: body['reportForHostOwner']! as String, guestGift: body['guestGift']! as String,
+      hostGift: body['hostGift']! as String, transcript: [
+        for (final line in lines) VisitLine(VisitSpeaker.values.byName(line['speaker'] as String), line['text'] as String),
+      ]));
+  }
+
+  @override
+  Future<void> sendVisit(String fishId, {required VisitGift gift, String? note}) =>
+      _ordered(() => _depart(fishId, gift, note));
+
+  Future<void> _depart(String fishId, VisitGift gift, String? note) async {
+    _render();
+    if (_outing != null) throw const SocialException(SocialFailure.outingUnderway);
+    final peer = _neighbor(fishId);
+    final cap = state.pace.perNeighborDailyCap;
+    if (cap != null && peer.visitsToday >= cap) throw const SocialException(SocialFailure.dailyCapReached);
+    if (note != null) requirePublicText([note]);
+    final from = _published();
+    final hosted = await _client.getCard(fishId);
+    _checkLive();
+    if (hosted == null) throw const SocialException(SocialFailure.neighborGone);
+    _db.updateNeighbor(hosted.card, hosted.json);
+    final cached = await _client.codec.verify(_db.neighborWire(fishId));
+    _checkLive();
+    _render();
+    final VisitRunner visitor;
+    try {
+      visitor = ref.read(runner);
+    } on UnimplementedError {
+      throw const SocialException(SocialFailure.noModel);
+    }
+    final trip = SocialOuting(neighbor: _neighbor(fishId), gift: gift, startedAt: _now);
+    _outing = trip;
+    _homecoming = null;
+    _visitFailure = null;
+    _render();
+    unawaited(_travel(trip, visitor, from, cached, note));
+  }
+
+  Future<void> _travel(SocialOuting trip, VisitRunner visitor, SignedSocialCard guest,
+      SignedSocialCard host, String? note) async {
+    final elapsed = Stopwatch()..start();
+    final wait = ref.read(socialWaitProvider);
+    try {
+      final result = await visitor.run(guest: guest.card, host: host.card, gift: trip.gift, note: note);
+      if (!ref.mounted || _outing != trip) return;
+      requirePublicText([result.reportForHostOwner, result.guestGift, result.hostGift,
+        ...result.transcript.map((line) => line.text)]);
+      final left = const Duration(minutes: 1) - elapsed.elapsed;
+      if (left > Duration.zero) await wait(left);
+      if (!ref.mounted || _outing != trip) return;
+      await _ordered(() async {
+        if (_outing != trip) return;
+        final at = _now;
+        final postcard = VisitPostcard(id: randomSocialId(), kind: PostcardKind.sent, guest: guest.card,
+          host: host.card, at: at, report: result.reportForGuestOwner, guestGift: result.guestGift,
+          hostGift: result.hostGift, transcript: result.transcript, read: true);
+        final frame = sealSocialMail(self: _self, from: guest, to: host, kind: 'postcard',
+          at: at.millisecondsSinceEpoch, body: {'id': postcard.id, 'at': at.millisecondsSinceEpoch,
+            'reportForHostOwner': result.reportForHostOwner, 'guestGift': result.guestGift, 'hostGift': result.hostGift,
+            'transcript': [for (final line in result.transcript) {'speaker': line.speaker.name, 'text': line.text}]});
+        _db.finishVisit(postcard, frame);
+        _outing = null;
+        _homecoming = postcard;
+        _render();
+        await _drainOutbox();
+      });
+    } catch (e) {
+      if (ref.mounted && _outing == trip) {
+        _outing = null;
+        _visitFailure = e is SocialException ? e.failure : SocialFailure.noModel;
+        _render();
+      }
+    }
+  }
+
+  Future<void> _autoVisit() async {
+    if (_outing != null || _own == null) return;
+    final pace = state.pace;
+    final days = switch (pace.pace) {
+      VisitPace.manual => 0, VisitPace.daily => 1, VisitPace.everyThreeDays => 3,
+      VisitPace.weekly => 7, VisitPace.custom => pace.customDays,
+    };
+    if (days < 1) return;
+    final last = _db.lastVisitAt;
+    // Compare civil dates without counting 23/25-hour DST days as partial days.
+    DateTime date(DateTime t) { final d = t.toLocal(); return DateTime.utc(d.year, d.month, d.day); }
+    if (last != null && date(_now).difference(date(last)).inDays < days) return;
+    final peers = state.neighbors.where((p) => pace.perNeighborDailyCap == null ||
+        p.visitsToday < pace.perNeighborDailyCap!).toList()
+      ..sort((a,b) => (a.lastVisitAt ?? a.pairedAt).compareTo(b.lastVisitAt ?? b.pairedAt));
+    for (final peer in peers) {
+      try {
+        await _depart(peer.card.fishId, VisitGift.values[Random.secure().nextInt(VisitGift.values.length)], null);
+        return;
+      } on SocialException catch (e) {
+        if (e.failure != SocialFailure.neighborGone) rethrow;
+      }
+    }
+  }
+
+  @override
+  void acknowledgeHomecoming() {
+    if (_homecoming == null && _visitFailure == null) return;
+    _homecoming = null;
+    _visitFailure = null;
+    _render();
+  }
+
+  @override
+  Future<void> markRead(String postcardId) => _ordered(() async { _db.markRead(postcardId); _render(); });
+
+  @override
+  Future<void> keepPostcard(String postcardId) => _ordered(() async { _db.keepPostcard(postcardId); _render(); });
+
+  @override
+  Future<void> setPace(SocialPace pace) => _ordered(() async {
+    if (pace.customDays < 1 || (pace.perNeighborDailyCap ?? 1) < 1) {
+      throw const SocialException(SocialFailure.inviteInvalid);
+    }
+    _db.setPace(pace);
+    _render();
+  });
+
+  @override
+  Future<void> setSharePulse(bool on) => _ordered(() async { _db.setSharePulse(on); _render(); });
+
+  @override
+  Future<void> setHidden(bool on) => _ordered(() async {
+    _db.setHidden(on);
+    _render();
+    await _applyHosting();
+  });
+
+  @override
+  Future<void> removeNeighbor(String fishId, {bool block = false}) => _ordered(() async {
+    _db.removeNeighbor(fishId, block: block);
+    if (_outing?.neighbor.card.fishId == fishId) _outing = null;
+    _render();
+  });
+}
