@@ -447,6 +447,9 @@ void main() {
       ('named send control', '发送按钮现在可以点击了。', false),
       ('reported named control', '她说，保存按钮现在可以点击了。', true),
       ('unquoted report in the same clause', '页面提示说保存按钮现在可以点击了。', true),
+      for (final report in ['页面上的提示框说', '屏幕右侧的通知说', '页面上的对话框询问', '页面上的说明里说'])
+        ('unquoted report from $report', '$report保存按钮现在可以点击了。', true),
+      ('a direct control is named for asking questions', '页面右侧的提问按钮现在可以点击了。', false),
       ('unquoted report before a comma', '据说，保存按钮现在可以点击了，旁边还显示着刚保存的工作记录。', true),
       ('an unquoted report ends at a full stop', '页面提示说请稍等。保存按钮现在可以点击了。', false),
       ('a control name includes an explanation', '页面右侧的说明按钮现在可以点击了。', false),
