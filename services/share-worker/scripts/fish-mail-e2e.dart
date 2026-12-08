@@ -1,5 +1,7 @@
 // Start wrangler dev in services/share-worker, then from packages/dsh_remote:
-//   dart pub get
+// Set PUB_HOSTED_URL to the hosted URL in packages/dsh_remote/pubspec.lock
+// (currently https://pub.flutter-io.cn); a different mirror fails locked setup.
+//   dart pub get --enforce-lockfile
 //   dart --packages=.dart_tool/package_config.json ../../services/share-worker/scripts/fish-mail-e2e.dart [origin]
 // Retry an incomplete cleanup with the same command and --cleanup <recovery.json>.
 // Cleanup checks current state; let earlier unconfirmed writes finish before
