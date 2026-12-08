@@ -115,7 +115,7 @@ export class BlindMailbox {
     sql.exec('CREATE INDEX IF NOT EXISTS frame_time ON frames(at)');
     // Keep the four-column frame table readable and writable by prior versions.
     // Legacy rows have no source mapping and still count toward total capacity.
-    sql.exec('CREATE TABLE IF NOT EXISTS frame_sources (id TEXT PRIMARY KEY REFERENCES frames(id) ON DELETE CASCADE, source TEXT NOT NULL)');
+    sql.exec('CREATE TABLE IF NOT EXISTS frame_sources (id TEXT PRIMARY KEY REFERENCES frames(id) ON DELETE CASCADE, source TEXT NOT NULL) WITHOUT ROWID');
     sql.exec('CREATE INDEX IF NOT EXISTS frame_sources_source ON frame_sources(source)');
     sql.exec('CREATE TABLE IF NOT EXISTS seen (sig TEXT PRIMARY KEY, until INTEGER NOT NULL)');
     sql.exec('CREATE INDEX IF NOT EXISTS seen_until ON seen(until)');
