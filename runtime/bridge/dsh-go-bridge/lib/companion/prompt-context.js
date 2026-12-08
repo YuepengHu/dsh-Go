@@ -208,7 +208,15 @@ function withScreenDetails(session, options, { includeObservations = true } = {}
   const legacy = message => legacyScreenDirection(receipts.get(message)?.message ?? message);
   const spoken = new Set(screen.filter(message => !legacy(message)).map(message => message.id));
   // Do not introduce a corrected message when it was absent from this request.
-  const selected = options.messages.filter(message => !spoken.has(message.id) || !legacy(message));
+  const selected = options.messages.filter(message => {
+    if (!legacy(message)) return true;
+    if (spoken.has(message.id)) return false;
+    const receipt = receipts.get(message);
+    if (!Number.isSafeInteger(receipt?.saidAtUtc)) return true;
+    // A direction-only record can carry a readable observation in ordinary
+    // history. Neither the observation nor the direction was spoken for a summary.
+    return includeObservations && screenObservation(receipt.saw) !== '';
+  });
   let changed = selected.length !== options.messages.length;
   const messages = selected.map(message => {
     const receipt = receipts.get(message);
@@ -701,31 +709,12 @@ export function createCompanionPromptContext({ now = Date.now, instanceId = rand
         sessions.delete(agent.id);
       }
     },
-    // Called only for a marked main-loop request by the final LlmRuntime
-    // adapter boundary. No text is added to Session, projections or snapshots.
     forCompaction(agent, messages) {
       if (closed || !live(agent)) return messages;
-      const directions = new Set(messages.filter(legacyScreenDirection).map(message => message.id));
-      const superseded = new Set();
-      // The first visible words may be in the retained tail. A smaller summary
-      // span can omit their obsolete direction without importing the later words.
-      if (directions.size) {
-        for (const seq of agent.session.surface.nodes) {
-          const event = agent.session.eventAt(seq);
-          if (event?.type !== 'assistant/message' || !Number.isSafeInteger(event.data.saidAtUtc)) continue;
-          const message = event.data.message;
-          if (directions.has(message.id) && message.content.length === 1 &&
-              message.content[0].type === 'text' && hasScreenWords(message.content[0].text)) {
-            superseded.add(message.id);
-            directions.delete(message.id);
-            if (!directions.size) break;
-          }
-        }
-      }
-      const selected = superseded.size ? messages.filter(message =>
-        !superseded.has(message.id) || !legacyScreenDirection(message)) : messages;
-      return withScreenDetails(agent.session, { messages: selected }, { includeObservations: false }).messages;
+      return withScreenDetails(agent.session, { messages }, { includeObservations: false }).messages;
     },
+    // Called only for a marked main-loop request by the final LlmRuntime
+    // adapter boundary. No text is added to Session, projections or snapshots.
     forRequest(agent, options) {
       if (retiredPhoneAgents.has(agent)) throw stalePhone();
       const current = lookupPhone(agent);
