@@ -149,6 +149,22 @@ test('a temporary read failure waits for the next cache delivery without polling
   assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['B card','B']]);
 });
 
+test('a cache delivered during a failed read lets the waiting scripts resume in order',async()=>{
+  const p=page(true);await p.initial();p.draw('B','center','first','last');await tick();
+  p.cache('A','B',2);p.reject();await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H']]);
+  p.answer('B',2);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['center','B'],['last','T']]);
+});
+
+test('a failed recovery read waits for fresh evidence before trying again',async()=>{
+  const p=page();await p.initial();p.draw('B','B card');await tick();
+  p.cache('A','B',2);p.reject();await tick();p.reject();await tick();
+  assert.deepEqual(p.pending,[]);assert.deepEqual(Array.from(p.journal),[]);
+  p.cache('A','B',3);p.answer('B',3);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['B card','B']]);
+});
+
 test('a cache delivery that arrived first and a genuinely new node still work',async()=>{
   const p=page();await p.initial();p.cache('A','B',2);p.draw('B','B card');
   p.answer('B',2);await tick();p.draw('C','C card');p.answer('C',3,['C']);await tick();
