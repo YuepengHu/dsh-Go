@@ -1,0 +1,280 @@
+// Start wrangler dev in services/share-worker, then from packages/dsh_remote:
+//   dart pub get
+//   dart --packages=.dart_tool/package_config.json ../../services/share-worker/scripts/fish-mail-e2e.dart [origin]
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
+
+import 'package:crypto/crypto.dart' as hashes;
+import 'package:cryptography/cryptography.dart';
+import 'package:dsh_remote/dsh_remote.dart'
+    show NoiseIkSession, NoiseRole, X25519KeyPair;
+
+typedef Json = Map<String, dynamic>;
+
+final _ed = Ed25519();
+String _b64(List<int> bytes) => base64Url.encode(bytes).replaceAll('=', '');
+List<int> _bytes(String value) => base64Url.decode(base64Url.normalize(value));
+String _fishId(List<int> key) => hashes.sha256
+    .convert([...utf8.encode('dsh.fish.id.v1\n'), ...key])
+    .toString()
+    .substring(0, 20);
+
+String _canonical(Object? value) {
+  if (value is Map<String, dynamic>) {
+    final keys = value.keys.toList()..sort();
+    return '{${keys.map((k) => '${jsonEncode(k)}:${_canonical(value[k])}').join(',')}}';
+  }
+  if (value is List) return '[${value.map(_canonical).join(',')}]';
+  if (value == null || value is String || value is bool || value is int)
+    return jsonEncode(value);
+  throw const FormatException('unexpected signed JSON value');
+}
+
+void _check(bool ok, String step) {
+  if (!ok) throw StateError(step);
+}
+
+class _Fish {
+  _Fish(this.signing, this.box, this.card);
+  final SimpleKeyPair signing;
+  final X25519KeyPair box;
+  final Json card;
+  String get id => card['fishId'] as String;
+
+  static Future<_Fish> create(String name) async {
+    final signing = await _ed.newKeyPair();
+    final public = await signing.extractPublicKey();
+    final box = X25519KeyPair.generate();
+    final card = <String, dynamic>{
+      'schema': 'dsh.fish.card.v2',
+      'fishId': _fishId(public.bytes),
+      'publicKey': box.publicKeyBase64Url,
+      'signingKey': _b64(public.bytes),
+      'fishName': name,
+      'ownerAlias': 'E2E',
+      'publicPersona': '邻里演练',
+      'greetingLine': '你好',
+      'tags': ['🐳'],
+      'whaleIsland': null,
+      'updatedAtMs': DateTime.now().millisecondsSinceEpoch,
+    };
+    final signature = await _ed.sign(
+      utf8.encode(_canonical(card)),
+      keyPair: signing,
+    );
+    card['signature'] = _b64(signature.bytes);
+    return _Fish(signing, box, card);
+  }
+
+  NoiseIkSession session(NoiseRole role, Json peer, String recipient) =>
+      NoiseIkSession(
+        role: role,
+        localPrivateKey: box.privateKeyBase64Url,
+        localPublicKey: box.publicKeyBase64Url,
+        remotePublicKey: peer['publicKey'] as String,
+        prologue: utf8.encode('dsh.fish.mail.v1\n$recipient'),
+      );
+}
+
+Future<void> _verifyCard(Json card, String expectedId) async {
+  final payload = Map<String, dynamic>.from(card);
+  final sig = _bytes(payload.remove('signature') as String);
+  final key = SimplePublicKey(
+    _bytes(card['signingKey'] as String),
+    type: KeyPairType.ed25519,
+  );
+  _check(
+    card['schema'] == 'dsh.fish.card.v2' &&
+        card['fishId'] == expectedId &&
+        _fishId(key.bytes) == expectedId,
+    'card identity mismatch',
+  );
+  _check(
+    await _ed.verify(
+      utf8.encode(_canonical(payload)),
+      signature: Signature(sig, publicKey: key),
+    ),
+    'card signature mismatch',
+  );
+}
+
+class _Mailbox {
+  _Mailbox(this.origin);
+  final Uri origin;
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+  int lastTime = 0;
+
+  Future<dynamic> request(
+    String method,
+    String fishId,
+    String action, {
+    _Fish? signer,
+    List<int> body = const [],
+    int expected = 204,
+  }) async {
+    final uri = origin.resolve('/api/fish/v1/$fishId/$action');
+    final req = await client.openUrl(method, uri);
+    req.followRedirects = false;
+    if (signer != null) {
+      // Identical reads in the same millisecond would have identical signatures.
+      lastTime = math.max(lastTime + 1, DateTime.now().millisecondsSinceEpoch);
+      final message =
+          'dsh.fish.req.v1\n$method\n${uri.path}\n$lastTime\n${hashes.sha256.convert(body)}';
+      final sig = await _ed.sign(utf8.encode(message), keyPair: signer.signing);
+      req.headers.set('X-Fish-Key', signer.card['signingKey']);
+      req.headers.set('X-Fish-Time', lastTime);
+      req.headers.set('X-Fish-Sig', _b64(sig.bytes));
+    }
+    if (body.isNotEmpty) {
+      req.headers.contentType = action == 'mail'
+          ? ContentType.binary
+          : ContentType.json;
+      req.add(body);
+    }
+    final res = await req.close().timeout(const Duration(seconds: 20));
+    final text = await res
+        .transform(utf8.decoder)
+        .join()
+        .timeout(const Duration(seconds: 20));
+    _check(
+      res.statusCode == expected,
+      '$method $action expected $expected, got ${res.statusCode}',
+    );
+    return text.isEmpty ? null : jsonDecode(text);
+  }
+
+  Future<void> exchange(
+    _Fish sender,
+    Json peerCard,
+    _Fish recipient,
+    Json senderCard,
+  ) async {
+    // Both parties have already fetched and verified their neighbor's card.
+    final outgoing = sender.session(
+      NoiseRole.initiator,
+      peerCard,
+      recipient.id,
+    );
+    final message = {
+      'v': 1,
+      'kind': 'card',
+      'from': sender.card,
+      'at': DateTime.now().millisecondsSinceEpoch,
+      'body': <String, dynamic>{},
+    };
+    try {
+      final frame = outgoing.writeHandshake(utf8.encode(jsonEncode(message)));
+      await request('POST', recipient.id, 'mail', body: frame);
+    } finally {
+      outgoing.destroy();
+    }
+
+    final inbox = await request(
+      'GET',
+      recipient.id,
+      'mail',
+      signer: recipient,
+      expected: 200,
+    );
+    final frames = inbox['frames'] as List;
+    _check(frames.length == 1, 'recipient expected exactly one new frame');
+    final frame = frames.single as Json;
+    final incoming = recipient.session(
+      NoiseRole.responder,
+      senderCard,
+      recipient.id,
+    );
+    try {
+      final envelope = jsonDecode(
+        utf8.decode(incoming.readHandshake(_bytes(frame['body'] as String))),
+      ) as Json;
+      final from = envelope['from'] as Json;
+      await _verifyCard(from, sender.id);
+      _check(
+        _b64(incoming.remoteStatic!) == from['publicKey'],
+        'handshake/card X25519 identity mismatch',
+      );
+      _check(
+        _canonical(envelope) == _canonical(message),
+        'decrypted mail differs from the sent envelope',
+      );
+    } finally {
+      incoming.destroy();
+    }
+
+    await request(
+      'POST',
+      recipient.id,
+      'mail/ack',
+      signer: recipient,
+      body: utf8.encode(
+        jsonEncode({
+          'ids': [frame['id']],
+        }),
+      ),
+    );
+    final empty = await request(
+      'GET',
+      recipient.id,
+      'mail',
+      signer: recipient,
+      expected: 200,
+    );
+    _check(
+      (empty['frames'] as List).isEmpty,
+      'acknowledged frame remains in mailbox',
+    );
+  }
+}
+
+Future<void> main(List<String> args) async {
+  if (args.length > 1)
+    throw ArgumentError('usage: fish-mail-e2e.dart [origin]');
+  final api = _Mailbox(
+    Uri.parse(args.isEmpty ? 'http://127.0.0.1:8787' : args.single),
+  );
+  final fish = await Future.wait([_Fish.create('小汐'), _Fish.create('泡泡')]);
+  final published = <_Fish>[];
+  try {
+    final cards = <Json>[];
+    for (final f in fish) {
+      await api.request(
+        'PUT',
+        f.id,
+        'card',
+        signer: f,
+        body: utf8.encode(jsonEncode(f.card)),
+      );
+      published.add(f);
+      final card =
+          await api.request('GET', f.id, 'card', expected: 200) as Json;
+      await _verifyCard(card, f.id);
+      _check(
+        _canonical(card) == _canonical(f.card),
+        'hosted card differs from published card',
+      );
+      cards.add(card);
+    }
+    stdout.writeln('ok - 两份独立身份，双方托管名片均已验签');
+    await api.exchange(fish[0], cards[1], fish[1], cards[0]);
+    await api.exchange(fish[1], cards[0], fish[0], cards[1]);
+    stdout.writeln('ok - 双向 Noise IK 投信、解密、发送者校验、ack 与空箱复读');
+  } finally {
+    try {
+      await Future.wait(
+        published.map((f) async {
+          await api.request('DELETE', f.id, 'card', signer: f);
+          await api.request('GET', f.id, 'card', expected: 404);
+        }),
+      );
+    } finally {
+      for (final f in fish) {
+        f.box.destroy();
+        f.signing.destroy();
+      }
+      api.client.close(force: true);
+    }
+  }
+  stdout.writeln('ok - 双方深潜，名片均返回 404');
+}
