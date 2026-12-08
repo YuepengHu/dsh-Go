@@ -401,7 +401,16 @@ ${lowPower ? tavernCalmJs : ''}
   var stream=null,writing=false,streamViewport=0,streamY=0,followStream=false,readingStreamY=null,resizeFollows=null,afterStream=null;
   function streamScrolled(){
     var y=window.scrollY;
+    if(!stream){
+      if(afterStream&&y!==afterStream.from){
+        // Draft removal clamped the view. A later change in this gap is the reader's.
+        afterStream.moved=true;
+        if(window.removeEventListener)window.removeEventListener('scroll',streamScrolled);
+      }
+      return;
+    }
     if(y===streamY)return;
+    afterStream=null;
     var height=window.innerHeight,extent=document.body.scrollHeight;
     var near=y+height>=extent-80;
     // A position change may precede resize. Keep the old reading intent for
@@ -427,6 +436,18 @@ ${lowPower ? tavernCalmJs : ''}
     if(!stream&&afterStream&&afterStream.to===null&&window.scrollY===afterStream.from)return true;
     return !streamReading()&&nearBottom();
   }
+  function startStreamIntent(){
+    if(afterStream)streamScrolled();
+    var reading=streamReading();
+    if(afterStream&&afterStream.moved){
+      reading=window.scrollY<afterStream.from;afterStream=null;
+    }
+    var stay=!reading&&((afterStream&&afterStream.to===null)||nearBottom());
+    streamViewport=window.innerHeight;streamY=window.scrollY;resizeFollows=null;
+    readingStreamY=reading?streamY:null;
+    if(!reading)afterStream=null;
+    return stay;
+  }
   function streamResized(){
     var height=window.innerHeight;
     if(!stream||height===streamViewport)return;
@@ -440,12 +461,14 @@ ${lowPower ? tavernCalmJs : ''}
       toBottom();streamY=window.scrollY;
     }
   }
-  function clearStream(){
-    if(!stream)return;
+  function clearStream(waitForRow){
+    if(!stream){
+      if(!waitForRow&&afterStream&&window.removeEventListener)window.removeEventListener('scroll',streamScrolled);
+      return;
+    }
     var resized=window.innerHeight!==streamViewport;
     var readAt=streamReading()?window.scrollY:null;
     if(window.removeEventListener){
-      window.removeEventListener('scroll',streamScrolled);
       window.removeEventListener('resize',streamResized);
     }
     stream.remove();stream=null;
@@ -453,6 +476,10 @@ ${lowPower ? tavernCalmJs : ''}
       readingStreamY=window.scrollY;
       if(readingStreamY<readAt)afterStream={from:readingStreamY,to:readAt};
     }else if(resized)afterStream={from:window.scrollY,to:null};
+    // During a clamp, one passive listener can distinguish a real trip away and back.
+    if((!waitForRow||!afterStream||afterStream.to===null)&&window.removeEventListener){
+      window.removeEventListener('scroll',streamScrolled);
+    }
   }
   // What a screen reader is told without moving there (#dsh-live): emptied
   // first, so the same words twice are said twice.
@@ -531,11 +558,10 @@ ${lowPower ? tavernCalmJs : ''}
       else if(clamp&&clamp.to!==null&&window.scrollY===clamp.from)window.scrollTo({top:clamp.to,behavior:'instant'});
     },
     stream:function(name,html){
-      if(html===null){clearStream();return;}
-      var stay=(!stream||!streamReading())&&nearBottom();
+      if(html===null){clearStream(true);return;}
+      var stay=stream?!streamReading()&&nearBottom():startStreamIntent();
       writing=true;
       if(!stream){
-        streamViewport=window.innerHeight;streamY=window.scrollY;readingStreamY=null;resizeFollows=null;afterStream=null;
         if(window.addEventListener){
           window.addEventListener('scroll',streamScrolled,{passive:true});
           window.addEventListener('resize',streamResized);
