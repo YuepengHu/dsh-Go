@@ -133,6 +133,39 @@ class SafDocumentListingTest {
         assertEquals(2, calls[id("objects/shared") to SafDocumentAccess.WRITE])
     }
 
+    @Test fun directoryAliasesKeepCanonicalEntriesWriteProtected() {
+        file("objects/physical/ordinary")
+        file("payload/shared")
+        link("objects/physical/linked", "../../payload/shared")
+        link("views/mount", "../objects/physical")
+        val calls = mutableListOf<Pair<String, Int>>()
+        val grants = mapOf(
+            id("views/mount") to SafDocumentAccess.READ,
+            id("objects/physical") to SafDocumentAccess.READ,
+            id("views/mount/ordinary") to 3,
+            id("views/mount/linked") to 3,
+            id("objects/physical/ordinary") to SafDocumentAccess.READ,
+            id("objects/physical/linked") to SafDocumentAccess.READ,
+            id("payload/shared") to 3,
+        )
+        val access = SafDocumentAccess({ document, flags ->
+            calls += document.toString() to flags
+            (grants[document.toString()] ?: 0) and flags == flags
+        }, { _, _, _ -> false })
+        val rows = documents.children(id("views/mount"), access)
+        assertEquals(setOf("ordinary", "linked"), rows.map { it.name }.toSet())
+        for (row in rows) {
+            assertEquals(id("views/mount/${row.name}"), row.id)
+            assertTrue(row.readable && row.canCopy)
+            assertFalse(row.writable)
+            assertFalse(row.canDelete)
+            assertFalse(row.canRename)
+            assertFalse(row.canMove)
+            assertTrue(calls.contains(id("objects/physical/${row.name}") to SafDocumentAccess.WRITE))
+        }
+        assertTrue(calls.contains(id("payload/shared") to SafDocumentAccess.READ))
+    }
+
     @Test fun revocationBetweenQueriesChangesCapabilitiesAndBlocksTheNextOpen() {
         file("item")
         var writeAllowed = true
