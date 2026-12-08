@@ -44,15 +44,14 @@ function dshScope(m){
   var seen=dshScope.seen||(dshScope.seen=new WeakSet());
   var id=box.dataset.dshScope||(box.dataset.dshScope=String(dshScope.next=(dshScope.next||0)+1));
   var at='.mes_text[data-dsh-scope="'+id+'"]';
-  // The page's root, as an element name (not a ::part(body) argument), and
-  // `html body` / `html > body` / `:root body`, which are one root here.
-  var chain=/(^|[\s,>+~(])(?:html|:root)\s*>?\s*(?=body(?![\w-]))/gi;
-  var top=/(^|[\s,>+~]|(?<!::part)\()(?:html|body|:root)(?=$|[\s,>+~.#:\[)])/gi;
+  // Leave quoted values, CSS escapes and part names alone. A page's html
+  // and body (including html > body) share the same message root.
+  var rootToken=/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\\.|::part\((?:\\.|[^)\\])*\)|(^|[\s,>+~(])(?:(?:html|:root)(?:\s*>\s*|\s+)body|html|body|:root)(?=$|[\s,>+~.#:\[)])/gi;
   function rules(list){
     for(var i=0;i<list.length;i++){
       var r=list[i],sel=r.selectorText;
       if(sel){
-        var scoped=sel.replace(chain,'$1').replace(top,'$1'+at);
+        var scoped=sel.replace(rootToken,function(token,lead){return lead===undefined?token:lead+at;});
         if(scoped!==sel)r.selectorText=scoped;
       }
       if(r.cssRules)rules(r.cssRules);
