@@ -325,6 +325,7 @@ function dom(w) {
   w.document = {
     createElement(tag) {
       const el = { tag, style: { setProperty: (k, v, p) => (el.css = [k, v, p]) }, found: [] };
+      el.contains = (node) => el.found.includes(node);
       el.querySelectorAll = () => el.found;
       el.querySelector = (sel) => el.found.find((x) => sel === `[data-dsh-press="${x.dataset.dshPress}"]`) || null;
       made.push(el);
@@ -390,4 +391,39 @@ test('ST places for buttons: made once, out of sight; what lands there told to t
   w.press('9');
   assert.equal(icon.clicks, 1);
   assert.equal(menu.clicks, 0);
+});
+
+test('a copied menu button has its own action while the original keeps its tray ID', () => {
+  const { w, posts, observers } = page();
+  const made = dom(w);
+  w.hostAnchors();
+  const host = made[0];
+  const original = button('名单');
+  host.found = [original];
+  observers[0].fn();
+  const originalId = posts.at(-1).buttons[0].id;
+
+  // cloneNode(true) copies attributes, including a host-written data attribute.
+  const copy = button('名单');
+  Object.assign(copy.dataset, original.dataset);
+  host.found = [copy, original];
+  w.press(originalId); // The new DOM order precedes the observer notification.
+  assert.deepEqual([original.clicks, copy.clicks], [1, 0]);
+
+  observers[0].fn();
+  const [copyEntry, originalEntry] = posts.at(-1).buttons;
+  assert.equal(originalEntry.id, originalId);
+  assert.notEqual(copyEntry.id, originalId);
+  w.press(copyEntry.id);
+  assert.deepEqual([original.clicks, copy.clicks], [1, 1]);
+
+  host.found = [copy];
+  w.press(originalId);
+  observers[0].fn();
+  assert.deepEqual(posts.at(-1).buttons, [copyEntry]);
+  assert.deepEqual([original.clicks, copy.clicks], [1, 1]);
+
+  host.found = [original, copy];
+  observers[0].fn();
+  assert.deepEqual(posts.at(-1).buttons, [originalEntry, copyEntry]);
 });
