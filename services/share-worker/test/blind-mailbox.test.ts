@@ -42,7 +42,10 @@ class Storage extends SqliteDoStorage {
     delete: (k: string) => this.db.prepare('DELETE FROM kv WHERE k=?').run(k),
   };
   async setAlarm(at: number) { this.alarm = at; }
-  async deleteAll() { this.db.exec('DELETE FROM kv'); }
+  async deleteAll() {
+    this.db.exec('DELETE FROM kv; DROP TABLE IF EXISTS frames; DROP TABLE IF EXISTS seen');
+    this.alarm = null;
+  }
 }
 
 function namespace<T extends BlindMailbox | FishMailQuota>(Type: new(s: DurableObjectState) => T) {
@@ -182,6 +185,31 @@ describe('fish cards and blind mail', () => {
     vi.setSystemTime(START + 2 * WEEK);
     await box.object.alarm();
     expect((await (await get()).json()).frames).toEqual([]);
+  });
+
+  it('reclaims an idle hidden mailbox, preserves a remaining card or replay marker, and accepts a new delivery', async () => {
+    const { fish, boxes, get, post, call } = setup();
+    await call(fish.signed('PUT', 'card', JSON.stringify(fish.card)));
+    const box = boxes.entry(fish.id);
+    vi.setSystemTime(START + FIVE_MIN + 1);
+    await box.object.alarm();
+    const read = () => call(new Request(ORIGIN + fish.path('card')));
+    expect(await (await read()).json()).toEqual(fish.card);
+
+    const deletedAt = Date.now();
+    const hide = () => call(fish.signed('DELETE', 'card', undefined, deletedAt));
+    expect((await hide()).status).toBe(204);
+    vi.setSystemTime(deletedAt + FIVE_MIN);
+    await box.object.alarm();
+    await expectError(await hide(), 401, 'bad_signature');
+
+    vi.setSystemTime(deletedAt + FIVE_MIN + 1);
+    await box.object.alarm();
+    expect(box.storage.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name <> 'kv'").all()).toEqual([]);
+    expect(box.storage.alarm).toBe(null);
+    expect((await read()).status).toBe(404);
+    expect((await post(Uint8Array.of(7))).status).toBe(204);
+    expect((await (await get()).json()).frames).toEqual([{ id: expect.any(String), at: Date.now(), body: 'Bw' }]);
   });
 
   it('enforces both per-minute admission and a rolling per-client byte quota shared by all recipients', async () => {
