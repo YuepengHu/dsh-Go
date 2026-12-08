@@ -36,7 +36,10 @@ final _hostPath = RegExp(
 );
 final _hostDot = RegExp(r'[.．｡]');
 final _trailingPunctuation = RegExp(r'[.,!?:;)\]}）】》」』]+$');
-final _phone = RegExp(r'(?<![a-z\d])(?:\+?\d[ ().-]*){6,14}\d(?![a-z\d])', caseSensitive: false);
+final _phone = RegExp(
+  r'(?<![a-z\d\uFF10-\uFF19])(?:\+?[\d\uFF10-\uFF19][ ().-]*){6,14}[\d\uFF10-\uFF19](?![a-z\d\uFF10-\uFF19])',
+  caseSensitive: false,
+);
 final _path = RegExp(
   r'''(?:[a-z]:[\\/]|\\\\|(?<![\w<])(?:~|\.{1,2})?/)[^\s\x00-\x1f<>"'，。！？；、]+''',
   caseSensitive: false,
