@@ -1622,6 +1622,34 @@ void main() {
     });
   }
 
+  test('a superseded source must not raise the timestamp of a surviving Host reply', () {
+    final old = say('user::old', '旧问题', role: 'user');
+    final current = say('user::live', '现在呢？', role: 'user');
+    store.editMessage(id: 'user::old', expectedSourceRev: 1, text: '改过的问题');
+    final rev = store.archive['control_revision']! as int;
+    void reply(MemoryRow question, String id, int time) {
+      expect(store.deferConfirmedHostReply(source: question, requestId: id, controlRevision: rev,
+        text: id, saidAt: DateTime.fromMillisecondsSinceEpoch(time, isUtc: true)), isTrue);
+    }
+    reply(old, 'superseded', now + 1000);
+    reply(current, 'earlier', now - 1000);
+    deferScreen('screen::later');
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    final side = sqlite3.open(path);
+    for (final trigger in side.select("SELECT name FROM sqlite_schema WHERE type='trigger'")) {
+      side.execute('DROP TRIGGER ${trigger['name']}');
+    }
+    side.execute('DROP TABLE original_receipt_order');
+    final index = side.select("PRAGMA index_list('shown_screen_lines')").single['name'] as String;
+    side.close();
+    damageUsagePage(path, index);
+    open();
+    expect(store.messages().map((row) => row['id']), [
+      'user::old', 'user::live', 'reply:user::live:earlier', 'screen::later',
+    ]);
+  });
+
   for (final order in ['one legacy table', 'recorded across tables', 'unknown across tables',
       'legacy with equal timestamps', 'only invalid rows in the unreadable table']) {
     test('an unreadable archive index preserves recoverable receipt order: $order', () {
