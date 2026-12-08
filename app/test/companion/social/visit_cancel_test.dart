@@ -28,8 +28,9 @@ void main() {
       final runner = DiplomaticRunner(({required system, required input, required maxTokens, cancelled}) async {
         final n = ++calls;
         try {
-          if (n < stage)
+          if (n < stage) {
             return '{"guestGift":"mint tea","hostGift":"spoon","rounds":[{"guest":"A warm cup?","host":"Come in."}]}';
+          }
           waiting.complete();
           await cancelled!;
           await drain.future;

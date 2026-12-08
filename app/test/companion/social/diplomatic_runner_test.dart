@@ -170,6 +170,30 @@ void main() {
     }
   });
 
+  test('an English gift name must appear as a word in the homecoming', () async {
+    final inputs = <String>[];
+    final runner = DiplomaticRunner(
+      _script([
+        {
+          'guestGift': 'tea',
+          'hostGift': 'pen',
+          'rounds': [
+            {'guest': 'I brought tea.', 'host': 'Take this pen.'},
+          ],
+        },
+        {
+          'reportForGuestOwner': ['I left the tea there.', 'The open window smelled of rain.', 'I walked home.'],
+          'reportForHostOwner': ['I liked your window.', 'The sill was still wet when I left.'],
+        },
+      ], inputs),
+      () => 'en',
+    );
+    await expectLater(
+      runner.run(guest: _guest, host: _host, gift: VisitGift.tea),
+      throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.noModel)),
+    );
+  });
+
   test('the final redaction pass cannot turn a full report into a partial one', () async {
     final inputs = <String>[];
     final runner = DiplomaticRunner(

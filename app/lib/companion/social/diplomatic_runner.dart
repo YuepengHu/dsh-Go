@@ -107,8 +107,7 @@ Return only {"reportForGuestOwner":["…","…","…"],"reportForHostOwner":["�
       );
       final home = _report(record['reportForGuestOwner'], 3, 4, english);
       final postcard = _report(record['reportForHostOwner'], 2, 3, english);
-      final homeText = home.toLowerCase();
-      if (!homeText.contains(hostGift.toLowerCase()) || (sent.isNotEmpty && !homeText.contains(sent.toLowerCase()))) {
+      if (!_mentions(home, hostGift, english) || (sent.isNotEmpty && !_mentions(home, sent, english))) {
         throw const FormatException();
       }
       checkCancellation();
@@ -175,6 +174,12 @@ String _utterance(Object? value) {
     throw const FormatException();
   }
   return text;
+}
+
+bool _mentions(String report, String gift, bool english) {
+  if (!english) return report.toLowerCase().contains(gift.toLowerCase());
+  const word = r'[\p{L}\p{M}\p{N}_]';
+  return RegExp('(?<!$word)${RegExp.escape(gift)}(?!$word)', caseSensitive: false, unicode: true).hasMatch(report);
 }
 
 String _report(Object? value, int min, int max, bool english) {
