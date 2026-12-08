@@ -90,11 +90,17 @@ bool _islandUsesZod(String html, String scripts) {
     for (final name in mentions) {
       if (name[1] == null) {
         if (name[0] == "'z'" || name[0] == '"z"' || name[0] == '`z`') literalKey = true;
-      } else if (_needsFactory(code, name, allowArrow: () =>
-          runnable && (!ambiguous || (arrowNames ??= _arrowNameStarts(code)).contains(name.start)))) {
-        used = true;
       } else {
-        owned = true;
+        var dataArrow = false;
+        final factory = _needsFactory(code, name, allowArrow: () {
+          dataArrow = !runnable;
+          return dataArrow || !ambiguous || (arrowNames ??= _arrowNameStarts(code)).contains(name.start);
+        });
+        if (!factory) {
+          owned = true;
+        } else if (!dataArrow) {
+          used = true;
+        }
       }
     }
   }
