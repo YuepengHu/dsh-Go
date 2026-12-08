@@ -102,47 +102,54 @@ bool tavernFenceIsHtml(String info, String body) =>
 /// 酒馆助手's test for a front end (its isFrontend).
 bool tavernIsFrontend(String code) => code.contains('html>') || code.contains('<head>') || code.contains('<body');
 
-/// Elements whose text a blank line does not end: style and script (their
-/// CSS and code), pre and textarea (their text as written), and comments.
-final _rawBound = RegExp(
-  r'<(style|script|pre|textarea)\b[^>]*>|</(style|script|pre|textarea)\s*>|<!--|-->',
+// Blank lines separate prose. Consume complete tags so examples in quoted
+// attributes cannot start or end a preformatted block.
+final _blankLine = RegExp(r'\n[ \t]*\n');
+final _blockToken = RegExp(
+  r'''(\n[ \t]*\n)|<!--|<(/?)([a-z][\w:.-]*)(?=[ \t\n\f\r/>])(?:[^<>"']|"[^"]*"|'[^']*')*>''',
   caseSensitive: false,
 );
+final _blockTextEnd = {
+  for (final name in ['style', 'script', 'textarea']) name: RegExp('</$name\\s*>', caseSensitive: false),
+};
 
-/// [text]'s blocks, as blank lines part them; never inside a style, script,
-/// pre, textarea or comment, whose blank lines are its own.
+/// [text]'s blocks, keeping a preformatted element or comment intact.
 List<String> tavernHtmlBlocks(String text) {
+  if (!_blankLine.hasMatch(text)) return [text];
+  if (!text.contains('<')) return text.split(_blankLine);
   final blocks = <String>[];
-  String? open;
-  var at = 0;
-  // The blank line kept as written, its spaces too, where it is the block's own.
-  String? gap;
-  void each(String block) {
-    if (open != null) {
-      blocks.last = '${blocks.last}$gap$block';
+  var start = 0;
+  var preDepth = 0;
+  var tokens = _blockToken.allMatches(text).iterator;
+  while (tokens.moveNext()) {
+    final token = tokens.current;
+    if (token[1] != null) {
+      if (preDepth == 0) {
+        blocks.add(text.substring(start, token.start));
+        start = token.end;
+      }
+    } else if (token[0] == '<!--') {
+      final end = text.indexOf('-->', token.end);
+      if (end < 0) break;
+      tokens = _blockToken.allMatches(text, end + 3).iterator;
     } else {
-      blocks.add(block);
-    }
-    for (final m in _rawBound.allMatches(block)) {
-      final tag = m[0]!;
-      if (open == null) {
-        if (tag == '<!--') {
-          open = '-->';
-        } else if (m[1] != null) {
-          open = m[1]!.toLowerCase();
+      final name = token[3]!.toLowerCase();
+      final closing = token[2] == '/';
+      final endPattern = _blockTextEnd[name];
+      if (name == 'pre') {
+        if (!closing) {
+          preDepth++;
+        } else if (preDepth > 0) {
+          preDepth--;
         }
-      } else if (open == '-->' ? tag == '-->' : m[2]?.toLowerCase() == open) {
-        open = null;
+      } else if (!closing && endPattern != null) {
+        final end = endPattern.allMatches(text, token.end).firstOrNull;
+        if (end == null) break;
+        tokens = _blockToken.allMatches(text, end.end).iterator;
       }
     }
   }
-
-  for (final blank in RegExp(r'\n[ \t]*\n').allMatches(text)) {
-    each(text.substring(at, blank.start));
-    gap = blank[0];
-    at = blank.end;
-  }
-  each(text.substring(at));
+  blocks.add(text.substring(start));
   return blocks;
 }
 
