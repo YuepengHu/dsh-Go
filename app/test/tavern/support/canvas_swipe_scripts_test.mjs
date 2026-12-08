@@ -33,6 +33,7 @@ function documentFor(execute) {
       get lastElementChild(){return this.children.at(-1) || null;},
       get nextElementSibling(){return this.parentNode?.children[this.parentNode.children.indexOf(this)+1] || null;},
       get isConnected(){return this===root || !!this.parentNode?.isConnected;},
+      contains(n){return n===this || this.children.some(c=>c.contains(n));},
       appendChild(c){return this.insertBefore(c,null);},
       insertBefore(c,at){
         c.remove();this.children.splice(at===null?this.children.length:this.children.indexOf(at),0,c);
@@ -65,25 +66,33 @@ function documentFor(execute) {
     documentElement:root,querySelectorAll:()=>[],addEventListener(){}};
 }
 
-function page() {
+function page(mixed = false) {
   const pending=[], journal=[], observer=class{observe(){}unobserve(){}disconnect(){}takeRecords(){return[];}};
   const w={document:documentFor(code=>vm.runInContext(code,w)),scrollY:0,innerHeight:700,journal,
     addEventListener(){},removeEventListener(){},scrollTo(){},requestAnimationFrame(){},cancelAnimationFrame(){},
     setTimeout(){},clearTimeout(){},customElements:{get:()=>true},IntersectionObserver:observer,ResizeObserver:observer,
     DshTavern:{postMessage(s){const r=JSON.parse(s);if(r.method==='snapshot')pending.push(r.id);}}};
   w.window=w;vm.createContext(w);vm.runInContext(body,w);
-  function draw(node,label) {
+  function entry(node,label,mesid) {
     const js=label?`<script>journal.push([${JSON.stringify(label)},getChatMessages(getCurrentMessageId())[0].data.author]);</script>`:'';
-    w.dsh.render([{mesid:0,node,name:'Writer',user:false,system:false,html:'Same words'+js}]);
+    return {mesid,node,name:'Writer',user:false,system:false,html:'Same words'+js};
+  }
+  function draw(node,label,before,after) {
+    const rows=mixed?[entry('H',before,0),entry(node,label,1),entry('T',after,2)]:[entry(node,label,0)];
+    w.dsh.render(rows);
   }
   function answer(node,seq,siblings) {
     assert.equal(pending.length,1,'one snapshot request');
-    w.dsh.answer({id:pending.shift(),ok:true,result:snapshot(node,seq,siblings)});
+    const result=snapshot(node,seq,siblings);
+    if(mixed)result.messages=['H',node,'T'].map((id,messageId)=>({
+      ...snapshot(id,seq,id===node?siblings:[id]).messages[0],messageId
+    }));
+    w.dsh.answer({id:pending.shift(),ok:true,result});
   }
   function cache(from,to,seq,siblings) {
     const m=snapshot(to,seq,siblings).messages[0];
     w.dsh.scripts.deliver({kind:'cache',seq,delta:{baseRevision:'r'+(seq-1),newRevision:'r'+seq,
-      removedRefs:[ref(from)],indexChanges:{0:m.ref},upsertMessages:[m],variables:[]}});
+      removedRefs:[ref(from)],indexChanges:{[mixed?1:0]:m.ref},upsertMessages:[{...m,messageId:mixed?1:0}],variables:[]}});
   }
   async function initial() {
     draw('A');const r=w.dsh.scripts.ready();answer('A',1);await r;
@@ -132,4 +141,26 @@ test('a cache delivery that arrived first and a genuinely new node still work',a
   const p=page();await p.initial();p.cache('A','B',2);p.draw('B','B card');
   p.answer('B',2);await tick();p.draw('C','C card');p.answer('C',3,['C']);await tick();
   assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['B card','B'],['C card','C']]);
+});
+
+test('a confirmed earlier row runs while a sibling read is outstanding',async()=>{
+  const p=page(true);await p.initial();p.draw('B','center','first','last');await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H']]);
+  p.answer('B',2);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['center','B'],['last','T']]);
+});
+
+test('a stale first answer preserves script order across message rows',async()=>{
+  const p=page(true);await p.initial();p.draw('B','center','first','last');p.answer('A',2);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H']]);
+  p.cache('A','B',3);p.answer('B',3);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['center','B'],['last','T']]);
+});
+
+test('retiring the unresolved sibling lets an already queued later row run',async()=>{
+  const p=page(true);await p.initial();p.draw('B','retired','first','last');await tick();
+  p.draw('A',null,'first','last');await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['last','T']]);
+  p.answer('A',2);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['last','T']]);
 });
