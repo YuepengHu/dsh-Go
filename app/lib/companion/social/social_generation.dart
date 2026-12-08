@@ -37,9 +37,12 @@ final _hostPath = RegExp(
 final _hostDot = RegExp(r'[.．｡]');
 final _trailingPunctuation = RegExp(r'[.,!?:;)\]}）】》」』]+$');
 final _phone = RegExp(r'(?<![a-z\d])(?:\+?\d[ ().-]*){6,14}\d(?![a-z\d])', caseSensitive: false);
+// A bare slash can join Unicode words; multiple segments remain path candidates.
 final _path = RegExp(
-  r'''(?:[a-z]:[\\/]|\\\\|(?<![\w<])(?:~|\.{1,2})?/)[^\s\x00-\x1f<>"'，。！？；、]+''',
-  caseSensitive: false,
+  r'''(?:[A-Za-z]:[\\/]|\\\\|(?<![\w<])(?:~|\.{1,2})/'''
+  r'''|(?<![\w<])/(?=[^\s\x00-\x1f<>"'，。！？；、]*/)'''
+  r'''|(?<![\p{L}\p{M}\p{N}_<])/)[^\s\x00-\x1f<>"'，。！？；、]+''',
+  unicode: true,
 );
 final _quotedPath = RegExp(r'''(["'])(?:[a-z]:[\\/]|\\\\|(?:~|\.{1,2})?/)[^\r\n]*?\1''', caseSensitive: false);
 final _privateKey = RegExp(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)');
