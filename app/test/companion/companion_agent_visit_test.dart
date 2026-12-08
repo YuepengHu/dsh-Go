@@ -5696,6 +5696,10 @@ void main() {
           await _until(() => visit.memory.store.requests().length == count &&
               visit.memory.store.requests().every((row) => row['terminal'] != null));
         }
+        // The model-error snapshot must still describe the one observation after a later poll.
+        if (failure == 'model error') {
+          await _until(() => native.samples >= 2);
+        }
         // Memory/persona were opened before the real timer fired. Drain the
         // completed local callbacks, never wait for the new diagnostic itself.
         await pumpEventQueue(times: 100);
