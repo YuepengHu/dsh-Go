@@ -31,7 +31,7 @@ class _FirstReadFails extends _Preferences {
 }
 
 class _PruneStore extends CompanionMemoryStore {
-  _PruneStore(Database database) : super(database, nowMilliseconds: () => 1000);
+  _PruneStore(super.database) : super(nowMilliseconds: () => 1000);
 
   void Function()? afterDeletionRead;
 
