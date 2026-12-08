@@ -10,7 +10,7 @@ import 'package:dsh_app/tavern/tavern_canvas_host.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-String _canvas({bool noScripts = false}) => tavernCanvasDocument(
+String _canvas({bool noScripts = false, Map<String, Object?>? card}) => tavernCanvasDocument(
   text: const Color(0xff112233),
   accent: const Color(0xff445566),
   muted: const Color(0xff778899),
@@ -21,6 +21,7 @@ String _canvas({bool noScripts = false}) => tavernCanvasDocument(
   lineHeight: 1.6,
   nonce: 'n0nce',
   noScripts: noScripts,
+  card: card,
 );
 
 void main() {
@@ -32,6 +33,21 @@ void main() {
       'node',
       ['--test', 'test/tavern/support/canvas_host_test.mjs'],
       environment: {'DSH_HOST_SCRIPT': file.path},
+    );
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+  });
+
+  test('the canvas expands the selected character name for display (under Node)', () async {
+    final dir = Directory.systemTemp.createTempSync('dsh-canvas-character-name-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final pages = File('${dir.path}/pages.json')..writeAsStringSync(jsonEncode({
+      'direct': _canvas(card: {'name': '林晚', 'nickname': '掌柜'}),
+      'group': _canvas(),
+    }));
+    final result = await Process.run(
+      'node',
+      ['--test', 'test/tavern/support/canvas_character_name_test.mjs'],
+      environment: {'DSH_CHARACTER_NAME_PAGES': pages.path},
     );
     expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
   });
