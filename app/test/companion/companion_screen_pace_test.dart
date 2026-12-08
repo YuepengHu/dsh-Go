@@ -546,8 +546,8 @@ void main() {
 
   for (final marker in ['比分为', '比分是']) {
     test('a labeled score belongs to its stated match period: $marker', () {
-      final half = '上半场客队进了二十球，主队上半场${marker}三十一比二十分领先';
-      final full = '上半场客队进了二十球，主队全场${marker}三十一比二十分获胜';
+      final half = '上半场客队进了二十球，主队上半场$marker三十一比二十分领先';
+      final full = '上半场客队进了二十球，主队全场$marker三十一比二十分获胜';
       for (final end in ['', '，球迷们仍在看台等着颁奖。']) {
         for (final (old, next) in [(half + end, full + end), (full + end, half + end)]) {
           expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isFalse, reason: '$old → $next');

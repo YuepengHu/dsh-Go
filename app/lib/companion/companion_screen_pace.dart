@@ -157,7 +157,7 @@ class CompanionScreenPace {
   static final _wholeMatch = RegExp(_matchPeriod);
   static const _periodWords = '(?:$_matchPeriod|(?:[上下前后本这首末]|第[一二三四五六七八九十0-9]+)(?:半场|轮|场|节|局|盘))';
   static final _period = RegExp(_periodWords);
-  static final _scoringTeam = RegExp('($_periodWords)?(主队|客队)($_periodWords)?(?:最终|最后)?以\$');
+  static final _scoringTeam = RegExp('($_periodWords)?(主队|客队)($_periodWords)?(?:(?:最终|最后)?以|比分[为是])\$');
   // Infer a tally from an asserted team clause. Other introductions can be
   // reports or conditions, so let the two score spellings resolve the reading.
   static final _teamIntro = RegExp(
@@ -167,7 +167,6 @@ class CompanionScreenPace {
   static final _finalTotal = RegExp('^(?:$_matchPeriod|最终|最后|一共|总共|合计|总计|共)');
   static final _sentenceEnd = RegExp(r'[。！？；!?;\n]|[.](?![0-9])');
   static final _actual = RegExp('^(?:(?:射门[$_scoreNumerals]+次)?(?:但(?:是)?|却|实际(?:上)?|后来|随后))+');
-  static final _reportedTally = RegExp(r'^(?:(?:有人|解说员?|主播|广播)?(?:误报|误传|转述)|据说|听说)');
   static final _totalWords = RegExp(r'^(?:最终|最后|已(?:经)?|一共|总共|共|只|仅|才|合计|总计)*$');
   static final _missed = RegExp(r'^(?:并|还)?(?:没(?:有)?|未(?:能)?|差(?:一)?点|险些)$');
 
@@ -195,7 +194,9 @@ class CompanionScreenPace {
       final team = teams.singleOrNull;
       final explicitPeriod = _period.allMatches(words).lastOrNull;
       final continuedTotal = _finalTotal.hasMatch(words);
-      if (teams.isNotEmpty || (!_actual.hasMatch(words) && !continuedTotal && !_reportedTally.hasMatch(words))) {
+      // An unassigned tally may update the previous team. Retain its subject
+      // long enough to check whether the new clause actually asserts a total.
+      if (teams.isNotEmpty || (!_actual.hasMatch(words) && !continuedTotal && !_tally.hasMatch(words))) {
         // A reported or hypothetical team total cannot settle the score.
         side = team?[0];
         reported = team != null && !_teamIntro.hasMatch(words.substring(0, team.start).trim());
