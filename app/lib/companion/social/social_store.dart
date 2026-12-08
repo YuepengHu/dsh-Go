@@ -35,6 +35,8 @@ class SocialStore {
         last_signed INTEGER
       );
       INSERT OR IGNORE INTO roster(id) VALUES (1);
+      CREATE TABLE IF NOT EXISTS journal_home (id INTEGER PRIMARY KEY CHECK(id=1), card TEXT NOT NULL);
+      INSERT OR IGNORE INTO journal_home SELECT 1,card FROM settings WHERE card IS NOT NULL;
       CREATE TABLE IF NOT EXISTS visit_clock (id INTEGER PRIMARY KEY CHECK(id=1), at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS pulse_clock (id INTEGER PRIMARY KEY CHECK(id=1), last_ms INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS postcards (
@@ -58,6 +60,10 @@ class SocialStore {
         _db.execute('ALTER TABLE settings ADD COLUMN draft_variant INTEGER NOT NULL DEFAULT 0');
         _db.execute('ALTER TABLE outbox ADD COLUMN card_update INTEGER NOT NULL DEFAULT 0');
         _db.userVersion = 1;
+      }
+      if (_db.userVersion == 1) {
+        _db.execute('ALTER TABLE outbox ADD COLUMN pair_reply INTEGER NOT NULL DEFAULT 0');
+        _db.userVersion = 2;
       }
     });
     _db.execute('''
@@ -195,9 +201,16 @@ class SocialStore {
         'hosting_dirty=CASE WHEN ?=1 THEN 1 ELSE hosting_dirty END, hosting_revision=hosting_revision+?',
         [published ? 1 : 0, published ? 1 : 0]);
     _db.execute('DELETE FROM invites WHERE used=0');
-    _db.execute('DELETE FROM outbox WHERE card_update=1 OR pair_card IS NOT NULL');
+    _db.execute('DELETE FROM outbox WHERE card_update=1 OR pair_card IS NOT NULL OR pair_reply=1');
     return true;
   });
+
+  /// Local projection for inbound journal entries during a pack switch. It
+  /// carries no signed envelope and is never a source for outbound mail.
+  SocialCard? get journalHost {
+    final rows = _db.select('SELECT card FROM journal_home');
+    return rows.isEmpty ? null : _readCard(_map(rows.single['card'] as String));
+  }
 
   Map<String, dynamic>? get ownWire {
     final raw = _db.select('SELECT wire FROM settings').single['wire'] as String?;
@@ -225,6 +238,7 @@ class SocialStore {
         final localCard = _cardJson(card)..['draftGeneration'] = rosterGeneration;
         _db.execute('UPDATE settings SET card=?,wire=?,draft=NULL, hosting_dirty=1, hosting_revision=hosting_revision+1',
             [jsonEncode(localCard), jsonEncode(wire)]);
+        _db.execute('INSERT OR REPLACE INTO journal_home VALUES (1,?)', [jsonEncode(_cardJson(card))]);
         final stamp = wire['updatedAtMs'];
         _db.execute('UPDATE roster SET needs_draft=0,last_signed=MAX(COALESCE(last_signed,?),?)', [stamp, stamp]);
         // A late POST completion may still refer to the previous row, so give
@@ -284,7 +298,7 @@ class SocialStore {
         );
         if (_db.updatedRows == 0) return false;
         _insertNeighbor(card, wire, now);
-        _db.execute('INSERT INTO outbox(fish,frame) VALUES (?,?)', [card.fishId, confirmation]);
+        _db.execute('INSERT INTO outbox(fish,frame,pair_reply) VALUES (?,?,1)', [card.fishId, confirmation]);
         return true;
       });
 
@@ -339,13 +353,31 @@ class SocialStore {
 
   bool hasPendingMail(int id) => _db.select('SELECT 1 FROM outbox WHERE id=?', [id]).isNotEmpty;
 
+  /// An authenticated acknowledgement can arrive when the original HTTP POST
+  /// committed but its response was lost. Only a locally staged peer may join.
+  bool confirmStagedPair(SocialCard card, Map<String, dynamic> wire) => _transaction(() {
+    final rows = _db.select('SELECT * FROM outbox WHERE fish=? AND pair_card IS NOT NULL', [card.fishId]);
+    if (rows.isEmpty) return false;
+    final row = rows.single;
+    final expected = _map(row['pair_wire'] as String);
+    if (expected['signingKey'] != wire['signingKey'] || expected['publicKey'] != wire['publicKey']) return false;
+    _promotePair(row, expected);
+    updateNeighbor(card, wire);
+    _db.execute('DELETE FROM outbox WHERE id=?', [row['id']]);
+    return true;
+  });
+
+  void _promotePair(Row row, Map<String, dynamic> wire) {
+    _db.execute('INSERT OR IGNORE INTO scanned VALUES (?)', [row['token_digest']]);
+    _insertNeighbor(_readCard(_map(row['pair_card'] as String)), wire, _date(row['paired'] as int));
+  }
+
   void mailSent(int id) => _transaction(() {
     final rows = _db.select('SELECT * FROM outbox WHERE id=?', [id]);
     if (rows.isEmpty) return;
     final row = rows.single;
     if (row['pair_card'] != null) {
-      _db.execute('INSERT OR IGNORE INTO scanned VALUES (?)', [row['token_digest']]);
-      _insertNeighbor(_readCard(_map(row['pair_card'] as String)), _map(row['pair_wire'] as String), _date(row['paired'] as int));
+      _promotePair(row, _map(row['pair_wire'] as String));
     }
     _db.execute('DELETE FROM outbox WHERE id=?', [id]);
   });

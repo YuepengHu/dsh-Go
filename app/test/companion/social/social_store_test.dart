@@ -176,6 +176,25 @@ void main() {
     expect(() => store.stagePair(_friend, _wire, _at, _frame, token: 'more'), _failure(SocialFailure.inviteInvalid));
   });
 
+  test('authenticated confirmation can promote only a staged peer with both matching keys', () {
+    final wire = {..._wire, 'publicKey': 'exchange key', 'signingKey': 'signing key'};
+    expect(store.confirmStagedPair(_friend, wire), isFalse);
+    final id = store.stagePair(_friend, wire, _at, _frame, token: 'lost-reply');
+    reopen();
+    for (final key in ['publicKey', 'signingKey']) {
+      expect(store.confirmStagedPair(_friend, {...wire, key: 'different'}), isFalse);
+      expect(store.hasPendingMail(id), isTrue);
+      expect(store.neighborWire('friend'), isNull);
+    }
+    final confirmed = {...wire, 'updatedAtMs': 8};
+    expect(store.confirmStagedPair(_friend, confirmed), isTrue);
+    expect(store.confirmStagedPair(_friend, confirmed), isFalse);
+    expect(store.scannedInviteUsed('friend', 'lost-reply'), isTrue);
+    expect(store.pendingMail(), isEmpty);
+    store.mailSent(id);
+    expect(store.neighborWire('friend'), confirmed);
+  });
+
   test('visit completion charges once; local-midnight cap survives removal and clock rollback', () {
     final morning = DateTime(2026, 12, 9);
     final before = DateTime(2026, 12, 8, 23, 59, 59, 999);
@@ -206,16 +225,22 @@ void main() {
     store.addNeighbor(_friend, _wire, _at);
     store.finishVisit(_post('completed', sent: true), _frame);
     final delivery = store.pendingMail().single.id;
+    store.issueInvite('reply', _at.add(SocialStore.inviteLifetime));
+    expect(store.redeemInvite('reply', _friend, _wire, _at, _frame), isTrue);
+    final reply = store.pendingMail().last.id;
     final scanner = store.stagePair(scanned, _wire, _at, _frame, token: 'scanner');
     store.issueInvite('hosted', _at.add(SocialStore.inviteLifetime));
     store.savePublished(_me, _wire, updates: {'friend': _frame});
     expect(store.reconcileRoster('second'), isTrue);
     expect(store.hasPendingMail(scanner), isFalse);
+    expect(store.hasPendingMail(reply), isFalse);
     expect(store.hasPendingMail(delivery), isTrue);
     expect(store.pendingMail(), hasLength(1));
     expect(store.redeemInvite('hosted', scanned, _wire, _at, _frame), isFalse);
     expect(store.needsRosterDraft, isTrue);
     expect(store.ownWire, isNull);
+    expect(store.journalHost!.fishId, _me.fishId);
+    expect(store.journalHost!.fishName, _me.fishName);
     expect(store.lastPublishedAtMs, 7);
     final desired = store.pendingHosting!;
     store.hostingApplied(priorHosting);
