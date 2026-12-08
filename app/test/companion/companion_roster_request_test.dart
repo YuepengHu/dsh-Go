@@ -64,6 +64,9 @@ Future<void> _until(WidgetTester tester, bool Function() ready) async {
 
 void main() {
   testWidgets('ordinary questions use the selected role after a successful or refused settings switch', (tester) async {
+    tester.view.physicalSize = const Size(1080, 3200);
+    tester.view.devicePixelRatio = 2;
+    addTearDown(tester.view.reset);
     final observed = <({bool refused, String? role, String system})>[];
     final edits = <List<Object?>>[];
     for (final refuse in [false, true]) {
@@ -163,7 +166,8 @@ void main() {
       observed.add((refused: refuse, role: role, system: systems.single));
       await tester.pump(const Duration(seconds: 4));
       await tester.tap(find.byIcon(AppIcons.more));
-      final settings = find.text('她的设定').last;
+      final settings = find.text('她的设定');
+      await tester.pumpAndSettle();
       await _until(tester, () => settings.evaluate().isNotEmpty);
       await tester.ensureVisible(settings);
       await tester.pumpAndSettle();
@@ -179,6 +183,12 @@ void main() {
       await tester.pumpAndSettle();
       final feedback = find.text('没保存上，再试一次吧').evaluate().isNotEmpty;
       final retainedDraft = tester.widget<TextField>(fields.at(2)).controller!.text;
+      if (refuse && feedback) {
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.byType(CompanionPersonaPage), findsOneWidget);
+        expect(tester.widget<TextField>(fields.at(2)).controller!.text, retainedDraft);
+      }
       platform.refusedBackup = null;
       await tester.binding.handlePopRoute();
       await _until(tester, () => find.byType(CompanionPersonaPage).evaluate().isEmpty);
