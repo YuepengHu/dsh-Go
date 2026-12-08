@@ -12,6 +12,22 @@ const APP = /^\d{1,3}\.\d{1,3}\.\d{1,3}(?:-[0-9A-Za-z.]{1,20})?$/;
 type Row = { type: string; counts: number[] };
 type Report = { iid: string; day: string; app: string; maker: string; model: string; rom: string; rows: Row[] };
 
+/** JSON.parse has checked syntax; only track decoded names within each object. */
+function hasDuplicateKeys(source: string): boolean {
+  const objects: Set<string>[] = [];
+  for (const match of source.matchAll(/"(?:\\.|[^"\\])*"|[{}]/g)) {
+    const token = match[0];
+    if (token === '{') objects.push(new Set());
+    else if (token === '}') objects.pop();
+    else if (/^[ \t\r\n]*:/.test(source.slice(match.index + token.length))) {
+      const key: string = JSON.parse(token), keys = objects.at(-1)!;
+      if (keys.has(key)) return true;
+      keys.add(key);
+    }
+  }
+  return false;
+}
+
 function object(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 }
@@ -114,14 +130,15 @@ export async function usageV4(request: Request, env: Env, now = Date.now()): Pro
   if (Number(request.headers.get('Content-Length') ?? '0') > MAX_BODY) return json(413, { error: 'too_large' });
   const bytes = await readCapped(request, MAX_BODY);
   if (!bytes) return json(413, { error: 'too_large' });
-  let body: unknown;
+  let body: unknown, source: string;
   try {
-    body = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));
+    source = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes);
+    body = JSON.parse(source);
   } catch {
     return json(400, { error: 'bad_json' });
   }
   const report = parse(body, now);
-  if (!report) return json(400, { error: 'invalid_usage_v4' });
+  if (!report || hasDuplicateKeys(source)) return json(400, { error: 'invalid_usage_v4' });
   const device = await hmacHex(secret, `usage-v4\n${report.iid}`, 16);
   // Analytics writes are asynchronous. A synchronous failure can leave some rows
   // written; the report deduplicates immutable retries by day, device and row type.
