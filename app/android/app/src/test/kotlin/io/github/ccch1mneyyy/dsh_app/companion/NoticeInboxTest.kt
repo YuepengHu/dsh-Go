@@ -83,7 +83,7 @@ class NoticeInboxTest {
     }
 
     @Test fun sameKeyKeepsTenLatestDistinctConsecutiveSegmentsAndItsFirstQueueTime() {
-        val inbox = NoticeInbox()
+        val inbox = NoticeInbox(wallMs = { 22L }, elapsedMs = { 22L })
         repeat(12) { inbox.add("chat", "key", it.toLong(), it.toLong(), "message $it", "person$it") }
         assertFalse(inbox.add("chat", "key", 22, 22, "message 11", "person11"))
         assertEquals(0L, inbox.pending().single()["atMs"])
@@ -114,6 +114,27 @@ class NoticeInboxTest {
         assertTrue("expected $projected in $earliest..$latest", projected in earliest..latest)
         assertEquals(listOf(publishedBeforeClockCorrection, publishedBeforeClockCorrection + 1L),
             inbox.take("chat", listOf("key")).single().segments.map { it.atMs })
+    }
+
+    @Test fun aWallCorrectionOrAnotherSegmentCannotRestartThePendingWindow() {
+        var wall = 1_800_000L
+        var elapsed = 10_000L
+        val inbox = NoticeInbox(wallMs = { wall }, elapsedMs = { elapsed })
+        inbox.add("chat", "first", postedMs = wall, text = "original")
+        wall = 500_000L
+        elapsed += 19_999L
+        inbox.add("chat", "first", postedMs = wall, text = "follow-up")
+        inbox.add("mail", "another", postedMs = wall, text = "another")
+        fun ages() = inbox.pending().associate { it["key"] to wall - (it["atMs"] as Long) }
+        assertEquals(mapOf("first" to 19_999L, "another" to 0L), ages())
+        wall += 1L
+        elapsed += 1L
+        assertEquals(mapOf("first" to 20_000L, "another" to 1L), ages())
+        wall += 7_200_000L
+        elapsed += 5_000L
+        assertEquals(mapOf("first" to 25_000L, "another" to 5_001L), ages())
+        assertEquals(listOf(1_800_000L, 500_000L),
+            inbox.take("chat", listOf("first")).single().segments.map { it.atMs })
     }
 
     @Test fun evictsOldestAtCapacityAndDropsOnlyTheChangedPackage() {
