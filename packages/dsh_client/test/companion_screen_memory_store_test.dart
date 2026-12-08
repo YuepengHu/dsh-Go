@@ -1941,6 +1941,89 @@ void main() {
     });
   }
 
+  for (final savedTime in [20, 1000]) {
+    test('an invalid legacy reply leaves later words behind the live callback (stored time: $savedTime)', () {
+      final first = say('user::one', '灯在哪里？', role: 'user');
+      final second = say('user::two', '船呢？', role: 'user');
+      final rev = store.archive['control_revision'] as int;
+      final start = now;
+      now = start + 10;
+      deferScreen('screen::earlier');
+      now = start + 15;
+      expect(
+        store.deferConfirmedHostReply(
+          source: first,
+          requestId: 'one',
+          controlRevision: rev,
+          text: '蓝灯。',
+          saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+        ),
+        isTrue,
+      );
+      now = start + 20;
+      expect(
+        store.deferConfirmedHostReply(
+          source: second,
+          requestId: 'two',
+          controlRevision: rev,
+          text: '有帆。',
+          saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+        ),
+        isTrue,
+      );
+      now = start + 30;
+      expect(
+        store.deferConfirmedHostReply(
+          source: first,
+          requestId: 'three',
+          controlRevision: rev,
+          text: '第三句。',
+          saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+        ),
+        isTrue,
+      );
+      final path = '${store.databasePath}.screen-usage.sqlite';
+      final side = sqlite3.open(path);
+      side.execute("UPDATE confirmed_host_replies SET checksum='bad', said_at=? WHERE request_id='two'", [
+        start + savedTime,
+      ]);
+      for (final row in side.select("SELECT name FROM sqlite_schema WHERE type='trigger'")) {
+        side.execute("DROP TRIGGER ${row['name']}");
+      }
+      side.execute('DROP TABLE original_receipt_order');
+      expect(side.select('PRAGMA integrity_check').single.values.single, 'ok');
+      side.close();
+      now = start + 20;
+      store.submitMessage(
+        id: 'reply:user::two:two',
+        sessionId: 'light:screen',
+        role: 'assistant',
+        text: '有帆。',
+        saidAtUtc: now,
+        offsetMinutes: 0,
+        characterId: character,
+        expectedControlRevision: rev,
+      );
+      expect(store.messages().map((r) => r['id']), [
+        'user::one',
+        'user::two',
+        'screen::earlier',
+        'reply:user::one:one',
+        'reply:user::two:two',
+      ]);
+      store.close();
+      open();
+      expect(store.messages().map((r) => r['id']), [
+        'user::one',
+        'user::two',
+        'screen::earlier',
+        'reply:user::one:one',
+        'reply:user::two:two',
+        'reply:user::one:three',
+      ]);
+    });
+  }
+
   test('a damaged legacy reply copy cannot stop a later live callback before an earlier screen', () {
     final q = say('user::q', '灯在哪里？', role: 'user');
     final rev = store.archive['control_revision'] as int;
