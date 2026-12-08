@@ -31,10 +31,16 @@ Future<WidgetRef> _restart(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox.shrink());
   SharedPreferences.resetStatic();
   late WidgetRef ref;
-  await tester.pumpWidget(ProviderScope(child: Consumer(builder: (context, r, _) {
-    ref = r;
-    return const SizedBox.shrink();
-  })));
+  await tester.pumpWidget(
+    ProviderScope(
+      child: Consumer(
+        builder: (context, r, _) {
+          ref = r;
+          return const SizedBox.shrink();
+        },
+      ),
+    ),
+  );
   await ref.read(companionNameProvider.notifier).ready;
   await ref.read(companionPersonaProvider.notifier).ready;
   return ref;

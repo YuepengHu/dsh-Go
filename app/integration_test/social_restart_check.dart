@@ -39,18 +39,24 @@ Future<void> main() async {
     const codec = SocialCardCodec();
     if (!pins.existsSync() && phase == 1) {
       final peer = await SocialIdentity.load(MemorySecretStore());
-      Future<SignedSocialCard> card(SocialIdentity id) => codec.sign(
-        SocialCard(fishId: id.fishId, fishName: 'probe', ownerAlias: ''), id, updatedAtMs: 1,
-      );
+      Future<SignedSocialCard> card(SocialIdentity id) =>
+          codec.sign(SocialCard(fishId: id.fishId, fishName: 'probe', ownerAlias: ''), id, updatedAtMs: 1);
       final to = await card(peer);
       final reply = sealSocialMail(self: self, from: await card(self), to: to, kind: 'pair_ok', at: 1, body: {});
-      _write(pins, {'fish': self.fishId, 'ed': self.signingKey, 'x': self.publicKey,
-        'signature': await self.sign(challenge), 'peer': to.json, 'reply': encodeSocialBase64(reply)});
+      _write(pins, {
+        'fish': self.fishId,
+        'ed': self.signingKey,
+        'x': self.publicKey,
+        'signature': await self.sign(challenge),
+        'peer': to.json,
+        'reply': encodeSocialBase64(reply),
+      });
     }
     final pin = jsonDecode(pins.readAsStringSync()) as Map;
     final keysMatch = self.fishId == pin['fish'] && self.signingKey == pin['ed'] && self.publicKey == pin['x'];
     final pinned = pin['ed'] as String;
-    final signatureMatches = await SocialIdentity.verify(challenge, signature: pin['signature'] as String, signingKey: pinned) &&
+    final signatureMatches =
+        await SocialIdentity.verify(challenge, signature: pin['signature'] as String, signingKey: pinned) &&
         await SocialIdentity.verify(challenge, signature: await self.sign(challenge), signingKey: pinned);
     if (!keysMatch || !signatureMatches) {
       _write(result, {'phase': phase, 'ok': false, 'keysMatch': keysMatch, 'signatureMatches': signatureMatches});
@@ -77,12 +83,22 @@ Future<void> main() async {
     final consumedOnce = before == 0 ? first : before == 1 && !first;
     final transactionMatches = phase == 1
         ? !peerPresent && pending.isEmpty
-        : peerPresent && !repeat && pending.length == 1 && pending.single.fishId == peer.card.fishId &&
-            encodeSocialBase64(pending.single.frame) == encoded &&
-            consumedOnce && (phase != 3 || !first);
-    _write(result, {'phase': phase, 'ok': transactionMatches, 'keysMatch': keysMatch,
-      'signatureMatches': signatureMatches, 'transactionMatches': transactionMatches,
-      if (phase > 1) 'redeemedNow': first, if (phase > 1) 'duplicateRejected': !repeat});
+        : peerPresent &&
+              !repeat &&
+              pending.length == 1 &&
+              pending.single.fishId == peer.card.fishId &&
+              encodeSocialBase64(pending.single.frame) == encoded &&
+              consumedOnce &&
+              (phase != 3 || !first);
+    _write(result, {
+      'phase': phase,
+      'ok': transactionMatches,
+      'keysMatch': keysMatch,
+      'signatureMatches': signatureMatches,
+      'transactionMatches': transactionMatches,
+      if (phase > 1) 'redeemedNow': first,
+      if (phase > 1) 'duplicateRejected': !repeat,
+    });
   } catch (error) {
     _write(result, {'phase': phase, 'ok': false, 'failureType': error.runtimeType.toString()});
   } finally {

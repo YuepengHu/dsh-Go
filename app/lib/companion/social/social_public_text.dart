@@ -8,13 +8,15 @@ final _file = RegExp(
   r'''(?:file://[^\s"'<>]+|(?<![A-Za-z0-9_.:~/\\])(?:[A-Za-z]:[\\/]|\\\\|~?/|\.\.?/)[^\s<>"'，。]+|/(?:Users|home|storage|data|sdcard|private|var|tmp|root|mnt)/[^\s"'<>，。]+)''',
 );
 
-String socialPublicText(String text) => redactPaths(redactDiagnostics(text)
-    .replaceAll(_email, redactionMark)
-    .replaceAllMapped(_phone, (m) {
-      final digits = m[0]!.replaceAll(RegExp(r'\D'), '');
-      return digits.length >= 7 ? redactionMark : m[0]!;
-    })
-    .replaceAll(_file, redactionMark));
+String socialPublicText(String text) => redactPaths(
+  redactDiagnostics(text)
+      .replaceAll(_email, redactionMark)
+      .replaceAllMapped(_phone, (m) {
+        final digits = m[0]!.replaceAll(RegExp(r'\D'), '');
+        return digits.length >= 7 ? redactionMark : m[0]!;
+      })
+      .replaceAll(_file, redactionMark),
+);
 
 void requirePublicText(Iterable<String> fields) {
   for (final text in fields) {
@@ -23,6 +25,10 @@ void requirePublicText(Iterable<String> fields) {
 }
 
 Iterable<String> socialCardText(SocialCard card) => [
-  card.fishName, card.ownerAlias, card.publicPersona, card.greetingLine, ...card.tags,
+  card.fishName,
+  card.ownerAlias,
+  card.publicPersona,
+  card.greetingLine,
+  ...card.tags,
   if (card.githubLogin != null) card.githubLogin!,
 ];

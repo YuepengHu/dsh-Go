@@ -41,18 +41,20 @@ void main() {
     });
     addTearDown(httpClient.close);
     final controller = _ObservedController();
-    final container = ProviderContainer(overrides: [
-      companionSocialProvider.overrideWith(() => controller),
-      socialIdentityStoreProvider.overrideWithValue(MemorySecretStore()),
-      socialStoreProvider.overrideWith((ref) async {
-        final store = SocialStore(sqlite3.openInMemory());
-        ref.onDispose(store.close);
-        return store;
-      }),
-      socialClientProvider.overrideWithValue(
-        SocialClient(origin: Uri.parse('https://worker.invalid'), httpClient: httpClient),
-      ),
-    ]);
+    final container = ProviderContainer(
+      overrides: [
+        companionSocialProvider.overrideWith(() => controller),
+        socialIdentityStoreProvider.overrideWithValue(MemorySecretStore()),
+        socialStoreProvider.overrideWith((ref) async {
+          final store = SocialStore(sqlite3.openInMemory());
+          ref.onDispose(store.close);
+          return store;
+        }),
+        socialClientProvider.overrideWithValue(
+          SocialClient(origin: Uri.parse('https://worker.invalid'), httpClient: httpClient),
+        ),
+      ],
+    );
     addTearDown(container.dispose);
 
     // The home shell has initialized the controller; no room is mounted.

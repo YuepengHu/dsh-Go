@@ -54,9 +54,9 @@ void main() {
         prologue: utf8.encode('dsh.fish.mail.v1\n${host.fishId}'),
       );
       try {
-        return session.writeHandshake(utf8.encode(jsonEncode({
-          'v': 1, 'kind': 'pair', 'at': 123, 'from': hostCard.json, 'body': pair,
-        })));
+        return session.writeHandshake(
+          utf8.encode(jsonEncode({'v': 1, 'kind': 'pair', 'at': 123, 'from': hostCard.json, 'body': pair})),
+        );
       } finally {
         session.destroy();
       }
@@ -66,7 +66,12 @@ void main() {
 
   test('the 8 KiB limit applies after UTF-8 and Noise overhead', () async {
     final body = <String, Object?>{
-      'reportForHostOwner': '', 'guestGift': '茶', 'hostGift': '贝壳', 'transcript': [], 'at': 123, 'id': 'a',
+      'reportForHostOwner': '',
+      'guestGift': '茶',
+      'hostGift': '贝壳',
+      'transcript': [],
+      'at': 123,
+      'id': 'a',
     };
     final room = maxSocialMailBytes - seal('postcard', body).length;
     body['reportForHostOwner'] = 'a' * room;

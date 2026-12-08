@@ -25,18 +25,19 @@ void main() {
   testWidgets('cold and warm delivery stage invites for confirmation, without creating an identity', (tester) async {
     final links = AppLinks();
     final store = MemorySecretStore();
-    final container = ProviderContainer(overrides: [
-      appLinksProvider.overrideWithValue(links),
-      socialIdentityStoreProvider.overrideWithValue(store),
-    ]);
+    final container = ProviderContainer(
+      overrides: [appLinksProvider.overrideWithValue(links), socialIdentityStoreProvider.overrideWithValue(store)],
+    );
     addTearDown(container.dispose);
     addTearDown(links.dispose);
     final cold = link('dshgo', 'go.chimneys.ai', 1);
     links.add(cold);
-    await tester.pumpWidget(UncontrolledProviderScope(
-      container: container,
-      child: const MaterialApp(home: Scaffold(body: LinkHost())),
-    ));
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: Scaffold(body: LinkHost())),
+      ),
+    );
     await tester.pump();
     expect(container.read(pendingSocialInviteProvider), cold);
     final router = container.read(linkRouterProvider);
@@ -63,8 +64,12 @@ void main() {
     final valid = link('dshgo', 'go.dshtui.com', 3);
     expect(await router.open(valid), isTrue);
     for (final uri in [
-      valid.replace(scheme: 'http'), valid.replace(host: 'example.org'), valid.replace(path: '/f/other'),
-      valid.replace(fragment: 'v1.invalid'), valid.replace(port: 333), valid.replace(userInfo: 'tom'),
+      valid.replace(scheme: 'http'),
+      valid.replace(host: 'example.org'),
+      valid.replace(path: '/f/other'),
+      valid.replace(fragment: 'v1.invalid'),
+      valid.replace(port: 333),
+      valid.replace(userInfo: 'tom'),
     ]) {
       expect(await router.open(uri), isFalse);
       expect(container.read(pendingSocialInviteProvider), valid);
