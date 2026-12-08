@@ -251,3 +251,38 @@ test('width-only or visual-only changes and a closed reply do not steer the view
   assert.equal(p.scrolls(), after);
   assert.equal(p.listeners(), 0);
 });
+
+for (const order of ['next before commit', 'commit before next']) {
+  for (const movement of ['none', 'read earlier', 'return to end']) {
+    test('group preview keeps the reading intent: ' + order + ', ' + movement, () => {
+      const p = setup(410);
+      p.w.scrollY -= 350;
+      p.fire('scroll');
+      const reading = p.w.scrollY;
+      p.resize(720);
+      p.w.dsh.stream('', null);
+      assert.equal(p.w.scrollY, reading - 8);
+      if (movement !== 'none') {
+        p.w.scrollY -= 140;
+        p.fire('scroll');
+        if (movement === 'return to end') {
+          p.w.scrollY += p.gap();
+          p.fire('scroll');
+        }
+      }
+      const expected = movement === 'none' ? reading : p.w.scrollY;
+      const next = () => {
+        p.w.dsh.stream('second member', '<p>Next speaker</p>');
+        p.rowGrew();
+      };
+      if (order === 'next before commit') { next(); p.commit(); }
+      else {
+        p.commit();
+        if (movement !== 'return to end') assert.equal(p.w.scrollY, expected);
+        next();
+      }
+      if (movement === 'return to end' || (order === 'commit before next' && movement === 'none')) assert.equal(p.gap(), 0);
+      else assert.equal(p.w.scrollY, expected);
+    });
+  }
+}
