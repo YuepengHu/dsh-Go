@@ -1623,14 +1623,14 @@ void main() {
   }
 
   for (final order in ['one legacy table', 'recorded across tables', 'unknown across tables',
-      'only invalid rows in the unreadable table']) {
+      'legacy with equal timestamps', 'only invalid rows in the unreadable table']) {
     test('an unreadable archive index preserves recoverable receipt order: $order', () {
       final question = say('user::before', '船到哪里了？', role: 'user');
       final archive = store.archiveId;
       final control = store.archive['control_revision']! as int;
       final path = '${store.databasePath}.screen-usage.sqlite';
       final invalidScreens = order == 'only invalid rows in the unreadable table';
-      final waiting = order == 'unknown across tables' || invalidScreens;
+      final tied = order == 'legacy with equal timestamps';
       final request = invalidScreens
           ? store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!
           : null;
@@ -1638,13 +1638,15 @@ void main() {
       deferScreen('screen::first');
       if (order != 'one legacy table') {
         expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: control,
-            text: '船在码头。', saidAt: DateTime.fromMillisecondsSinceEpoch(now - 1, isUtc: true)), isTrue);
+            text: '船在码头。', saidAt: DateTime.fromMillisecondsSinceEpoch(tied ? now : now - 1, isUtc: true)), isTrue);
       }
       if (request != null) {
         expect(store.deferCompletedChatReply(source: question, requestId: request, controlRevision: control,
             text: '灯还亮着。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true), provider: 'local',
             model: 'model', usage: {'terminal': 'complete'}), isTrue);
       }
+      // Wall time can move backward between two inserts in the same table.
+      if (order == 'unknown across tables') now -= 2;
       deferScreen('screen::last');
       store.close();
       final journal = sqlite3.open(path);
@@ -1673,14 +1675,15 @@ void main() {
       open();
       final expected = [
         'user::before',
-        if (!waiting) ...[
+        if (order == 'unknown across tables' || invalidScreens) 'reply:user::before:host',
+        if (invalidScreens) 'reply:user::before:$request' else ...[
           'screen::first',
           if (order == 'recorded across tables') 'reply:user::before:host',
           'screen::last',
         ],
+        if (tied) 'reply:user::before:host',
       ];
       expect(store.messages().map((row) => row['id']), expected);
-      if (waiting) expect(File(path).existsSync(), isTrue);
       store.close();
       open();
       expect(store.messages().map((row) => row['id']), expected);
