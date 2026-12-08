@@ -833,10 +833,16 @@ class CompanionAgent extends ChangeNotifier {
   bool _journalCompletedReply(_CompanionAgentRun run, _CompanionAgentRequest request) {
     if (request.replyJournaled) return true;
     final reply = request.completedReply!;
-    return request.replyJournaled = run.memory.store.deferCompletedChatReply(
-      source: run.source, requestId: request.id, controlRevision: run.controlRevision, text: request.text,
+    // A later room visit can retry this exact receipt without keeping the turn or its transport alive.
+    final owner = run.memory;
+    final source = run.source;
+    final revision = run.controlRevision;
+    final id = request.id;
+    final words = request.text;
+    return request.replyJournaled = owner.journalChatReply(id, () => owner.store.deferCompletedChatReply(
+      source: source, requestId: id, controlRevision: revision, text: words,
       saidAt: reply.saidAt, provider: reply.provider, model: reply.model, usage: reply.usage,
-    );
+    ));
   }
 
   void _saveReply(_CompanionAgentRun run, _CompanionAgentRequest request) {
