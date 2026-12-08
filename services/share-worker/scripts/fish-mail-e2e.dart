@@ -20,15 +20,49 @@ String _fishId(List<int> key) => hashes.sha256
     .toString()
     .substring(0, 20);
 
+enum _Punctuation {
+  comma(','),
+  colon(':'),
+  closeArray(']'),
+  closeObject('}');
+
+  const _Punctuation(this.text);
+  final String text;
+}
+
 String _canonical(Object? value) {
-  if (value is Map<String, dynamic>) {
-    final keys = value.keys.toList()..sort();
-    return '{${keys.map((k) => '${jsonEncode(k)}:${_canonical(value[k])}').join(',')}}';
+  final output = StringBuffer();
+  final pending = <Object?>[value];
+  // Emit even deeply nested, size-compliant cards without recursive calls.
+  while (pending.isNotEmpty) {
+    final item = pending.removeLast();
+    if (item is _Punctuation) {
+      output.write(item.text);
+    } else if (item is Map<String, dynamic>) {
+      output.write('{');
+      pending.add(_Punctuation.closeObject);
+      final keys = item.keys.toList()..sort();
+      for (var i = keys.length - 1; i >= 0; i--) {
+        final key = keys[i];
+        pending.add(item[key]);
+        pending.add(_Punctuation.colon);
+        pending.add(key);
+        if (i != 0) pending.add(_Punctuation.comma);
+      }
+    } else if (item is List) {
+      output.write('[');
+      pending.add(_Punctuation.closeArray);
+      for (var i = item.length - 1; i >= 0; i--) {
+        pending.add(item[i]);
+        if (i != 0) pending.add(_Punctuation.comma);
+      }
+    } else if (item == null || item is String || item is bool || item is int) {
+      output.write(jsonEncode(item));
+    } else {
+      throw const FormatException('unexpected signed JSON value');
+    }
   }
-  if (value is List) return '[${value.map(_canonical).join(',')}]';
-  if (value == null || value is String || value is bool || value is int)
-    return jsonEncode(value);
-  throw const FormatException('unexpected signed JSON value');
+  return output.toString();
 }
 
 void _check(bool ok, String step) {
