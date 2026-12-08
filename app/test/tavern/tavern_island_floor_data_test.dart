@@ -38,7 +38,8 @@ void main() {
       final keys = first.keys;
       final entries = first.entries;
       final cast = first.cast<String, Object?>();
-      ((first['rows'] as List).single as Map)['name'] = 'edited';
+      final rows = first['rows']! as List<Object?>;
+      (rows.single! as Map<String, Object?>)['name'] = 'edited';
       cast['new'] = 2;
       first.remove('keep');
       expect(keys, ['rows', 'new']);
@@ -55,7 +56,8 @@ void main() {
 
   test('first writes, clearing and custom swipe getters keep normal Map behavior', () {
     final swipe = _swipe(_selected, 0, {'old': 1, 'word': 'text'});
-    final cleared = swipe.deferredData()!..clear();
+    final cleared = swipe.deferredData()!;
+    cleared.clear();
     cleared.clear();
     cleared['added'] = 2;
     expect(cleared, {'added': 2});
@@ -97,6 +99,10 @@ void main() {
       capabilities: TavernScriptCapabilities(adapterVersion: 'test', methods: {}, scopes: {}, hostAttached: true),
     );
     final story = TavernIslandStory.of(snapshot);
+    final read = story.forMessage('sibling', text: 'alternate', name: 'Speaker', user: false)!;
+    final payload = jsonDecode(jsonEncode(read)) as Map<String, Object?>;
+    expect(payload['data'], {'score': 9});
+    expect(payload['latest'], {'score': 1});
     story.floors['selected']!.data['score'] = 4;
     expect(story.words[0]!.data['score'], 1);
     expect(story.last.data['score'], 1);
