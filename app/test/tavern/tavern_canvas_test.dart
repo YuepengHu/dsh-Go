@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_app/tavern/tavern_canvas.dart';
@@ -31,6 +32,51 @@ class _Canvas {
   var builds = 0;
 }
 
+/// The path projection and notifications of a script write, with the next reply held open.
+class _ReplyPath extends PreviewTavern {
+  _ReplyPath() : super(tick: Duration.zero);
+
+  final events = StreamController<TavernEvent>.broadcast(sync: true);
+  final changes = StreamController<void>.broadcast(sync: true);
+  List<TavernMessage>? projection;
+  int pathReads = 0;
+
+  @override
+  Stream<TavernEvent> continueReply(String chatId, String nodeId) => events.stream;
+
+  @override
+  Stream<void> pathChanges(String chatId) => changes.stream;
+
+  @override
+  Future<List<TavernMessage>> path(String chatId, {int limit = 60, String? beforeNodeId}) async {
+    pathReads++;
+    return projection ?? await super.path(chatId, limit: limit, beforeNodeId: beforeNodeId);
+  }
+
+  void publish(String nodeId, {String? name, TavernRole? role, String? text}) {
+    projection = [
+      for (final m in projection!)
+        if (m.nodeId != nodeId)
+          m
+        else
+          TavernMessage(
+            nodeId: m.nodeId,
+            parentId: m.parentId,
+            role: role ?? m.role,
+            speaker: name ?? m.speaker,
+            text: text ?? m.text,
+            reasoning: m.reasoning,
+            at: m.at,
+            siblingIndex: m.siblingIndex,
+            siblingCount: m.siblingCount,
+            hidden: m.hidden,
+            speakerCharacterId: m.speakerCharacterId,
+          ),
+    ];
+    changes.add(null);
+  }
+}
+
 /// A script the chat runs: the card's, unless [kind] says otherwise.
 TavernRunnableScript _script(
   String id, {
@@ -59,9 +105,10 @@ Future<(PreviewTavern, String, _Canvas)> _chat(
   Duration tick = Duration.zero,
   List<Override> overrides = const [],
   int lines = 0,
+  PreviewTavern? source,
 }) async {
   SharedPreferences.setMockInitialValues({TavernSettingsController.canvasKey: true, ...prefs});
-  final tavern = PreviewTavern(tick: tick);
+  final tavern = source ?? PreviewTavern(tick: tick);
   final String chat;
   if (group) {
     chat = (await tester.runAsync(
@@ -433,6 +480,52 @@ void main() {
       {'mesid': 0, 'node': 'n1', 'name': '林晚', 'html': '<p>好</p>', 'user': false, 'system': false},
       {'mesid': 1, 'node': 'n2', 'name': '你', 'html': '<p>嗯</p>', 'user': true, 'system': false},
     ]);
+  });
+
+  testWidgets('history attribution updates while an existing reply is being continued', (tester) async {
+    final source = _ReplyPath();
+    addTearDown(source.events.close);
+    addTearDown(source.changes.close);
+    final (_, chat, canvas) = await _chat(tester, source: source);
+    await tester.runAsync(() => source.send(chat, 'Earlier question').drain<void>());
+    final path = (await tester.runAsync(() => source.path(chat)))!;
+    source.projection = path;
+    source.changes.add(null);
+    await tester.pumpAndSettle();
+    final earlier = path.singleWhere((m) => m.text == 'Earlier question');
+    final reply = path.last;
+    TavernCanvasEntry entry() => canvas.entries.singleWhere((e) => e.nodeId == earlier.nodeId);
+    expect(entry().isUser, isTrue);
+
+    await tester.tap(find.byKey(const ValueKey('tavern-continue')));
+    await tester.pump();
+    expect(source.events.hasListener, isTrue);
+    // A generation-start handler can commit non-structural patches before the first token.
+    source.publish(earlier.nodeId, name: 'Editor');
+    await tester.pump();
+    await tester.pump();
+    expect(entry().name, 'Editor');
+    expect(entry().isUser, isTrue);
+    source.publish(earlier.nodeId, role: TavernRole.system);
+    await tester.pump();
+    await tester.pump();
+    expect((entry().isUser, entry().isSystem), (false, true));
+
+    source.events.add(TavernTurnStarted(reply));
+    source.events.add(TavernTextDelta(reply.nodeId, ' more'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.pump();
+    expect(canvas.streaming!.value!.$2, contains('more'));
+    final builds = canvas.builds;
+    final reads = source.pathReads;
+    // The stored copy of the live row changes alone; the draft already draws it.
+    source.publish(reply.nodeId, text: '${reply.text} more');
+    await tester.pump();
+    await tester.pump();
+    expect(source.pathReads, greaterThan(reads));
+    expect(canvas.builds, builds);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('with 整页画布 on, the story is the canvas, each message as shown', (tester) async {
