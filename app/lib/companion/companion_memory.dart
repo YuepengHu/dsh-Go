@@ -482,6 +482,8 @@ class CompanionMemoryOwner extends ChangeNotifier {
             _queuedReplyJournals.removeWhere((_, journal) => journal());
             rethrow;
           }
+          // The complete reply and its usage may still fit in the separate receipt journal.
+          if (error.resultCode == SqlError.SQLITE_FULL) _queuedReplyJournals[write]?.call();
           // SQLite exception messages can include the user's words in bound parameters.
           debugPrint('Companion could not finish a queued chat write (SqliteException ${error.extendedResultCode}).');
         } on DshRemoteException {
