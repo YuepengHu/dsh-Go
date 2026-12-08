@@ -191,7 +191,8 @@ void main() {
     expect(open, contains(_status));
     expect(open, contains('<script nonce="n0nce">'));
     expect(open, contains('TavernIsland.postMessage'));
-    expect(open, contains('font:15.0px/1.5'));
+    expect(open, contains('--dsh-reading-size:15.0px;'));
+    expect(open, contains('font:var(--dsh-reading-size)/1.5'));
     expect(open, isNot(contains('Content-Security-Policy')));
 
     final quiet = page(noScripts: true);
