@@ -36,6 +36,18 @@ void main() {
     expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
   });
 
+  test('preset regex updates use the list read by the updater', () async {
+    final dir = Directory.systemTemp.createTempSync('dsh-regex-updates-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/canvas.html')..writeAsStringSync(_canvas());
+    final result = await Process.run(
+      'node',
+      ['--test', 'test/tavern/support/canvas_regex_update_test.mjs'],
+      environment: {'DSH_REGEX_UPDATE_PAGE': file.path},
+    );
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+  });
+
   test("on the canvas: after the helpers, the preset delivered through it, ST's places made by the first script", () {
     final page = _canvas();
     expect(page, contains(tavernCanvasHostJs));
