@@ -262,7 +262,12 @@ final class _DeferredData extends MapBase<String, Object?> {
   @override
   Object? operator [](Object? key) => _owned[key];
   @override
-  void operator []=(String key, Object? value) => _owned[key] = value;
+  void operator []=(String key, Object? value) {
+    _owned[key] = value;
+  }
+
+  @override
+  void forEach(void Function(String, Object?) action) => _owned.forEach(action);
   @override
   Object? remove(Object? key) => _owned.remove(key);
   @override
