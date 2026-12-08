@@ -206,6 +206,16 @@ void main() {
     expect(offline, isNot(contains("'unsafe-eval' 'nonce-")));
   });
 
+  test('islands request story events used by scripts and inline handlers', () {
+    for (final name in ['eventMakeFirst', 'eventMakeLast', 'eventEmit', 'eventRemoveListener']) {
+      expect(tavernIslandReadsStory("<script>$name('paint', draw);</script>"), isTrue, reason: name);
+    }
+    expect(tavernIslandReadsStory('<button onclick="eventEmit(1)">Paint</button>'), isTrue);
+    expect(tavernIslandReadsStory('<button onclick=eventEmit(1)>Paint</button>'), isTrue);
+    expect(tavernIslandReadsStory('<script>draw();</script><p>eventEmit</p>'), isFalse);
+    expect(tavernIslandReadsStory('<button title="eventEmit(1)" onclick="draw()">Paint</button>'), isFalse);
+  });
+
   test("a status bar's island reads its floor (read only), with jQuery and lodash first", () {
     expect(tavernIslandReadsStory("<script>await waitGlobalInitialized('Mvu');</script>"), isTrue);
     expect(tavernIslandReadsStory("<script>getVariables({type:'message'})</script>"), isTrue);
