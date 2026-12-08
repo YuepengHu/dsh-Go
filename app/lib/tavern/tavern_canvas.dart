@@ -396,7 +396,7 @@ $preload
       m._dshScriptTurn=null;
     });
   }
-  var waitingForSwipe=null;
+  var waitingForSwipe=null,cacheDuringRead=false;
   function scriptSelected(m){
     var node=m.dataset.node,x=msgs[Number(m.getAttribute('mesid'))];
     if(x&&x.ref&&x.ref.nodeId===node)return true;
@@ -654,8 +654,9 @@ ${lowPower ? tavernCalmJs : ''}
   }
   dsh.scripts={
     ready:function(){
-      var buffered=held.length;
-      if(!loading)loading=call('snapshot').then(function(s){
+      if(loading)return loading;
+      cacheDuringRead=false;
+      loading=call('snapshot').then(function(s){
         msgs=s.messages||[];
         for(var k in vars)if(k.indexOf('message:')===0&&vars[k].pending===undefined)delete vars[k];
         (s.variables||[]).forEach(function(v){
@@ -676,7 +677,7 @@ ${lowPower ? tavernCalmJs : ''}
         loading=null;
         // A cache delivery after this read started can confirm the waiting
         // sibling. Use that signal once, even when it arrived before failure.
-        if(waitingForSwipe&&held.length>buffered)reload();
+        if(waitingForSwipe&&cacheDuringRead)reload();
         throw x;
       });
       return loading;
@@ -698,7 +699,7 @@ ${lowPower ? tavernCalmJs : ''}
       // Not asked for yet: a snapshot taken later covers what was dropped.
       if(!loaded){
         if(!loading&&held.length>=200)held=[];
-        held.push(d);
+        held.push(d);cacheDuringRead=true;
         if(!loading&&waitingForSwipe)reload();
         return;
       }
