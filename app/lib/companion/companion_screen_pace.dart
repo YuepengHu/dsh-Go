@@ -185,9 +185,9 @@ class CompanionScreenPace {
   );
   static final _reportIntro = RegExp(r'(?:^|[，,])\s*(?:(?:有人|解说员?|主播|广播)?(?:误报|误传|传言|假设)|据说|听说|传闻|有人说|(?:媒体|有消息)(?:声)?称)\s*[，,]');
   static final _retractedScore = RegExp(
-    r'^(?:(?:但(?:是)?|不过|其实|后来(?:证实|发现|查明)?|经(?:核实|证实)))*'
+    r'^(?:(?:但(?:是)?|不过|可是|其实|后来(?:证实|发现|查明)?|经(?:核实|证实))[，,\s]*)*'
     r'(?:(?:这(?:个|一|条)?|该|本场(?:的)?)?(?:比分|赛果|说法|消息)|这)'
-    r'(?:(?:并)?不(?:属)?实|有误|(?:是|为|属于)(?:误报|误传))$',
+    r'(?:(?:并)?不(?:属)?实|有误|(?:是|为|属于)(?:误报|误传))(?:吗|么)?(?=\s*(?:[，,。！？!?；;\n]|\.(?![0-9])|$))',
   );
   // A later question or retraction can refer to the most recently stated
   // score. Clock readings and counts in the crowd do not change its subject.
@@ -229,8 +229,7 @@ class CompanionScreenPace {
     final currentScore = nextScore < 0 ? following : following.take(nextScore);
     final stop = _sentenceEnd.firstMatch(afterDegree);
     if (nextScore < 0 && stop != null) {
-      final nextClause = afterDegree.substring(stop.end).trimLeft().split(_clauseBreak).first.trim();
-      if (_retractedScore.hasMatch(nextClause)) return null;
+      if (_retractedScore.hasMatch(afterDegree.substring(stop.end).trimLeft())) return null;
     }
     final punctuation = stop?[0];
     if (nextScore < 0 && (punctuation == '?' || punctuation == '？') &&
