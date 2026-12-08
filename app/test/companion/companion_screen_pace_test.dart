@@ -426,6 +426,247 @@ void main() {
     });
   }
 
+  for (final (before, after, repeats) in [
+    ('客队进了十分漂亮的一球，现场的球迷都在欢呼', '客队进了非常漂亮的一球，现场的球迷都在欢呼', true),
+    ('客队拿到十分锁定胜局，最后时刻球迷挥旗欢呼', '客队拿到10分锁定胜局，最后时刻球迷挥旗欢呼', true),
+    ('决胜局客队拿到十分锁定胜局', '决胜局客队拿到 10 分锁定胜局', true),
+    ('决胜局客队拿到十分锁定胜局', '决胜局客队拿到10\u2009分锁定胜局', true),
+    ('比分占优，客队拿到十分锁定胜局', '比分占优， 客队拿到10分锁定胜局', true),
+    ('决胜局客队拿到十分锁定胜局', '决胜局客队拿到 11 分锁定胜局', false),
+    ('决胜局客队拿到十分锁定胜局', '决胜局客队拿到 110 分锁定胜局', false),
+    ('客队拿到十分领先主队两分', '客队拿到10分领先主队两分', true),
+    ('客队拿到十分之后全场开始欢呼', '客队拿到10分之后全场开始欢呼', true),
+    ('客队拿到十分漂亮的奖杯，现场的球迷都在欢呼', '客队拿到非常漂亮的奖杯，现场的球迷都在欢呼', true),
+    ('客队拿到二十分，现场的球迷都在欢呼', '客队拿到20分，现场的球迷都在欢呼', true),
+    ('客队进了二十球的说法是误报，主队以三十一比二十分轻松获胜',
+      '客队进了二十球的说法是误报，主队以31:2非常轻松获胜', true),
+    ('客队进两球就能缩小分差，主队以三十一比二十分轻松获胜',
+      '客队进两球就能缩小分差，主队以31:20分轻松获胜', true),
+    ('客队进两球就能缩小分差，主队以三十一比二十分轻松获胜',
+      '客队进两球就能缩小分差，主队以31:2非常轻松获胜', true),
+    ('客队进了二十球，主队以三十一比二十分轻松获胜', '客队进了两球，主队以31:2十分轻松获胜', false),
+    ('主队进了两球，客队进了二十球，主队以二比二十分轻松获胜', '主队进了两球，客队进了二十球，主队以2:2十分轻松获胜', false),
+    ('主队进了两球，客队进了二十球，主队以二比二十分轻松获胜', '主队进了2球，客队进了20球，主队以2:20分轻松获胜', true),
+    ('主队以三十一比二十分轻松获胜，客队本场共进二十球', '主队以31:2十分轻松获胜，客队本场共进二十球', false),
+    ('客队射门二十次但只进两球，主队以三十一比二十分轻松获胜', '客队射门二十次但只进2球，主队以31:2非常轻松获胜', true),
+    ('客队拿到二十分，主队以三十一比二十分轻松获胜', '客队拿到二十分，主队以31:2十分轻松获胜', false),
+    ('上轮客队进了二十球，本轮主队以三十一比二十分轻松获胜', '上轮客队进了二十球，本轮主队以31:2十分轻松获胜', true),
+    ('客队没进二十球，主队以三十一比二十分轻松获胜', '客队没进二十球，主队以31:2十分轻松获胜', true),
+    ('上半场客队进了二十球，下半场客队只进两球，主队下半场以三十一比二十分轻松获胜',
+      '上半场客队进了二十球，下半场客队只进两球，主队下半场以31:20分轻松获胜', false),
+    ('客队差点进了二十球，实际只进两球，主队以三十一比二十分轻松获胜',
+      '客队差点进了二十球，实际只进两球，主队以31:20分轻松获胜', false),
+    ('看台有二十名球迷，现场的比分十一比二十分紧张', '看台有二十名球迷，现场的比分11:2特别紧张', true),
+    ('客队进了两球，主队以31:2获胜', '客队进了十二球，主队以31:2获胜', false),
+  ]) {
+    test('the stated tally and the spoken score both survive: $before / $after', () {
+      const end = '，球迷们仍在看台等着颁奖。';
+      for (final (old, next) in [('$before$end', '$after$end'), ('$after$end', '$before$end')]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeats);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeats);
+      }
+    });
+  }
+
+  for (final (intro, numeric) in [
+    ('客队进了两球，最终共进二十球，主队以', '31:20分'),
+    ('上半场客队进了二十球，上半场落后的主队下半场以', '31:2十分'),
+    ('上半场客队射门两次，但下半场进了二十球，主队上半场以', '31:2十分'),
+    for (final scope in ['全场', '整场', '全程'])
+      for (final first in ['客队上半场进两球', '上半场客队进了两球'])
+        for (final digits in ['31:2十分', '31:20分']) ('$first，$scope共进二十球，主队上半场以', digits),
+    ('客队上半场进两球， 全场共进二十球，主队上半场以', '31:20分'),
+    for (final total in ['全场比赛共进', '整场比赛共进', '全场则共进', '本场共进', '这场共进', '客队全场比赛共进'])
+      ('客队上半场进两球，$total二十球，主队上半场以', '31:20分'),
+    for (final qualifier in ['有人误报', '如果', '比分牌误写'])
+      ('客队上半场共进二十球，$qualifier主队上半场以', '31:2十分'),
+    ('上半场落后的客队下半场进了二十球，主队上半场以', '31:2十分'),
+    ('上半场落后的客队进了二十球，主队上半场以', '31:2十分'),
+    ('有人误报客队进了两球，主队以', '31:20分'),
+    for (final reported in ['有人误报', '据说', '传闻', '按照解说员的猜测'])
+      for (final digits in ['31:2十分', '31:20分'])
+        for (final update in ['$reported后来共进', '但$reported后来共进', '但$reported客队后来共进'])
+          ('客队进了两球，$update二十球，主队以', digits),
+    ('广播称客队进了两球，主队以', '31:20分'),
+    ('解说员转述客队进了二十球，主队以', '31:2十分'),
+    ('聊天里写着客队进了两球，主队以', '31:20分'),
+  ]) {
+    test('only the stated opponent total and scoring period resolve 十分: $intro $numeric', () {
+      for (final end in ['', '，球迷们仍在看台等着颁奖。']) {
+        final spoken = '$intro三十一比二十分轻松获胜$end';
+        final digits = '$intro$numeric轻松获胜$end';
+        for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
+          expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isTrue, reason: '$old → $next');
+          final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+          expect(pace.quipIsNew(next, now: 1000), isFalse, reason: '$old → $next');
+        }
+      }
+    });
+  }
+
+  for (final (intro, different) in [
+    for (final scope in ['全场', '整场', '全程'])
+      ('客队上半场进两球，$scope共进二十球，主队$scope以', '31:2十分'),
+    ('客队上半场共进两球，全场共进二十球，主队上半场以', '31:20分'),
+    ('客队进了两球，最后共进二十球，主队以', '31:2十分'),
+    ('客队进了两球，但最终共进二十球，主队以', '31:2十分'),
+    ('客队进了两球，客队最终共进二十球，主队以', '31:2十分'),
+    ('客队没进二十球，后来最终共进二十球，主队以', '31:2十分'),
+    ('客队射门二十次但只进两球，主队以', '31:20分'),
+    ('上半场落后的客队下半场进了二十球，主队下半场以', '31:2十分'),
+    ('落后的客队进了两球，主队以', '31:20分'),
+  ]) {
+    test('a final or directly stated opponent total rules out the other score: $intro', () {
+      final spoken = '$intro三十一比二十分轻松获胜';
+      final digits = '$intro$different轻松获胜';
+      for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isFalse);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), isTrue);
+      }
+    });
+  }
+
+  for (final (before, after, repeats) in [
+    ('本轮主队以2:1领先。', '这轮主队以2:1领先。', true),
+    for (final (alias, period) in [('前半场', '上半场'), ('后半场', '下半场')])
+      for (final suffix in ['主队以2:1领先。', '比分是2:1，观众席上的球迷还在挥旗庆祝。'])
+        ('$alias$suffix', '$period$suffix', true),
+    ('本轮主队以2:1领先。', '这轮主队以3:1领先。', false),
+    ('上半场比分是2:1，观众席上的球迷还在挥旗庆祝', '全场比分是2:1，观众席上的球迷还在挥旗庆祝', false),
+    ('这轮比分为2:1，观众席上的球迷还在挥旗庆祝', '本轮比分为2:1，观众席上的球迷还在挥旗庆祝', true),
+    ('全场比分是2:1，观众席上的球迷还在挥旗庆祝', '整场比分是2:1，观众席上的球迷还在挥旗庆祝', true),
+  ]) {
+    test('a score keeps its stated period: $before / $after', () {
+      for (final (old, next) in [(before, after), (after, before)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeats);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeats);
+      }
+    });
+  }
+
+  test('screen scores from a different period leave the matching history available', () {
+    for (final end in ['', '，球迷们仍在看台等着颁奖。']) {
+      final half = '上半场客队进了二十球，主队上半场以三十一比二十分领先$end';
+      final full = '上半场客队进了二十球，主队全场以三十一比二十分获胜$end';
+      for (final (old, next) in [(half, full), (full, half)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isFalse, reason: '$old → $next');
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), isTrue);
+      }
+      final otherScore = half.replaceFirst('三十一', '三十');
+      expect(companionScreenLineRepeats(full, [(text: full, at: 0), (text: otherScore, at: 1)]), isTrue);
+      final pace = CompanionScreenPace()..shown(1, reading(quip: otherScore), quip: true);
+      expect(pace.quipIsNew(full, now: 1000, earlierRepeats: () => true), isFalse);
+    }
+  });
+
+  for (final marker in ['比分为', '比分是']) {
+    test('a labeled score belongs to its stated match period: $marker', () {
+      final half = '上半场客队进了二十球，主队上半场$marker三十一比二十分领先';
+      final full = '上半场客队进了二十球，主队全场$marker三十一比二十分获胜';
+      for (final end in ['', '，球迷们仍在看台等着颁奖。']) {
+        for (final (old, next) in [(half + end, full + end), (full + end, half + end)]) {
+          expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isFalse, reason: '$old → $next');
+          final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+          expect(pace.quipIsNew(next, now: 1000), isTrue);
+        }
+      }
+    });
+  }
+
+  for (final (result, repeats) in [
+    ('轻松获胜。这个比分有误。', true),
+    ('轻松获胜。不过，这个比分有误。', true),
+    ('轻松获胜。经核实，这个比分有误。', true),
+    ('轻松获胜。可是该比分有误。', true),
+    ('轻松获胜。这个比分有误吗？', true),
+    ('轻松获胜。不过，看台人数有误。', false),
+    ('轻松获胜。看台人数有误。', false),
+    ('轻松获胜，下一场客队比分为4:1。这个比分有误。', false),
+  ]) {
+    test('a correction in the next sentence refers to the latest score: $result', () {
+      const intro = '客队进了二十球，主队以';
+      final spoken = '$intro三十一比二十分$result';
+      final digits = '${intro}31:2十分$result';
+      for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeats);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeats);
+      }
+    });
+  }
+
+  for (final (intro, result, repeated) in [
+    ('', '轻松获胜', false),
+    ('有人误报，', '轻松获胜', true),
+    ('有人误报，', '轻松获胜，球迷仍在看台等着', true),
+    ('', '轻松获胜的说法不实', true),
+    ('', '轻松获胜，但这个比分是误报', true),
+    ('', '轻松获胜，后来证实这是误报', true),
+    ('', '轻松获胜，这一说法并不属实', true),
+    ('', '轻松获胜，球迷仍在看台等着', false),
+    ('', '轻松获胜，但现场人数是误报', false),
+    ('', '轻松获胜，有人误报，下一场比赛因天气取消了', false),
+    ('', '轻松获胜，解说员误报，明天的比赛要延期', false),
+    ('', '轻松获胜，下一场客队比分为4:1，但该比分有误。', false),
+    ('', '轻松获胜，随后另一场客队以四比一获胜，但是该比分有误。', false),
+    ('', '轻松获胜，下一场客队以四比一获胜，这个比分对吗？', false),
+    ('', '轻松获胜，下一场客队比分为4:1，这个比分真的吗？', false),
+    ('', '轻松获胜，看台的时钟显示4:30，但该比分有误。', true),
+    ('', '轻松获胜，但该比分有误，下一场客队比分为4:1。', true),
+    ('', '轻松获胜，但这个比分不是误报', false),
+    ('', '轻松获胜，上一场的比分是误报', false),
+    ('', '轻松获胜是真的吗', true),
+    ('', '轻松获胜？', true),
+    ('', '轻松获胜，对吗？', true),
+    ('', '轻松获胜，下一场比赛几点开始？', false),
+    ('', '轻松获胜，球迷为什么提前离场？', false),
+    ('', '轻松获胜。下一场比赛几点开始？', false),
+  ]) {
+    test('an opponent tally can settle an asserted score: $intro $result', () {
+      final prefix = '客队上半场共进二十球，$intro主队上半场以';
+      final spoken = '$prefix三十一比二十分$result';
+      final digits = '${prefix}31:2十分$result';
+      for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeated, reason: '$old → $next');
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeated, reason: '$old → $next');
+      }
+    });
+  }
+
+  for (final report in ['有人误报', '据说', '听说', '传闻', '有人说', '媒体称']) {
+    test('a separate attribution does not confirm the following opponent tally: $report', () {
+      final start = '$report，客队上半场共进二十球，主队上半场以';
+      final spoken = '$start三十一比二十分轻松获胜';
+      final digits = '${start}31:2十分轻松获胜';
+      for (final (old, next) in [(spoken, digits), (digits, spoken)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), isTrue);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), isFalse);
+      }
+    });
+  }
+
+  test('short tally clauses distinguish a degree from a point total', () {
+    for (final (before, after, repeats) in [
+      ('第三局客队进了十分漂亮的一球', '第三局客队进了非常漂亮的一球', true),
+      ('进了十分漂亮的一球', '进了非常漂亮的一球', true),
+      ('客队拿到十分漂亮的奖杯', '客队拿到非常漂亮的奖杯', true),
+      ('客队拿到十分锁定胜局', '客队拿到11分锁定胜局', false),
+      ('第三局客队进了十分漂亮的一球', '第三局客队进了非常漂亮的两球', false),
+    ]) {
+      for (final (old, next) in [(before, after), (after, before)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeats, reason: '$old → $next');
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeats, reason: '$old → $next');
+      }
+    }
+  });
+
   test('a reordered score belongs to its own team when reading tens', () {
     const first = '甲队比分二比二十分左右，乙队比分2:2很胶着，球迷仍在看台等待。';
     const second = '乙队比分2:2很胶着，甲队比分2:2分左右，球迷仍在看台等待。';
@@ -435,6 +676,120 @@ void main() {
       expect(pace.quipIsNew(next, now: 1000), isTrue);
     }
   });
+
+  for (final (description, before, after, repeats) in [
+    for (final (description, sentence, repeats) in [
+      ('quoted correction', '她说：“不对，按钮现在可以点击了。”', true),
+      ('quoted instructions', '提示写着：“加载完成，右上角保存按钮现在可以点击了，请继续。”', true),
+      ('nested quotations', '她提醒：「原话是『稍等，保存按钮现在可以点击了』，请确认。」', true),
+      ('direct statement after a quoted prompt', '提示写着“加载完成”，右上角保存按钮现在可以点击了。', false),
+      ('direct statement after reported speech', '她说：“不对，稍等。”，保存按钮现在可以点击了。', false),
+      ('named save control', '保存按钮现在可以点击了。', false),
+      ('named send control', '发送按钮现在可以点击了。', false),
+      ('reported named control', '她说，保存按钮现在可以点击了。', true),
+      ('unquoted report in the same clause', '页面提示说保存按钮现在可以点击了。', true),
+      for (final report in ['页面上的提示框说', '屏幕右侧的通知说', '页面上的对话框询问', '页面上的说明里说'])
+        ('unquoted report from $report', '$report保存按钮现在可以点击了。', true),
+      ('a direct control is named for asking questions', '页面右侧的提问按钮现在可以点击了。', false),
+      ('unquoted report before a comma', '据说，保存按钮现在可以点击了，旁边还显示着刚保存的工作记录。', true),
+      ('an unquoted report ends at a full stop', '页面提示说请稍等。保存按钮现在可以点击了。', false),
+      ('a control name includes an explanation', '页面右侧的说明按钮现在可以点击了。', false),
+      ('hypothetical named control', '如果界面加载完成，保存按钮现在可以点击了。', true),
+      ('example of a named control', '比如，发送按钮现在可以点击了。', true),
+      ('curly single-quoted report', '她说：‘再等等呀，保存按钮现在可以点击了，那就点吧！’', true),
+      ('straight single-quoted report', "她说：'再等等呀，保存按钮现在可以点击了，那就点吧！'", true),
+      ('an English contraction before a direct statement', "提示是 Don't wait，保存按钮现在可以点击了。", false),
+      ('quoted value in a condition', '如果选中“初始状态”，保存按钮现在可以点击了。', true),
+      ('quoted value after an example', '举例，页面显示“加载完成”，发送按钮现在可以点击了。', true),
+      ('reported speech explicitly ends', '她说，“稍等，状态刚变化”，保存按钮现在可以点击了。', false),
+      ('a quoted condition has no force outside the notice', '提示写着“如果失败，稍后再试”，保存按钮现在可以点击了。', false),
+      ('a confirmation questions the claim', '保存按钮现在可以点击了，是不是？', true),
+      ('an alternative questions the claim', '保存按钮现在可以点击了，还是得先登录？', true),
+      ('an independent question follows the claim', '保存按钮现在可以点击了，图片呢？', false),
+      ('escaped quotes inside reported speech', r'她说："提示里写着\"稍后，保存按钮现在可以点击了，再等\"就好。"', true),
+      ('question about a named control', '发送按钮现在可以点击了？', true),
+    ])
+      (description, sentence, sentence.replaceFirst('可以', '不可以'), repeats),
+    ('opposite short labels', '按钮写着“已连接”', '按钮写着“未连接”', false),
+    ('an explicit connection label changes',
+      '标题下面这个小按钮写着“未连接”。', '标题下面这个小按钮写着“已连接”。', false),
+    ('a short affirmative label is restated', '按钮写着「已连接」。', '按钮写着「已经连接」。', true),
+    ('a short negative label is restated', '按钮写着“未连接”。', '按钮写着“尚未连接”。', true),
+    ('clickability of a short control is restated', '按钮现在可以点击了。', '按钮现在能点了。', true),
+    ('only the quotation marks change', '按钮写着"已连接"。', '按钮写着「已连接」。', true),
+    ('a count changes beside a short restatement',
+      '按钮写着「已连接」，还剩18项。', '按钮写着「已经连接」，还剩19项。', false),
+    ('the same negative label is restated',
+      '标题下面这个小按钮写着“尚未连接”。', '标题下面这个小按钮写着「未连接」。', true),
+    ('the same positive label is restated',
+      '页面右侧的状态标签显示「已经同步」。', '页面右侧的状态标签显示“已同步”。', true),
+    ('the same control can no longer be clicked',
+      '页面右上角的保存按钮现在可以点击了。', '页面右上角的保存按钮现在不可以点击了。', false),
+    ('an affirmative clickability label stays while the actual button changes',
+      '按钮写着『已可点击』，按钮不能点击，旁边显示着刚刚保存的那一份完整工作记录。',
+      '按钮写着『已可点击』，按钮可以点击，旁边显示着刚刚保存的那一份完整工作记录。', false),
+    ('a negative clickability label stays while the actual button changes',
+      '按钮写着『尚未可点击』，按钮不能点击，旁边显示着刚刚保存的那一份完整工作记录。',
+      '按钮写着『尚未可点击』，按钮可以点击，旁边显示着刚刚保存的那一份完整工作记录。', false),
+    ('the actual button stays while its clickability label changes',
+      '按钮写着「已可点击」，按钮可以点击，旁边显示着刚刚保存的那一份完整工作记录。',
+      '按钮写着「未可点击」，按钮可以点击，旁边显示着刚刚保存的那一份完整工作记录。', false),
+    ('equivalent negative action',
+      '页面右上角的保存按钮现在不能点击了。', '页面右上角的保存按钮现在不可以点击了。', true),
+    ('the tone of a control description changes',
+      '左侧那个小小的保存按钮终于能点了。', '左侧那个小小的保存按钮终于能点了呀。', true),
+    ('a clock advances beside the same label',
+      '时间是12:08，页面右侧的状态标签显示“已同步”。', '时间是12:09，页面右侧的状态标签显示“已同步”。', true),
+    ('a count changes beside the same label',
+      '剩余18项，页面右侧的状态标签显示“已同步”。', '剩余19项，页面右侧的状态标签显示“已同步”。', false),
+    ('a negation occurs in an unrelated comment',
+      '页面右上角的保存按钮还是灰色，留言说还没看到图片。', '页面右上角的保存按钮还是灰色，留言说还没有看到图片。', true),
+    ('the label is not attributed to a control',
+      '标题下面这行评论写着“尚未连接”。', '标题下面这行评论写着“未连接”。', true),
+    ('an example reported by another person',
+      '小李举例说，标题下面这个小按钮写着“未连接”。', '小李举例说，标题下面这个小按钮写着“已连接”。', true),
+    ('a confirmation question leaves clickability unsettled',
+      '右上角保存按钮现在可以点击了，对吗？界面还在加载，请稍候。', '右上角保存按钮现在不可以点击了，对吗？界面还在加载，请稍候。', true),
+    ('a question about loading follows a separate control statement',
+      '右上角保存按钮现在可以点击了。界面还在加载，对吗？', '右上角保存按钮现在不可以点击了。界面还在加载，对吗？', false),
+    ('a control statement ends before a decimal duration',
+      '按钮能点了. 剩余1.5秒。', '按钮不能点了. 剩余1.5秒。', false),
+    ('a conditional example separated by a comma',
+      '假设一种情形，标题下面这个小按钮写着“未连接”。', '假设一种情形，标题下面这个小按钮写着“已连接”。', true),
+    ('a position inside the control name contains punctuation',
+      '页面最上方、进度条下面的保存按钮写着「未保存」，这旁边还有一枚灰色的圆圈。',
+      '页面最上方、进度条下面的保存按钮写着「已保存」，这旁边还有一枚灰色的圆圈。', false),
+    ('two labels change in opposite directions',
+      '左边的状态标签显示“未连接”，右边的状态标签显示“已连接”。',
+      '左边的状态标签显示“已连接”，右边的状态标签显示“未连接”。', false),
+  ]) {
+    test('screen control changes: $description', () {
+      for (final (old, next) in [(before, after), (after, before)]) {
+        expect(companionScreenLineRepeats(next, [(text: old, at: 0)]), repeats);
+        final pace = CompanionScreenPace()..shown(0, reading(quip: old), quip: true);
+        expect(pace.quipIsNew(next, now: 1000), !repeats);
+      }
+    });
+  }
+
+  for (final (initial, changed) in [
+    ('标题下面这个小按钮写着“未连接”。', '标题下面这个小按钮写着“已连接”。'),
+    ('按钮写着“未连接”。', '按钮写着“已连接”。'),
+    ('按钮写着“未连接”.', '按钮写着“已连接”.'),
+    ('按钮能点了.', '按钮不能点了.'),
+  ]) {
+    test('screen control changes use the last matching state of $initial', () {
+      final history = [for (final line in [initial, changed]) (text: line, at: 0)];
+      final pace = CompanionScreenPace();
+      for (final line in history) {
+        pace.shown(line.at, reading(quip: line.text), quip: true);
+      }
+      expect(companionScreenLineRepeats(initial, history), isFalse);
+      expect(pace.quipIsNew(initial, now: 1000), isTrue);
+      expect(companionScreenLineRepeats(changed, history), isTrue);
+      expect(pace.quipIsNew(changed, now: 1000), isFalse);
+    });
+  }
 
   test('generic prefixes do not turn scores or ratios into clock times', () {
     for (final (earlier, line) in [
