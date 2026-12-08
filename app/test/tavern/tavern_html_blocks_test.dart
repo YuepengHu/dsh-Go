@@ -42,6 +42,16 @@ void main() {
     expect(tavernStoryHtml(text), '$panel\n<h2>Next</h2>');
   });
 
+  test('inline disclosure keeps boolean attributes after the break and its summary', () {
+    for (final attributes in ['open', 'open itemscope', 'itemscope open']) {
+      final panel = '<div>Status: <details\n\n $attributes title="Example <textarea>">'
+          '<summary>Read</summary></details></div>';
+      final text = '$panel\n\n## Next';
+      expect(tavernHtmlBlocks(text), [panel, '## Next']);
+      expect(tavernStoryHtml(text), '$panel\n<h2>Next</h2>');
+    }
+  });
+
   test('preformatted children and textarea text keep their own closing rules', () {
     for (final panel in [
       '<pre><span title="</pre>">a</span>\n  \nb</pre>',
