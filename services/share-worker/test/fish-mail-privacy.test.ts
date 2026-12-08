@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import worker from '../src/index';
-import { FakeLimiter, makeCtx, makeEnv } from './fakes';
+import { FakeDataset, FakeLimiter, makeCtx, makeEnv } from './fakes';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -24,9 +24,11 @@ it('keeps fish mail bytes out of errors, quota requests, diagnostics and analyti
       } }),
     } as unknown as DurableObjectNamespace;
   }
-  const limiter = new FakeLimiter();
+  const limiter = new FakeLimiter(), usageV4 = new FakeDataset();
+  const ctx = makeCtx();
   const f = makeEnv({
     FISH_MAIL_LIMIT: limiter,
+    USAGE_V4: usageV4 as unknown as AnalyticsEngineDataset,
     FISH_MAIL_QUOTA: binding(quotaNames, quotaRequests, async () => new Response(null, { status: 204 })),
     BLIND_MAILBOX: binding(boxNames, boxRequests, async req => {
       if (fail) throw new Error('storage unavailable: ' + await req.text());
@@ -37,12 +39,13 @@ it('keeps fish mail bytes out of errors, quota requests, diagnostics and analyti
   const post = () => worker.fetch(new Request(path, { method: 'POST', body: marker, headers: {
     'CF-Connecting-IP': ip, 'User-Agent': userAgent, Cookie: 'token=' + proof,
     Authorization: 'Bearer ' + proof, 'X-Fish-Sig': proof, 'X-Fish-Time': '1',
-  } }), f.env, makeCtx().ctx);
+  } }), f.env, ctx.ctx);
 
   expect((await post()).status).toBe(204);
   fail = true;
   const error = await post();
   expect(error.status).toBeGreaterThanOrEqual(500);
+  await ctx.settle();
   const errorBody = await error.json();
   expect(Object.keys(errorBody)).toEqual(['error']);
 
@@ -52,12 +55,11 @@ it('keeps fish mail bytes out of errors, quota requests, diagnostics and analyti
   expect(limiter.keys).toHaveLength(2);
   for (const r of boxRequests) expect(await r.text()).toBe(marker);
   const metadata = JSON.stringify({
-    quotaNames, limiter: limiter.keys, errorBody,
+    quotaNames, limiter: limiter.keys, errorBody, errorHeaders: [...error.headers],
     internals: [...quotaRequests, ...boxRequests].map(r => [r.url, [...r.headers]]),
     quotaBodies: await Promise.all(quotaRequests.map(r => r.text())),
-    logs: logs.map(log => log.mock.calls),
-    analytics: [f.downloads, f.checks, f.usage].flatMap(dataset => dataset.points),
   });
   for (const secret of [marker, ip, userAgent, proof]) expect(metadata).not.toContain(secret);
-  expect([f.downloads, f.checks, f.usage].flatMap(dataset => dataset.points)).toEqual([]);
+  for (const log of logs) expect(log).not.toHaveBeenCalled();
+  expect([f.downloads, f.checks, f.usage, usageV4].flatMap(dataset => dataset.points)).toEqual([]);
 });
