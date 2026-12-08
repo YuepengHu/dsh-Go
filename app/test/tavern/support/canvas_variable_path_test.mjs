@@ -20,7 +20,7 @@ const copy = value => JSON.parse(JSON.stringify(value));
 const ref = nodeId => ({chatId: 'chat', nodeId});
 const turn = async () => { for (let i = 0; i < 10; i++) await Promise.resolve(); };
 
-async function open() {
+async function open({publishWrites=false}={}) {
   let ids = ['R','H','A','B','T'];
   let revision = 0;
   const make = k => ({owner:k, [k+'Only']:true, nested:{tip:k}, list:[k]});
@@ -68,7 +68,7 @@ async function open() {
     }
     assert.equal(method,'replaceVariables');
     if (params.expectedVersion!==undefined && params.expectedVersion!==entry(k).version) throw Error('version conflict');
-    db.set(k,copy(params.value));versions.set(k,versions.get(k)+1);return entry(k);
+    db.set(k,copy(params.value));versions.set(k,versions.get(k)+1);if(publishWrites)publish(k);return entry(k);
   }
   // The public helpers and cache consumer from the generated document, with
   // controlled bridge replies and the connected message of an ordinary button.
@@ -101,7 +101,7 @@ async function open() {
     api.deliver({kind:'cache',seq:1+revision,delta:{baseRevision:base,newRevision:'r'+revision,
       indexChanges:{},removedRefs:[],upsertMessages:msgs().filter(m=>m.ref.nodeId===k),variables:[]}});
   }
-  return {api,current:state.current,db,row,calls,reads,snapshots,remove,insert,answer,snap,publish};
+  return {api,current:state.current,db,row,calls,reads,snapshots,remove,insert,answer};
 }
 const number=id=>({type:'message',message_id:id});
 
@@ -183,7 +183,7 @@ test('a second structural change cannot redirect a numbered merge already in fli
 
 for(const phase of ['waiting','failed']){
   test('awaited numbered merge remains visible to the next whole edit on an unchanged floor: '+phase,async()=>{
-    const h=await open(),moved=h.remove(4),opts=number(2);
+    const h=await open({publishWrites:true}),moved=h.remove(4),opts=number(2);
     if(phase==='failed'){h.snapshots.shift().reject(Error('snapshot failed'));await moved;}
     const edited=h.api.insertOrAssignVariables({first:1},opts);
     while(h.reads.length)h.reads.shift().ok();
@@ -194,7 +194,7 @@ for(const phase of ['waiting','failed']){
     if(phase==='waiting'){await h.answer();await moved;}
   });
   test('a numbered merge never publishes the new floor into the old button: '+phase,async()=>{
-    const h=await open(),moved=h.remove(1),opts=number(2);
+    const h=await open({publishWrites:true}),moved=h.remove(1),opts=number(2);
     if(phase==='failed'){h.snapshots.shift().reject(Error('snapshot failed'));await moved;}
     const edited=h.api.insertOrAssignVariables({onlyB:1},opts);
     while(h.reads.length)h.reads.shift().ok();await edited;
@@ -219,7 +219,7 @@ test('an updater started during a reload reads once and cannot overwrite a later
 });
 
 test('a relative edit is also visible to the actual physical owner, without entering its neighbour',async()=>{
-  const h=await open(),moved=h.remove(4); // the new -2 is A; the old -2 was B
+  const h=await open({publishWrites:true}),moved=h.remove(4); // the new -2 is A; the old -2 was B
   const edit=h.api.insertOrAssignVariables({first:1},number(-2));while(h.reads.length)h.reads.shift().ok();await edit;
   const own=h.current.getCurrentMvuData();assert.equal(own.owner,'A');assert.equal(own.first,1);
   assert.equal(h.api.getVariables(number(3)).first,undefined);
