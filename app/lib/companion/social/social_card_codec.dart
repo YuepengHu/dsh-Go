@@ -4,9 +4,9 @@ import '../../whale_island/whale_island_dna.dart';
 import 'social_identity.dart';
 import 'social_types.dart';
 
-// Temporary pin. Its private half was discarded. Replace with the Worker
-// deployment's public key; tests inject an independent key.
-const socialIslandPublicKey = 'JADKw-y8Au5QHgFB6MVuLZ46UGbBJOIYCuX8JNStZMc';
+// The share worker's island attestation key (keyId island-v1, served at
+// /api/island/v1/attest-key). Pinned: a fetched key would vouch for itself.
+const socialIslandPublicKey = 'qPOy3pq9ZVR54uiU06PxHsQ_PjSh9BO88HUV6u41jO4';
 const _cardLimit = 8 * 1024;
 
 String canonicalSocialJson(Object? value) {
