@@ -1,0 +1,125 @@
+--- a/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
++++ b/node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js
+@@ -206,6 +206,36 @@
+             let textBlock = null;
+             let thinkingBlock = null;
+             let hasFinishReason = false;
++            // Only one identified ordinary text choice has a recoverable stop.
++            let plainChat = true, stoppedChat = false, chatId, chatModel, chatCreated;
++            const plainFields = (value, fields) => value && typeof value === "object" && !Array.isArray(value) &&
++                Object.entries(value).every(([key, data]) => data == null || fields.includes(key));
++            function observePlainChoice(chunk) {
++                if (!plainChat) return;
++                plainChat = plainFields(chunk, ["id", "object", "created", "model", "choices", "usage", "system_fingerprint", "service_tier"]) &&
++                    chunk.object === "chat.completion.chunk" && typeof chunk.id === "string" && chunk.id.trim().length > 0 &&
++                    typeof chunk.model === "string" && chunk.model.trim().length > 0 && Number.isSafeInteger(chunk.created) && chunk.created >= 0 &&
++                    Array.isArray(chunk.choices) && (chunk.usage == null || typeof chunk.usage === "object" && !Array.isArray(chunk.usage)) &&
++                    (chatId === undefined || chatId === chunk.id && chatModel === chunk.model && chatCreated === chunk.created);
++                if (!plainChat) return;
++                chatId = chunk.id;
++                chatModel = chunk.model;
++                chatCreated = chunk.created;
++                if (!chunk.choices.length) {
++                    plainChat = chunk.usage != null;
++                    return;
++                }
++                const choice = chunk.choices[0];
++                plainChat = !stoppedChat && chunk.choices.length === 1 &&
++                    plainFields(choice, ["index", "delta", "finish_reason"]) && choice.index === 0 &&
++                    plainFields(choice.delta, ["role", "content"]) &&
++                    (choice.delta.role == null || choice.delta.role === "assistant") &&
++                    (choice.delta.content == null || typeof choice.delta.content === "string") &&
++                    (choice.finish_reason == null || choice.finish_reason === "stop");
++                stoppedChat = plainChat && choice.finish_reason === "stop";
++            }
++            openaiStream.dshGoCompletedText = () => plainChat && stoppedChat && !options?.signal?.aborted &&
++                output.content.some(block => block.type === "text" && block.text.isWellFormed() && /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u.test(block.text));
+             const toolCallBlocksByIndex = new Map();
+             const toolCallBlocksById = new Map();
+             const toolCallStates = new Map();
+@@ -341,6 +371,7 @@
+             let lastUsage;
+             for await (const chunk of openaiStream) {
+                 await options?.onProviderStreamEvent?.(chunk, model);
++                observePlainChoice(chunk);
+                 if (!chunk || typeof chunk !== "object")
+                     continue;
+                 // OpenAI documents ChatCompletionChunk.id as the unique chat completion identifier,
+--- a/node_modules/openai/core/streaming.mjs
++++ b/node_modules/openai/core/streaming.mjs
+@@ -83,7 +83,10 @@
+             consumed = true;
+             let done = false;
+             let receivedCompletionSentinel = false;
+-            const messages = _iterSSEMessages(response, controller);
++            const chatBoundary = typeof stream.dshGoCompletedText === 'function' &&
++                response.status === 200 && response.headers.get('content-type')?.split(';', 1)[0].trim().toLowerCase() === 'text/event-stream'
++                ? { complete: false, ordinary: true } : undefined;
++            const messages = _iterSSEMessages(response, controller, chatBoundary);
+             const closeMessages = messages.return.bind(messages);
+             messages.return = (value) => {
+                 // Abort before nested iterator cleanup can wait on the response body's cancellation.
+@@ -94,6 +97,7 @@
+             };
+             try {
+                 for await (const sse of messages) {
++                    if (chatBoundary && sse.event !== null && sse.event !== 'message') chatBoundary.ordinary = false;
+                     if (sse.data === '[DONE]') {
+                         receivedCompletionSentinel = true;
+                         break;
+@@ -134,6 +138,10 @@
+             }
+             catch (e) {
+                 // Abort errors and cleanup failures after the completion sentinel are non-fatal.
++                if (chatBoundary?.complete && chatBoundary.ordinary && !controller.signal.aborted &&
++                    e instanceof TypeError && e.cause?.code === 'UND_ERR_SOCKET' && stream.dshGoCompletedText()) {
++                    return;
++                }
+                 if (receivedCompletionSentinel ||
+                     isTransportAbortError(e) ||
+                     (controller.signal.aborted && e === controller.signal.reason)) {
+@@ -148,7 +156,8 @@
+                 }
+             }
+         }
+-        return new Stream(iterator, controller, client);
++        const stream = new Stream(iterator, controller, client);
++        return stream;
+     }
+     /**
+      * Generates a Stream from a newline-separated ReadableStream
+@@ -472,7 +481,7 @@
+  *
+  * @yields {ServerSentEvent} Each decoded server-sent event in wire order.
+  */
+-export async function* _iterSSEMessages(response, controller) {
++export async function* _iterSSEMessages(response, controller, chatBoundary) {
+     if (!response.body) {
+         controller.abort();
+         // SAFETY: navigator is optional across SDK runtimes; this compatibility branch checks its presence before identifying React Native.
+@@ -489,7 +498,7 @@
+     let failed = false;
+     try {
+         source.start();
+-        for await (const sseChunk of iterSSEChunks(source.iterator)) {
++        for await (const sseChunk of iterSSEChunks(source.iterator, chatBoundary)) {
+             if (signal.aborted) {
+                 return;
+             }
+@@ -543,7 +552,7 @@
+  *
+  * @yields {Uint8Array} A complete SSE chunk.
+  */
+-async function* iterSSEChunks(iterator) {
++async function* iterSSEChunks(iterator, chatBoundary) {
+     let data = new Uint8Array();
+     let dataStart = 0;
+     let dataEnd = 0;
+@@ -586,6 +595,7 @@
+             dataStart = patternIndex;
+             searchStartIndex = dataStart;
+         }
++        if (chatBoundary) chatBoundary.complete = dataStart === dataEnd;
+         searchStartIndex = Math.max(dataStart, dataEnd - DOUBLE_NEWLINE_DELIMITER_MAX_OVERLAP_BYTES);
+     }
+     if (dataEnd > dataStart) {

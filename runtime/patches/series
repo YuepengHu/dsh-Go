@@ -248,6 +248,7 @@ piai-anthropic-initial-rejection.diff
 piai-anthropic-optional-opening-usage.diff
 piai-gemini-usage-snapshots.diff
 piai-openai-reported-usage.diff
+piai-chat-completed-disconnect.diff
 piai-responses-completed-disconnect.diff
 piai-interrupted-responses-usage.diff
 piai-anthropic-delta-input.diff

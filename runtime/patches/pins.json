@@ -831,8 +831,8 @@
     "ohos-provider-body-timeout.diff": {
       "0.2.2-rc.1": {
         "node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js": {
-          "after": "53c79909f120ce753d1d2d3e449bf5e1a07289381add057ddab7eda3bdf7d00a",
-          "before": "697a3678773531259d0d8086caa810b4d94777fc1c97a2ee90b1280c738d6a8b"
+          "after": "48a0792710a2dc593357a672b00131249d82a2739c0b7ee2e85803c26d1d7c25",
+          "before": "92cbc64e4b458804cdc725aa86089a6b41058cc042a50d25ae72566a6ee58d53"
         }
       }
     },
@@ -1089,6 +1089,18 @@
         "node_modules/@deepseek-ai/dsh-llm-pi-ai/lib/index.js": {
           "after": "2c75fbaa9a704c782494931e399839d40366194af3e27873a1859b1b1f154190",
           "before": "bf5c03ca763a7ee3ea7e6b193f07fd7e658d1ad4b43b24e69db12b51650e9b80"
+        }
+      }
+    },
+    "piai-chat-completed-disconnect.diff": {
+      "0.2.2-rc.1": {
+        "node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js": {
+          "after": "92cbc64e4b458804cdc725aa86089a6b41058cc042a50d25ae72566a6ee58d53",
+          "before": "697a3678773531259d0d8086caa810b4d94777fc1c97a2ee90b1280c738d6a8b"
+        },
+        "node_modules/openai/core/streaming.mjs": {
+          "after": "4a9db2632d7867ac74dc6cb6c5dc615b13206d6bb221578d8c7f19041f992f82",
+          "before": "1b8fa8338dc28913351993382187962082f0af42c5274a009060de3263579842"
         }
       }
     },
@@ -3509,6 +3521,7 @@
       "piai-anthropic-optional-opening-usage.diff",
       "piai-gemini-usage-snapshots.diff",
       "piai-openai-reported-usage.diff",
+      "piai-chat-completed-disconnect.diff",
       "piai-responses-completed-disconnect.diff",
       "piai-interrupted-responses-usage.diff",
       "piai-anthropic-delta-input.diff"
@@ -3761,6 +3774,7 @@
       "piai-anthropic-optional-opening-usage.diff",
       "piai-gemini-usage-snapshots.diff",
       "piai-openai-reported-usage.diff",
+      "piai-chat-completed-disconnect.diff",
       "piai-responses-completed-disconnect.diff",
       "piai-interrupted-responses-usage.diff",
       "piai-anthropic-delta-input.diff",
