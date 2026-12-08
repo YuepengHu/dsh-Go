@@ -69,6 +69,16 @@ void main() {
     }
   });
 
+  test('text-only HTML elements cannot supply a closing tag for an earlier comparison', () {
+    for (final tag in ['title', 'iframe', 'xmp', 'noembed', 'noframes', 'noscript', 'plaintext']) {
+      final sample = '<$tag>Example </b></$tag>';
+      final parts = ['Compare a<b', 'Some words.', 'Return a > $sample'];
+      expect(tavernHtmlBlocks(parts.join('\n\n')), parts);
+    }
+    const tail = ['Compare a<b', 'Some words.', 'Return a > <plaintext>text</plaintext></b>'];
+    expect(tavernHtmlBlocks(tail.join('\n\n')), tail);
+  });
+
   test('preformatted children and textarea text keep their own closing rules', () {
     for (final panel in [
       '<pre><span title="</pre>">a</span>\n  \nb</pre>',
