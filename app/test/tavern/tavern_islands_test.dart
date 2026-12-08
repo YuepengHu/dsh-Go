@@ -225,6 +225,8 @@ void main() {
     expect(tavernIslandReadsStory('<button onclick="event&#69;mit(1)">Paint</button>'), isTrue);
     expect(tavernIslandReadsStory("<body ONLOAD='&#101;ventMakeFirst(1, paint)'>"), isTrue);
     expect(tavernIslandReadsStory('<button onclick=eventRemoveList&#x65;ner(1,paint)>Paint</button>'), isTrue);
+    expect(tavernIslandReadsStory('<button onclick=this.dataset.a=1,event&#69;mit(1)>Paint</button>'), isTrue);
+    expect(tavernIslandReadsStory('<button onclick=&#101;ventEmit(1)>Paint</button>'), isTrue);
     expect(tavernIslandReadsStory('<script>draw()</script><p>event&#69;mit</p>'), isFalse);
     expect(tavernIslandReadsStory('<button title="event&#69;mit" onclick="draw()">Paint</button>'), isFalse);
   });
