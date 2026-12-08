@@ -143,7 +143,10 @@ class CompanionMemoryStore {
     try {
       setRequestBudget(requestBudget);
       _db.createFunction(functionName: 'companion_screen_has_text', argumentCount: const AllowedArgumentCount(1),
-          deterministic: true, function: (args) => companionScreenHasText(args.single as String) ? 1 : 0);
+          deterministic: true, function: (args) {
+            final words = args.single;
+            return words is String && companionScreenHasText(words) ? 1 : 0;
+          });
       _db.execute('PRAGMA foreign_keys = ON');
       _db.execute('PRAGMA busy_timeout = 1000');
       final version = _supportedSchemaVersion();
