@@ -5664,6 +5664,11 @@ void main() {
         seriousUsed: failure == 'hourly quota' ? 1 : 0,
         observedAt: _now,
       );
+      // Each case is about one observation. Further polls have no new capture.
+      native.sampleId = (number) {
+        native.sampleStatus = 'capture_unavailable';
+        return 'screen-sample-$number';
+      };
       native.releaseNote.complete();
       native.install();
       final observer = CompanionScreenObserver(agent: visit.agent);
@@ -5671,7 +5676,7 @@ void main() {
         await resident.openMemory();
         await visit.container.read(companionPersonaProvider.notifier).ready;
         observer.start();
-        await _until(() => native.samples == 1);
+        await _until(() => native.samples >= 1);
         if (failure == 'hourly quota') {
           await _until(() => native.seriousPermitCalls == 1);
         } else if (failure != 'no model') {
