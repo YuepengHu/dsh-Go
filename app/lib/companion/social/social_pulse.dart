@@ -36,7 +36,7 @@ Stream<OceanPulse?> watchSocialPulse(Ref ref, {required bool Function() enabled}
     try {
       final db = await store;
       if (!current()) return;
-      final post = cadence.reserve(() => db.reservePulse(now()));
+      final post = cadence.reserveFor(db, now());
       reserved = true;
       final count = await client.pulse(heartbeat: post);
       if (current()) output.add(count);
@@ -52,16 +52,24 @@ Stream<OceanPulse?> watchSocialPulse(Ref ref, {required bool Function() enabled}
     timer?.cancel();
   }
 
-  final lifecycle = AppLifecycleListener(onStateChange: (_) {
-    if (foreground()) {
-      unawaited(refresh());
-    } else {
-      pause();
-      if (active) output.add(null);
-    }
+  final lifecycle = AppLifecycleListener(
+    onStateChange: (_) {
+      if (foreground()) {
+        unawaited(refresh());
+      } else {
+        pause();
+        if (active) output.add(null);
+      }
+    },
+  );
+  ref.onCancel(() {
+    listening = false;
+    pause();
   });
-  ref.onCancel(() { listening = false; pause(); });
-  ref.onResume(() { listening = true; unawaited(refresh()); });
+  ref.onResume(() {
+    listening = true;
+    unawaited(refresh());
+  });
   ref.onDispose(() {
     active = false;
     pause();

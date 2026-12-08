@@ -38,7 +38,7 @@ dsh.fish.req.v1
 
 名片 schema 为 `dsh.fish.card.v2`。完整字段示例在 `services/share-worker/test/fixtures/fish-card/valid.json`。自签名只移除最外层 `signature`；排序和序列化覆盖余下所有字段，包括嵌套的证明。对象键按 UTF-16 码元排序，数组保序，字符串按 JSON 转义，不归一化 Unicode，不加空白。跨语言输入使用双方都能精确表示的整数，夹具给出上下界。签名覆盖规范 JSON 的 UTF-8 字节。请求头的签名则始终散列实际发送的正文。
 
-完整名片连同最外层 `signature` 一起规范编码成 UTF-8 后，最多为 8,192 字节。8,192 字节可存，8,193 字节返回 413 `too_large`。发送时可缩进，字符串也可使用等价的 JSON 转义。请求签名要对发送后的原始字节取摘要，名片自签名仍按上一段计算。客户端应给每个对象使用唯一的字段名，以十进制整数书写数值。按 Unicode 码点计算，fishName、ownerAlias 各至多 24，publicPersona 至多 60，greetingLine 至多 30；tags 至多 3 项，每项至多 12。updatedAtMs 参与签名。whaleIsland 可省略或为 null。存在时需要 serialNo、githubId、handle、dna、dnaHash、workerSignature。Worker 验证名片自签与 fishId。App 独立检查岛屿证明和 DNA 的 canonicalSpec。证明覆盖以下四行的 UTF-8，无结尾换行。
+完整名片连同最外层 `signature` 一起规范编码成 UTF-8 后，最多为 8,192 字节。8,192 字节可存，8,193 字节返回 413 `too_large`。PUT 的原始正文最多 16,384 字节。缩进、空白和等价的 JSON 转义都计入这个上限，16,385 字节起返回 413 `too_large`。请求签名取发送原始字节的摘要，名片自签名按上一段计算。无法规范编码的输入（含嵌套过深）返回 400 `bad_request`。客户端应给每个对象使用唯一的字段名，以十进制整数书写数值。按 Unicode 码点计算，fishName、ownerAlias 各至多 24，publicPersona 至多 60，greetingLine 至多 30；tags 至多 3 项，每项至多 12。updatedAtMs 参与签名。whaleIsland 可省略或为 null。存在时需要 serialNo、githubId、handle、dna、dnaHash、workerSignature。Worker 验证名片自签与 fishId。App 独立检查岛屿证明和 DNA 的 canonicalSpec。证明覆盖以下四行的 UTF-8，无结尾换行。
 
 ```text
 dsh.island.v1

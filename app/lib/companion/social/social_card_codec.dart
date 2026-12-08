@@ -62,10 +62,12 @@ class SocialCardCodec {
       'tags': List<String>.of(card.tags),
       'greetingLine': card.greetingLine,
       if (card.githubLogin != null) 'githubLogin': card.githubLogin,
-      'whaleIsland': whaleIsland == null ? null : {
-        for (final key in ['serialNo', 'githubId', 'handle', 'dnaHash', 'workerSignature']) key: whaleIsland[key],
-        'dna': WhaleIslandDna.fromJson(whaleIsland['dna'])?.toJson(),
-      },
+      'whaleIsland': whaleIsland == null
+          ? null
+          : {
+              for (final key in ['serialNo', 'githubId', 'handle', 'dnaHash', 'workerSignature']) key: whaleIsland[key],
+              'dna': WhaleIslandDna.fromJson(whaleIsland['dna'])?.toJson(),
+            },
       'updatedAtMs': updatedAtMs,
     };
     unsigned['signature'] = await identity.sign(utf8.encode(canonicalSocialJson(unsigned)));
@@ -86,8 +88,12 @@ class SocialCardCodec {
     final tags = value['tags'];
     final githubLogin = value['githubLogin'];
     if (value['schema'] != 'dsh.fish.card.v2' ||
-        signature is! String || signingKey is! String || publicKey is! String ||
-        updatedAt is! int || tags is! List || tags.length > 3 ||
+        signature is! String ||
+        signingKey is! String ||
+        publicKey is! String ||
+        updatedAt is! int ||
+        tags is! List ||
+        tags.length > 3 ||
         (githubLogin != null && githubLogin is! String)) {
       throw const FormatException('Invalid card fields');
     }
@@ -99,7 +105,11 @@ class SocialCardCodec {
     final persona = _text(value['publicPersona'], 60);
     final greeting = _text(value['greetingLine'], 30);
     final interests = List<String>.unmodifiable(tags.map((tag) => _text(tag, 12)));
-    if (!await SocialIdentity.verify(utf8.encode(canonicalSocialJson(value)), signature: signature, signingKey: signingKey)) {
+    if (!await SocialIdentity.verify(
+      utf8.encode(canonicalSocialJson(value)),
+      signature: signature,
+      signingKey: signingKey,
+    )) {
       throw const FormatException('Invalid card signature');
     }
     final island = value['whaleIsland'];
@@ -123,8 +133,14 @@ class SocialCardCodec {
     final handle = wire['handle'];
     final dna = WhaleIslandDna.fromJson(wire['dna']);
     final signature = wire['workerSignature'];
-    if (serial is! int || serial < 1 || githubId is! int || githubId < 1 || handle is! String ||
-        dna == null || dna.dnaHash != wire['dnaHash'] || signature is! String) {
+    if (serial is! int ||
+        serial < 1 ||
+        githubId is! int ||
+        githubId < 1 ||
+        handle is! String ||
+        dna == null ||
+        dna.dnaHash != wire['dnaHash'] ||
+        signature is! String) {
       throw const FormatException('Invalid island attestation');
     }
     final claim = utf8.encode('dsh.island.v1\n$serial\n$githubId\n${dna.dnaHash}');

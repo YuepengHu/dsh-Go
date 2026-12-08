@@ -258,8 +258,10 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
     super.dispose();
   }
 
-  Future<SocialInvite?> _inviteOnce() =>
-      _invite ??= runPorchAction(context, () => ref.read(companionSocialProvider.notifier).createInvite());
+  Future<SocialInvite?> _inviteOnce() => _invite ??= runPorchAction<SocialInvite?>(
+    context,
+    () => ref.read(companionSocialProvider.notifier).createInvite(),
+  );
 
   Future<void> _accept(String text) async {
     if (_busy || text.trim().isEmpty) return;

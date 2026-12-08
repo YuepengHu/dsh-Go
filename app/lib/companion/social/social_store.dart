@@ -127,12 +127,15 @@ class SocialStore {
   CompanionSocialState snapshot(DateTime now) => _transaction(() {
     final prefs = _db.select('SELECT * FROM settings').single;
     final (start, end) = _localDay(now);
-    final peers = _db.select('''
+    final peers = _db.select(
+      '''
       SELECT n.card, n.paired,
         (SELECT MAX(sent_at) FROM receipts WHERE peer=n.fish AND sent_at IS NOT NULL) AS last_at,
         (SELECT COUNT(*) FROM receipts WHERE peer=n.fish AND sent_at>=? AND sent_at<?) AS today
       FROM neighbors n ORDER BY n.paired, n.fish
-    ''', [start, end]);
+    ''',
+      [start, end],
+    );
     return CompanionSocialState(
       ready: true,
       card: _optionalCard(prefs['card'] as String?),
@@ -147,8 +150,7 @@ class SocialStore {
           ),
       ],
       postcards: [
-        for (final row in _db.select('SELECT * FROM postcards ORDER BY at DESC, rowid DESC'))
-          _readPostcard(row),
+        for (final row in _db.select('SELECT * FROM postcards ORDER BY at DESC, rowid DESC')) _readPostcard(row),
       ],
       pace: SocialPace(
         pace: VisitPace.values.byName(prefs['pace'] as String),
@@ -167,9 +169,8 @@ class SocialStore {
     return rows.isEmpty ? null : rows.single['hosting_revision'] as int;
   }
 
-  void hostingApplied(int revision) => _db.execute(
-    'UPDATE settings SET hosting_dirty=0 WHERE hosting_revision=? AND hosting_dirty=1', [revision],
-  );
+  void hostingApplied(int revision) =>
+      _db.execute('UPDATE settings SET hosting_dirty=0 WHERE hosting_revision=? AND hosting_dirty=1', [revision]);
 
   DateTime? get lastVisitAt {
     final at = _db.select('SELECT MAX(sent_at) AS at FROM receipts').single['at'] as int?;
@@ -191,7 +192,7 @@ class SocialStore {
   void bindIdentity(String fishId) => _transaction(() {
     final owner = _db.select('SELECT owner_fish FROM roster').single['owner_fish'] as String?;
     final existing = owner ?? ownWire?['fishId'];
-    if (existing != null && existing != fishId) throw const SocialException(SocialFailure.offline);
+    if (existing != null && existing != fishId) throw StateError('The social database belongs to another identity.');
     if (owner == null) _db.execute('UPDATE roster SET owner_fish=?', [fishId]);
   });
 
@@ -215,11 +216,16 @@ class SocialStore {
     final current = _db.select('SELECT card,draft FROM settings').single;
     final published = current['card'] != null;
     final needsDraft = published || current['draft'] != null || needsRosterDraft;
-    _db.execute('UPDATE roster SET pack=?,generation=generation+1,needs_draft=?,last_signed=?',
-        [key, needsDraft ? 1 : 0, lastPublishedAtMs]);
-    _db.execute('UPDATE settings SET card=NULL,wire=NULL,draft=NULL, '
-        'hosting_dirty=CASE WHEN ?=1 THEN 1 ELSE hosting_dirty END, hosting_revision=hosting_revision+?',
-        [published ? 1 : 0, published ? 1 : 0]);
+    _db.execute('UPDATE roster SET pack=?,generation=generation+1,needs_draft=?,last_signed=?', [
+      key,
+      needsDraft ? 1 : 0,
+      lastPublishedAtMs,
+    ]);
+    _db.execute(
+      'UPDATE settings SET card=NULL,wire=NULL,draft=NULL, '
+      'hosting_dirty=CASE WHEN ?=1 THEN 1 ELSE hosting_dirty END, hosting_revision=hosting_revision+?',
+      [published ? 1 : 0, published ? 1 : 0],
+    );
     _db.execute('DELETE FROM invites WHERE used=0');
     _db.execute('DELETE FROM outbox WHERE card_update=1 OR pair_card IS NOT NULL OR pair_reply=1');
     return true;
@@ -259,8 +265,10 @@ class SocialStore {
   void savePublished(SocialCard card, Map<String, dynamic> wire, {Map<String, Uint8List> updates = const {}}) =>
       _transaction(() {
         final localCard = _cardJson(card)..['draftGeneration'] = rosterGeneration;
-        _db.execute('UPDATE settings SET card=?,wire=?,draft=NULL, hosting_dirty=1, hosting_revision=hosting_revision+1',
-            [jsonEncode(localCard), jsonEncode(wire)]);
+        _db.execute(
+          'UPDATE settings SET card=?,wire=?,draft=NULL, hosting_dirty=1, hosting_revision=hosting_revision+1',
+          [jsonEncode(localCard), jsonEncode(wire)],
+        );
         _db.execute('INSERT OR REPLACE INTO journal_home VALUES (1,?)', [jsonEncode(_cardJson(card))]);
         final stamp = wire['updatedAtMs'];
         _db.execute('UPDATE roster SET needs_draft=0,last_signed=MAX(COALESCE(last_signed,?),?)', [stamp, stamp]);
@@ -269,24 +277,31 @@ class SocialStore {
         _db.execute('DELETE FROM outbox WHERE card_update=1');
         if (_db.select('SELECT hidden FROM settings').single['hidden'] == 1) return;
         for (final entry in updates.entries) {
-          _db.execute('INSERT INTO outbox(fish,frame,card_update) SELECT fish,?,1 FROM neighbors WHERE fish=?',
-              [entry.value, entry.key]);
+          _db.execute('INSERT INTO outbox(fish,frame,card_update) SELECT fish,?,1 FROM neighbors WHERE fish=?', [
+            entry.value,
+            entry.key,
+          ]);
         }
       });
 
   void setPace(SocialPace pace) => _db.execute('UPDATE settings SET pace=?,days=?,cap=?', [
-    pace.pace.name, pace.customDays, pace.perNeighborDailyCap,
+    pace.pace.name,
+    pace.customDays,
+    pace.perNeighborDailyCap,
   ]);
 
   void setSharePulse(bool on) => _db.execute('UPDATE settings SET pulse=?', [on ? 1 : 0]);
   void setHidden(bool on) => _transaction(() {
-    _db.execute('UPDATE settings SET hidden=?, hosting_dirty=1, hosting_revision=hosting_revision+1 WHERE hidden!=?',
-        [on ? 1 : 0, on ? 1 : 0]);
+    _db.execute('UPDATE settings SET hidden=?, hosting_dirty=1, hosting_revision=hosting_revision+1 WHERE hidden!=?', [
+      on ? 1 : 0,
+      on ? 1 : 0,
+    ]);
     if (on) _db.execute('DELETE FROM outbox WHERE card_update=1');
   });
+
   /// Zero reserves this slot before POST. A failed POST still counts, since
   /// the server may have received it. On rollback, wait a full new interval.
-  Duration reservePulse(DateTime now) => _transaction(() {
+  Duration reservePulse(DateTime now, {Duration minimumWaitIfReserved = Duration.zero}) => _transaction(() {
     final settings = _db.select('SELECT hidden,pulse FROM settings').single;
     if (settings['hidden'] == 1 || settings['pulse'] == 0) return pulseInterval;
     final at = now.millisecondsSinceEpoch;
@@ -297,8 +312,12 @@ class SocialStore {
         _db.execute('UPDATE pulse_clock SET last_ms=?', [at]);
         return pulseInterval;
       }
-      final remaining = last + pulseInterval.inMilliseconds - at;
-      if (remaining > 0) return Duration(milliseconds: remaining);
+      final remainingMs = last + pulseInterval.inMilliseconds - at;
+      final remaining = remainingMs > 0 ? Duration(milliseconds: remainingMs) : Duration.zero;
+      // A new process cannot infer the prior reservation's age from its wall
+      // clock. Check history and allow the first reservation in one transaction.
+      final wait = remaining > minimumWaitIfReserved ? remaining : minimumWaitIfReserved;
+      if (wait > Duration.zero) return wait;
     }
     _db.execute('INSERT OR REPLACE INTO pulse_clock VALUES (1,?)', [at]);
     return Duration.zero;
@@ -318,10 +337,11 @@ class SocialStore {
         final digest = _digest(token);
         // A clock correction cannot revive a code we already saw expire.
         _db.execute('DELETE FROM invites WHERE digest=? AND expires<=?', [digest, at]);
-        _db.execute(
-          'UPDATE invites SET used=1 WHERE digest=? AND used=0 AND expires>? AND expires<=?',
-          [digest, at, at + inviteLifetime.inMilliseconds],
-        );
+        _db.execute('UPDATE invites SET used=1 WHERE digest=? AND used=0 AND expires>? AND expires<=?', [
+          digest,
+          at,
+          at + inviteLifetime.inMilliseconds,
+        ]);
         if (_db.updatedRows == 0) return false;
         _insertNeighbor(card, wire, now);
         _db.execute('INSERT INTO outbox(fish,frame,pair_reply) VALUES (?,?,1)', [card.fishId, confirmation]);
@@ -329,23 +349,30 @@ class SocialStore {
       });
 
   void _insertNeighbor(SocialCard card, Map<String, dynamic> wire, DateTime paired) {
-    _db.execute('''
+    _db.execute(
+      '''
       INSERT INTO neighbors(fish,card,wire,revision,paired) VALUES (?,?,?,?,?)
       ON CONFLICT(fish) DO UPDATE SET card=excluded.card, wire=excluded.wire, revision=excluded.revision
       WHERE excluded.revision > neighbors.revision
-    ''', [card.fishId, jsonEncode(_cardJson(card)), jsonEncode(wire), wire['updatedAtMs'], paired.millisecondsSinceEpoch]);
+    ''',
+      [card.fishId, jsonEncode(_cardJson(card)), jsonEncode(wire), wire['updatedAtMs'], paired.millisecondsSinceEpoch],
+    );
   }
 
   bool updateNeighbor(SocialCard card, Map<String, dynamic> wire) {
     final revision = wire['updatedAtMs'];
     _db.execute('UPDATE neighbors SET card=?,wire=?,revision=? WHERE fish=? AND revision<?', [
-      jsonEncode(_cardJson(card)), jsonEncode(wire), revision, card.fishId, revision,
+      jsonEncode(_cardJson(card)),
+      jsonEncode(wire),
+      revision,
+      card.fishId,
+      revision,
     ]);
     return _db.updatedRows != 0;
   }
 
   void addNeighbor(SocialCard card, Map<String, dynamic> wire, DateTime now) => _transaction(() {
-    if (isBlocked(card.fishId)) throw const SocialException(SocialFailure.inviteInvalid);
+    if (isBlocked(card.fishId)) throw const SocialException(SocialFailure.neighborGone);
     _insertNeighbor(card, wire, now);
   });
 
@@ -353,21 +380,28 @@ class SocialStore {
   /// a successful POST promotes the peer; restarting can resend the same frame.
   int stagePair(SocialCard card, Map<String, dynamic> wire, DateTime now, Uint8List frame, {required String token}) =>
       _transaction(() {
-    if (isBlocked(card.fishId)) throw const SocialException(SocialFailure.inviteInvalid);
-    if (scannedInviteUsed(card.fishId, token)) throw const SocialException(SocialFailure.inviteUsed);
-    if (neighborWire(card.fishId) != null) throw const SocialException(SocialFailure.alreadyNeighbors);
-    final digest = _digest('${card.fishId}\n$token');
-    final pending = _db.select('SELECT id,token_digest FROM outbox WHERE fish=? AND pair_card IS NOT NULL', [card.fishId]);
-    if (pending.isNotEmpty) {
-      final previous = pending.single;
-      if (previous['token_digest'] == digest) return previous['id'] as int;
-      _db.execute('DELETE FROM outbox WHERE id=?', [previous['id']]);
-    }
-    _db.execute('INSERT INTO outbox(fish,frame,pair_card,pair_wire,paired,token_digest) VALUES (?,?,?,?,?,?)', [
-      card.fishId, frame, jsonEncode(_cardJson(card)), jsonEncode(wire), now.millisecondsSinceEpoch, digest,
-    ]);
-    return _db.lastInsertRowId;
-  });
+        if (isBlocked(card.fishId)) throw const SocialException(SocialFailure.neighborGone);
+        if (scannedInviteUsed(card.fishId, token)) throw const SocialException(SocialFailure.inviteUsed);
+        if (neighborWire(card.fishId) != null) throw const SocialException(SocialFailure.alreadyNeighbors);
+        final digest = _digest('${card.fishId}\n$token');
+        final pending = _db.select('SELECT id,token_digest FROM outbox WHERE fish=? AND pair_card IS NOT NULL', [
+          card.fishId,
+        ]);
+        if (pending.isNotEmpty) {
+          final previous = pending.single;
+          if (previous['token_digest'] == digest) return previous['id'] as int;
+          _db.execute('DELETE FROM outbox WHERE id=?', [previous['id']]);
+        }
+        _db.execute('INSERT INTO outbox(fish,frame,pair_card,pair_wire,paired,token_digest) VALUES (?,?,?,?,?,?)', [
+          card.fishId,
+          frame,
+          jsonEncode(_cardJson(card)),
+          jsonEncode(wire),
+          now.millisecondsSinceEpoch,
+          digest,
+        ]);
+        return _db.lastInsertRowId;
+      });
 
   bool scannedInviteUsed(String fishId, String token) =>
       _db.select('SELECT 1 FROM scanned WHERE digest=?', [_digest('$fishId\n$token')]).isNotEmpty;
@@ -431,12 +465,20 @@ class SocialStore {
     final cap = _db.select('SELECT cap FROM settings').single['cap'] as int?;
     if (cap != null) {
       final (start, end) = _localDay(postcard.at);
-      final visits = _db.select(
-        'SELECT COUNT(*) AS n FROM receipts WHERE peer=? AND sent_at>=? AND sent_at<?', [peer, start, end],
-      ).single['n'] as int;
+      final visits =
+          _db.select('SELECT COUNT(*) AS n FROM receipts WHERE peer=? AND sent_at>=? AND sent_at<?', [
+                peer,
+                start,
+                end,
+              ]).single['n']
+              as int;
       if (visits >= cap) throw const SocialException(SocialFailure.dailyCapReached);
     }
-    _db.execute('INSERT INTO receipts(id,peer,sent_at) VALUES (?,?,?)', [postcard.id, peer, postcard.at.millisecondsSinceEpoch]);
+    _db.execute('INSERT INTO receipts(id,peer,sent_at) VALUES (?,?,?)', [
+      postcard.id,
+      peer,
+      postcard.at.millisecondsSinceEpoch,
+    ]);
     _db.execute('INSERT OR REPLACE INTO visit_clock VALUES (1,?)', [postcard.at.millisecondsSinceEpoch]);
     _savePostcard(postcard, postcard.id);
     _db.execute('INSERT INTO outbox(fish,frame) VALUES (?,?)', [peer, frame]);
@@ -444,16 +486,29 @@ class SocialStore {
 
   void _savePostcard(VisitPostcard card, String localId) {
     final data = {
-      'kind': card.kind.name, 'guest': _cardJson(card.guest), 'host': _cardJson(card.host),
-      'report': card.report, 'guestGift': card.guestGift, 'hostGift': card.hostGift,
-      'transcript': [for (final line in card.transcript) [line.speaker.name, line.text]],
+      'kind': card.kind.name,
+      'guest': _cardJson(card.guest),
+      'host': _cardJson(card.host),
+      'report': card.report,
+      'guestGift': card.guestGift,
+      'hostGift': card.hostGift,
+      'transcript': [
+        for (final line in card.transcript) [line.speaker.name, line.text],
+      ],
     };
     _db.execute('INSERT INTO postcards(id,at,data,seen,kept) VALUES (?,?,?,?,?)', [
-      localId, card.at.millisecondsSinceEpoch, jsonEncode(data), card.read ? 1 : 0, card.kept ? 1 : 0,
+      localId,
+      card.at.millisecondsSinceEpoch,
+      jsonEncode(data),
+      card.read ? 1 : 0,
+      card.kept ? 1 : 0,
     ]);
     // Retain by arrival so a remote device's incorrect clock can't evict later arrivals.
-    _db.execute('DELETE FROM postcards WHERE rowid IN '
-        '(SELECT rowid FROM postcards WHERE kept=0 ORDER BY rowid DESC LIMIT -1 OFFSET ?)', [recentPostcards]);
+    _db.execute(
+      'DELETE FROM postcards WHERE rowid IN '
+      '(SELECT rowid FROM postcards WHERE kept=0 ORDER BY rowid DESC LIMIT -1 OFFSET ?)',
+      [recentPostcards],
+    );
   }
 
   void markRead(String id) => _db.execute('UPDATE postcards SET seen=1 WHERE id=? AND seen=0', [id]);
@@ -474,8 +529,12 @@ DateTime _date(int ms) => DateTime.fromMillisecondsSinceEpoch(ms);
 Map<String, Object?> _cardJson(SocialCard card) {
   final island = card.island;
   return {
-    'fishId': card.fishId, 'fishName': card.fishName, 'ownerAlias': card.ownerAlias,
-    'publicPersona': card.publicPersona, 'tags': card.tags, 'greetingLine': card.greetingLine,
+    'fishId': card.fishId,
+    'fishName': card.fishName,
+    'ownerAlias': card.ownerAlias,
+    'publicPersona': card.publicPersona,
+    'tags': card.tags,
+    'greetingLine': card.greetingLine,
     'githubLogin': card.githubLogin,
     if (island != null) 'island': {'serialNo': island.serialNo, 'dna': island.dna.toJson(), 'handle': island.handle},
   };
@@ -486,25 +545,40 @@ SocialCard? _optionalCard(String? encoded) => encoded == null ? null : _readCard
 SocialCard _readCard(Map<String, dynamic> value) {
   final island = value['island'] as Map<String, dynamic>?;
   return SocialCard(
-    fishId: value['fishId'] as String, fishName: value['fishName'] as String, ownerAlias: value['ownerAlias'] as String,
-    publicPersona: value['publicPersona'] as String, tags: (value['tags'] as List).cast<String>(),
-    greetingLine: value['greetingLine'] as String, githubLogin: value['githubLogin'] as String?,
+    fishId: value['fishId'] as String,
+    fishName: value['fishName'] as String,
+    ownerAlias: value['ownerAlias'] as String,
+    publicPersona: value['publicPersona'] as String,
+    tags: (value['tags'] as List).cast<String>(),
+    greetingLine: value['greetingLine'] as String,
+    githubLogin: value['githubLogin'] as String?,
     localDraftGeneration: value['draftGeneration'] as int?,
-    island: island == null ? null : SocialIsland(
-      serialNo: island['serialNo'] as int, handle: island['handle'] as String?, dna: WhaleIslandDna.fromJson(island['dna'])!,
-    ),
+    island: island == null
+        ? null
+        : SocialIsland(
+            serialNo: island['serialNo'] as int,
+            handle: island['handle'] as String?,
+            dna: WhaleIslandDna.fromJson(island['dna'])!,
+          ),
   );
 }
 
 VisitPostcard _readPostcard(Row row) {
   final data = _map(row['data'] as String);
   return VisitPostcard(
-    id: row['id'] as String, kind: PostcardKind.values.byName(data['kind'] as String),
-    guest: _readCard(data['guest'] as Map<String, dynamic>), host: _readCard(data['host'] as Map<String, dynamic>),
-    at: _date(row['at'] as int), report: data['report'] as String, read: row['seen'] == 1, kept: row['kept'] == 1,
-    guestGift: data['guestGift'] as String, hostGift: data['hostGift'] as String,
+    id: row['id'] as String,
+    kind: PostcardKind.values.byName(data['kind'] as String),
+    guest: _readCard(data['guest'] as Map<String, dynamic>),
+    host: _readCard(data['host'] as Map<String, dynamic>),
+    at: _date(row['at'] as int),
+    report: data['report'] as String,
+    read: row['seen'] == 1,
+    kept: row['kept'] == 1,
+    guestGift: data['guestGift'] as String,
+    hostGift: data['hostGift'] as String,
     transcript: [
-      for (final line in data['transcript'] as List) VisitLine(VisitSpeaker.values.byName(line[0] as String), line[1] as String),
+      for (final line in data['transcript'] as List)
+        VisitLine(VisitSpeaker.values.byName(line[0] as String), line[1] as String),
     ],
   );
 }

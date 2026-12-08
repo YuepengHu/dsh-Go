@@ -489,6 +489,12 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     _mapHandoff = CompanionMapHandoff(ref.read(companionMapsProvider));
     // Anonymous usage statistics: the room was opened once more.
     ref.read(usageStatsProvider.notifier).count(UsageCount.room);
+    // A trip that fell through after she left: say why, and she is home again.
+    ref.listenManual(companionSocialProvider.select((s) => s.visitFailure), (_, failure) {
+      if (failure == null || !mounted) return;
+      showSocialFailure(_themedContext ?? context, failure);
+      ref.read(companionSocialProvider.notifier).acknowledgeHomecoming();
+    });
     _initiative = ref.read(companionInitiativeProvider);
     // How often she may speak up: the person's pick, followed as it changes.
     // The gate keeps the owner's clocks, so a line's deadline means the same to both.
@@ -4399,12 +4405,6 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     final appearance = ref.watch(companionAppearanceProvider);
     final roomSurfaces = DshSurfaces.of(context);
     final social = ref.watch(companionSocialProvider);
-    // A trip that fell through after she left: say why, and she is home again.
-    ref.listen(companionSocialProvider.select((s) => s.visitFailure), (_, failure) {
-      if (failure == null) return;
-      showSocialFailure(_themedContext ?? context, failure);
-      ref.read(companionSocialProvider.notifier).acknowledgeHomecoming();
-    });
     if (social.homecoming case final postcard?
         when showStage && _stageReady && _tab == _CompanionTab.room && _homecomingId != postcard.id) {
       _welcomeHome(postcard);

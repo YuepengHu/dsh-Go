@@ -72,10 +72,13 @@ class SocialIdentity {
     if (saved == null) {
       signing = await Ed25519().newKeyPair();
       exchange = X25519KeyPair.generate();
-      await store.write(socialIdentityKey, jsonEncode({
-        'ed25519': encodeSocialBase64(await signing.extractPrivateKeyBytes()),
-        'x25519': exchange.privateKeyBase64Url,
-      }));
+      await store.write(
+        socialIdentityKey,
+        jsonEncode({
+          'ed25519': encodeSocialBase64(await signing.extractPrivateKeyBytes()),
+          'x25519': exchange.privateKeyBase64Url,
+        }),
+      );
     } else {
       final Object? keys;
       try {
@@ -96,10 +99,13 @@ class SocialIdentity {
       encodeSocialBase64((await Ed25519().sign(bytes, keyPair: _signingPair)).bytes);
 
   static Future<bool> verify(List<int> bytes, {required String signature, required String signingKey}) {
-    return Ed25519().verify(bytes, signature: Signature(
-      decodeSocialBase64(signature, 64),
-      publicKey: SimplePublicKey(decodeSocialBase64(signingKey, 32), type: KeyPairType.ed25519),
-    ));
+    return Ed25519().verify(
+      bytes,
+      signature: Signature(
+        decodeSocialBase64(signature, 64),
+        publicKey: SimplePublicKey(decodeSocialBase64(signingKey, 32), type: KeyPairType.ed25519),
+      ),
+    );
   }
 
   /// Runs the synchronous Noise operation with a disposable key pair.

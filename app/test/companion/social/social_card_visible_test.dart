@@ -26,6 +26,20 @@ Matcher get _privateText =>
     throwsA(isA<SocialException>().having((error) => error.failure, 'failure', SocialFailure.privateText));
 
 void main() {
+  test('a draft retries a clipped greeting with no visible writing and keeps emoji and an empty base alias', () async {
+    final drafter = ModelSocialCardDrafter(
+      _script([
+        {..._draft, 'greetingLine': '${'\u200b' * 30}茶'},
+        {..._draft, 'greetingLine': '👩🏽‍🌾……', 'publicPersona': '⠃⠀⠓'},
+      ]),
+      () => 'zh',
+    );
+    final result = await drafter.draft(base: _base, persona: '', variant: 0);
+    expect(result.greetingLine, '👩🏽‍🌾……');
+    expect(result.publicPersona, '⠃⠀⠓');
+    expect(result.ownerAlias, _draft['ownerAlias']);
+  });
+
   for (final field in _draft.keys) {
     test('a fully redacted $field cannot become the finished card', () async {
       final drafter = ModelSocialCardDrafter(
