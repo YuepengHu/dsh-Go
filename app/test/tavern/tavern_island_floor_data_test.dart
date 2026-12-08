@@ -53,6 +53,25 @@ void main() {
     expect(swipe.rawData, input);
   });
 
+  test('first writes, clearing and custom swipe getters keep normal Map behavior', () {
+    final swipe = _swipe(_selected, 0, {'old': 1, 'word': 'text'});
+    final cleared = swipe.deferredData()!..clear();
+    cleared.clear();
+    cleared['added'] = 2;
+    expect(cleared, {'added': 2});
+    final map = swipe.deferredData()!;
+    final inserted = <int>[];
+    map['added'] = inserted;
+    inserted.add(3);
+    expect(map['added'], same(inserted));
+    final numbers = map.cast<String, int>();
+    numbers.remove('old');
+    expect(map.containsKey('old'), isFalse);
+    expect(() => numbers['word'], throwsA(isA<TypeError>()));
+    expect(swipe.data, {'old': 1, 'word': 'text'});
+    expect(_CustomSwipe().deferredData(), {'custom': true});
+  });
+
   test('absent and invalid data retain their distinct shapes', () {
     final absent = _swipe(_sibling, 1, null, present: false);
     final empty = _swipe(_sibling, 1, <String, Object?>{});
@@ -85,4 +104,11 @@ void main() {
     expect(message.data, {'score': 1});
     expect(TavernIslandStory.of(snapshot).floors['selected']!.data['score'], 1);
   });
+}
+
+class _CustomSwipe extends TavernScriptSwipe {
+  _CustomSwipe() : super(ref: _sibling, swipeId: 1, text: 'reply');
+
+  @override
+  TavernJsonObject get data => {'custom': true};
 }
