@@ -161,7 +161,11 @@ class CompanionScreenPace {
 
   static String _periodName(String? name) {
     if (name == null || _wholeMatch.hasMatch(name)) return '全场';
-    return name.replaceFirst('这', '本');
+    return switch (name) {
+      '前半场' => '上半场',
+      '后半场' => '下半场',
+      _ => name.replaceFirst('这', '本'),
+    };
   }
 
   static final _scoringTeam = RegExp('($_periodWords)?(主队|客队)($_periodWords)?(?:(?:最终|最后)?以|比分[为是])\$');
