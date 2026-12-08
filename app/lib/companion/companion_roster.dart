@@ -10,6 +10,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'companion_state.dart';
+import 'social/companion_social_roster.dart';
 
 const _identityPrefix = 'companion_identity_v1:';
 
@@ -30,6 +31,13 @@ Future<bool> _queue = Future.value(false);
 Future<bool> companionAdoptIdentity(WidgetRef ref, String key) =>
     _queue = _queue.then((_) => _safely(() => _adopt(ref, key)));
 
+// Record the target before updating either character's settings. Even if the
+// controller sleeps through A -> B -> A it must reject its old confirmation.
+Future<bool> _beginHandoff(SharedPreferences prefs, String? target) {
+  final previous = jsonDecode(prefs.getString(_handoffKey) ?? '[0,null]') as List;
+  return prefs.setString(_handoffKey, jsonEncode([(previous[0] as int) + 1, target]));
+}
+
 /// Settings that can't be read or written (or a room already gone) leave
 /// things as they are; the next arrival tries again.
 Future<bool> _safely(Future<bool> Function() step) async {
@@ -41,21 +49,29 @@ Future<bool> _safely(Future<bool> Function() step) async {
 }
 
 Future<bool> _adopt(WidgetRef ref, String key) async {
+  final changes = ref.read(socialRosterChangeProvider.notifier);
   final names = ref.read(companionNameProvider.notifier);
   final personas = ref.read(companionPersonaProvider.notifier);
-  await personas.ready;
+  await Future.wait([names.ready, personas.ready]);
   final prefs = await SharedPreferences.getInstance();
   final owner = prefs.getString(_ownerKey);
-  if (owner == key) return false;
+  final raw = prefs.getString(_handoffKey);
+  final incomplete = raw != null && (jsonDecode(raw) as List)[1] != owner;
+  if (owner == key && !incomplete) return false;
   if (owner == null) {
-    await prefs.setString(_ownerKey, key);
+    if (await _beginHandoff(prefs, key) && await prefs.setString(_ownerKey, key)) changes.changed();
     return false;
   }
   final persona = ref.read(companionPersonaProvider);
-  await prefs.setString(
-    '$_identityPrefix$owner',
-    jsonEncode({'name': ref.read(companionNameProvider), 'custom': persona.custom}),
-  );
+  if (!incomplete) {
+    // Save the old settings before marking a handoff in progress. A restart
+    // must never replace that snapshot with half of the incoming settings.
+    if (!await prefs.setString(
+      '$_identityPrefix$owner',
+      jsonEncode({'name': ref.read(companionNameProvider), 'custom': persona.custom}),
+    )) return false;
+  }
+  if (!await _beginHandoff(prefs, key)) return false;
   Map<Object?, Object?>? saved;
   try {
     final decoded = jsonDecode(prefs.getString('$_identityPrefix$key') ?? 'null');
@@ -65,7 +81,7 @@ Future<bool> _adopt(WidgetRef ref, String key) async {
   }
   await names.set(saved?['name'] as String?);
   await personas.set(CompanionPersonaSettings(custom: saved?['custom'] as String? ?? '', callMe: persona.callMe));
-  await prefs.setString(_ownerKey, key);
+  if (await prefs.setString(_ownerKey, key)) changes.changed();
   return true;
 }
 
@@ -75,12 +91,14 @@ Future<void> companionForgetIdentity(WidgetRef ref, String key) =>
     _queue = _queue.then((_) => _safely(() => _forget(ref, key)));
 
 Future<bool> _forget(WidgetRef ref, String key) async {
+  final changes = ref.read(socialRosterChangeProvider.notifier);
   final prefs = await SharedPreferences.getInstance();
   await prefs.remove('$_identityPrefix$key');
   if (prefs.getString(_ownerKey) != key) return false;
-  await prefs.remove(_ownerKey);
+  if (!await _beginHandoff(prefs, null)) return false;
   final persona = ref.read(companionPersonaProvider);
   await ref.read(companionNameProvider.notifier).set(null);
   await ref.read(companionPersonaProvider.notifier).set(CompanionPersonaSettings(callMe: persona.callMe));
+  if (await prefs.remove(_ownerKey)) changes.changed();
   return true;
 }
