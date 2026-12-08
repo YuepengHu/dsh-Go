@@ -637,7 +637,13 @@ Map<String, Object?> _cardJson(SocialCard card) {
     'tags': card.tags,
     'greetingLine': card.greetingLine,
     'githubLogin': card.githubLogin,
-    if (island != null) 'island': {'serialNo': island.serialNo, 'dna': island.dna.toJson(), 'handle': island.handle},
+    if (island != null)
+      'island': {
+        'attestationVersion': 2,
+        'serialNo': island.serialNo,
+        'dna': island.dna.toJson(),
+        'handle': island.handle,
+      },
   };
 }
 
@@ -654,7 +660,8 @@ SocialCard _readCard(Map<String, dynamic> value) {
     greetingLine: value['greetingLine'] as String,
     githubLogin: value['githubLogin'] as String?,
     localDraftGeneration: value['draftGeneration'] as int?,
-    island: island == null
+    // Older projections predate verification against the card's fish ID.
+    island: island == null || island['attestationVersion'] != 2
         ? null
         : SocialIsland(
             serialNo: island['serialNo'] as int,
