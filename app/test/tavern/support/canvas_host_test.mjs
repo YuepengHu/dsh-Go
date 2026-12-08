@@ -237,6 +237,30 @@ test('a working copy in use: written there, as generation reads it, not to the l
   assert.equal(calls[0][1].expectedVersion, 'v1');
 });
 
+for (const working of [false, true]) {
+  test(`editing the new ${working ? 'working' : 'stored'} preset replaces the old pending save`, async () => {
+    const { w, calls } = page({ working });
+    w.SillyTavern.chatCompletionSettings.temperature = 0.8;
+    w.SillyTavern.saveSettingsDebounced();
+
+    // Both panels edited before the first 300 ms timer fired.
+    const current = { ref: { kind: 'current' }, raw: preset(), version: 'b1', source: { loadedPresetId: 'p2', working } };
+    w.res.preset = current;
+    w.SillyTavern.chatCompletionSettings.temperature = 0.9;
+    w.SillyTavern.saveSettingsDebounced();
+    await wait(400);
+
+    assert.deepEqual(calls.map(([method]) => method), working ? ['replacePreset'] : ['readPreset', 'replacePreset']);
+    const [, write] = calls.at(-1);
+    assert.deepEqual(write.ref, working ? { kind: 'current' } : { kind: 'stored', presetId: 'p2' });
+    assert.equal(write.expectedVersion, working ? 'b1' : 's1');
+    assert.equal(write.raw.temperature, 0.9);
+    // A subsequent delivery should be visible once this edit settles.
+    w.res.preset = { ...current, version: 'b2', raw: { ...preset(), temperature: 0.3 } };
+    assert.equal(w.SillyTavern.chatCompletionSettings.temperature, 0.3);
+  });
+}
+
 test('an edit due while a write is out: written after it, against what it wrote', async () => {
   // The first write is out from 300 ms to 900; the second edit is due at 650.
   const { w, calls } = page({ slow: 600 });
