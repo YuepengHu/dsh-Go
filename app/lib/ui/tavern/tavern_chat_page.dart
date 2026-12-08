@@ -93,10 +93,14 @@ typedef _CanvasText = ({String source, String html, bool unmarked});
 _CanvasText _canvasText(String shown, _CanvasText? previous) {
   if (previous != null && previous.unmarked && previous.source == shown) return previous;
   final source = tavernStripMarkers(shown);
-  if (previous != null && previous.source == source) return previous;
+  final unmarked = identical(source, shown);
+  if (previous != null && previous.source == source) {
+    if (unmarked && !previous.unmarked) return (source: source, html: previous.html, unmarked: true);
+    return previous;
+  }
   // Stripping a marker can join its neighbours into another marker. Only the
   // untouched input can safely skip stripping when it appears again.
-  return (source: source, html: tavernStoryHtml(source), unmarked: identical(source, shown));
+  return (source: source, html: tavernStoryHtml(source), unmarked: unmarked);
 }
 
 class TavernChatPage extends ConsumerStatefulWidget {
