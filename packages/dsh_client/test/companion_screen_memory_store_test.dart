@@ -175,6 +175,24 @@ void main() {
     await directory.delete(recursive: true);
   });
 
+  test('reopening a screen original with a binary app label keeps both lines in model history', () {
+    say('screen::first', '左边的灯亮了。');
+    say('screen::second', '第二盏灯也亮了。');
+    database.execute("UPDATE memory_messages SET screen_app_label=X'ff01',screen_saw='岸灯' WHERE id='screen::first'");
+    database.execute("UPDATE memory_messages SET screen_app_label='航图' WHERE id='screen::second'");
+    store.close();
+    open();
+
+    final sources = (begin(claim(), role: character)['sources']! as List).cast<MemoryRow>();
+    for (final rows in [store.messages(forModel: true), store.modelMessages(characterId: character), sources]) {
+      expect(rows.map((row) => row['text']), ['左边的灯亮了。', '第二盏灯也亮了。']);
+      expect(rows.first['screen_app_label'], isNull);
+      expect(rows.first['screen_saw'], '岸灯');
+      expect(rows.last['screen_app_label'], '航图');
+    }
+    expect(store.messages().first['screen_app_label'], [255, 1]);
+  });
+
   CompanionShownScreenLine shownLine(String id, {String words = '灯是蓝色的。'}) => (
     history: (id: store.archiveId, cutoff: store.archive['history_after_seq']! as int),
     id: id, sessionId: 'light:screen', characterId: character, hostKey: null,
