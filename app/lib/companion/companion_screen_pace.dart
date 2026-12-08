@@ -297,7 +297,12 @@ class CompanionScreenPace {
     r'|(?:据说|听说|提示说|通知说)(?=按钮|状态标签)',
     unicode: true,
   );
-  static final _conditionalControl = RegExp(r'假设|假如|如果|举例|例如|比如');
+  // Clause-initial 若 can also start a person's name or the quantity 若干.
+  // Recognize a condition when a predicate or screen-related subject follows it.
+  static final _conditionalControl = RegExp(
+    r'假设|假如|如果|举例|例如|比如|^(?:倘若|要是|若(?:尚未|未|已|不|有|无|需|要|遇到|出现|'
+    r'网络|系统|界面|页面|屏幕|窗口|设备|服务|连接|按钮|用户|输入|登录))',
+  );
 
   static Iterable<(String, String)> _controlClauses(String text) sync* {
     final quotes = <String>[];
