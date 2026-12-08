@@ -99,10 +99,8 @@ void main() {
       capabilities: TavernScriptCapabilities(adapterVersion: 'test', methods: {}, scopes: {}, hostAttached: true),
     );
     final story = TavernIslandStory.of(snapshot);
-    final read = story.forMessage('sibling', text: 'alternate', name: 'Speaker', user: false)!;
-    final payload = jsonDecode(jsonEncode(read)) as Map<String, Object?>;
-    expect(payload['data'], {'score': 9});
-    expect(payload['latest'], {'score': 1});
+    expect(jsonDecode(jsonEncode(story.floors['sibling']!.data)), {'score': 9});
+    expect(jsonDecode(jsonEncode(story.last.data)), {'score': 1});
     story.floors['selected']!.data['score'] = 4;
     expect(story.words[0]!.data['score'], 1);
     expect(story.last.data['score'], 1);
