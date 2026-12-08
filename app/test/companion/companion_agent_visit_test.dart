@@ -44,7 +44,7 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:dsh_app/l10n/gen/app_localizations.dart';
 import 'package:dsh_app/ui/companion/companion_persona_page.dart';
 import 'package:dsh_app/ui/theme/app_theme.dart';
-import 'package:flutter/material.dart' show Builder, MaterialApp, MaterialPageRoute, Navigator, Scaffold, Text, TextButton, TextField;
+import 'package:flutter/material.dart' show Builder, Locale, MaterialApp, MaterialPageRoute, Navigator, Scaffold, Text, TextButton, TextField;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
