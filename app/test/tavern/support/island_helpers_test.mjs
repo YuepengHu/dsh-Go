@@ -80,28 +80,6 @@ test("SillyTavern.getContext(): the chat as ST keeps it, the names, the characte
   assert.throws(() => ctx.variables.local.set('chat', 4), /Read only in an island/);
 });
 
-test("MVU's update events fire when the app says the story moved, not when it did not", async () => {
-  const { run } = island();
-  run("window.seen=[];eventOn(Mvu.events.VARIABLE_UPDATE_ENDED,function(v,before){seen.push([v.n,before.n]);});");
-  run('eventOn(tavern_events.MESSAGE_RECEIVED, function(){ throw new Error("never"); })');
-  run('dshStoryUpdate(Object.assign({}, dshStory))');
-  run("dshStoryUpdate(Object.assign({}, dshStory, {latest: {n: 2}}))");
-  await new Promise((done) => setTimeout(done, 0));
-  assert.deepEqual(plain(run('seen')), [[2, 1]]);
-  // Read from now on.
-  assert.deepEqual(plain(run("getVariables({type: 'message', message_id: 'latest'})")), { n: 2 });
-});
-
-test("toastr is the app's notice, its text only", () => {
-  const { run, posted } = island();
-  run("toastr.success('<b>存好了</b>', '变量')");
-  run('toastr.clear()');
-  assert.deepEqual(plain(posted), [
-    { type: 'toast', level: 'success', title: '变量', message: '存好了', id: 1 },
-    { type: 'toastClear', id: null },
-  ]);
-});
-
 test('registering and moving an island listener keeps a single call in order', async () => {
   const { window } = island();
   const calls = [];
@@ -149,4 +127,26 @@ test('a removed listener handle leaves a later registration of the same function
   await window.eventEmit('paint', 'new');
   await window.eventEmit('resize', 'other');
   assert.deepEqual(calls, ['new', 'other']);
+});
+
+test("MVU's update events fire when the app says the story moved, not when it did not", async () => {
+  const { run } = island();
+  run("window.seen=[];eventOn(Mvu.events.VARIABLE_UPDATE_ENDED,function(v,before){seen.push([v.n,before.n]);});");
+  run('eventOn(tavern_events.MESSAGE_RECEIVED, function(){ throw new Error("never"); })');
+  run('dshStoryUpdate(Object.assign({}, dshStory))');
+  run("dshStoryUpdate(Object.assign({}, dshStory, {latest: {n: 2}}))");
+  await new Promise((done) => setTimeout(done, 0));
+  assert.deepEqual(plain(run('seen')), [[2, 1]]);
+  // Read from now on.
+  assert.deepEqual(plain(run("getVariables({type: 'message', message_id: 'latest'})")), { n: 2 });
+});
+
+test("toastr is the app's notice, its text only", () => {
+  const { run, posted } = island();
+  run("toastr.success('<b>存好了</b>', '变量')");
+  run('toastr.clear()');
+  assert.deepEqual(plain(posted), [
+    { type: 'toast', level: 'success', title: '变量', message: '存好了', id: 1 },
+    { type: 'toastClear', id: null },
+  ]);
 });
