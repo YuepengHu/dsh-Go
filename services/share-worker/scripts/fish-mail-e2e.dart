@@ -118,12 +118,16 @@ class _Mailbox {
     req.followRedirects = false;
     if (signer != null) {
       // Identical reads in the same millisecond would have identical signatures.
-      lastTime = math.max(lastTime + 1, DateTime.now().millisecondsSinceEpoch);
+      final time = math.max(
+        lastTime + 1,
+        DateTime.now().millisecondsSinceEpoch,
+      );
+      lastTime = time;
       final message =
-          'dsh.fish.req.v1\n$method\n${uri.path}\n$lastTime\n${hashes.sha256.convert(body)}';
+          'dsh.fish.req.v1\n$method\n${uri.path}\n$time\n${hashes.sha256.convert(body)}';
       final sig = await _ed.sign(utf8.encode(message), keyPair: signer.signing);
       req.headers.set('X-Fish-Key', signer.card['signingKey']);
-      req.headers.set('X-Fish-Time', lastTime);
+      req.headers.set('X-Fish-Time', time);
       req.headers.set('X-Fish-Sig', _b64(sig.bytes));
     }
     if (body.isNotEmpty) {
