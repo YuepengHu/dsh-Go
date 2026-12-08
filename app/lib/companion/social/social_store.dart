@@ -1,0 +1,341 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
+import 'package:sqlite3/sqlite3.dart';
+
+import '../../whale_island/whale_island_dna.dart';
+import 'social_types.dart';
+
+/// All state changes on either side of a network operation are synchronous
+/// transactions. Only sealed frames enter the outbox.
+class SocialStore {
+  SocialStore(this._db) {
+    _db.execute('''
+      CREATE TABLE IF NOT EXISTS settings (
+        id INTEGER PRIMARY KEY CHECK(id=1), pace TEXT NOT NULL DEFAULT 'manual',
+        days INTEGER NOT NULL DEFAULT 2, cap INTEGER DEFAULT 1,
+        pulse INTEGER NOT NULL DEFAULT 1, hidden INTEGER NOT NULL DEFAULT 0,
+        card TEXT, wire TEXT, draft TEXT, revision INTEGER NOT NULL DEFAULT 0,
+        hosting_revision INTEGER NOT NULL DEFAULT 0, hosting_dirty INTEGER NOT NULL DEFAULT 0
+      );
+      INSERT OR IGNORE INTO settings (id) VALUES (1);
+      CREATE TABLE IF NOT EXISTS neighbors (
+        fish TEXT PRIMARY KEY, card TEXT NOT NULL, wire TEXT NOT NULL,
+        revision INTEGER NOT NULL, paired INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS blocked (fish TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS invites (
+        digest TEXT PRIMARY KEY, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS scanned (digest TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS postcards (
+        id TEXT PRIMARY KEY, at INTEGER NOT NULL, data TEXT NOT NULL,
+        seen INTEGER NOT NULL, kept INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS postcards_at ON postcards(at DESC);
+      -- Receipts survive trimming a postcard, disconnection and re-pairing.
+      CREATE TABLE IF NOT EXISTS receipts (
+        id TEXT PRIMARY KEY, peer TEXT NOT NULL, sent_at INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS visit_times ON receipts(peer, sent_at) WHERE sent_at IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS outbox (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, fish TEXT NOT NULL, frame BLOB NOT NULL,
+        pair_card TEXT, pair_wire TEXT, paired INTEGER, token_digest TEXT
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS pending_pair ON outbox(fish) WHERE pair_card IS NOT NULL;
+    ''');
+    _db.execute('''
+      CREATE TRIGGER IF NOT EXISTS changed_settings AFTER UPDATE OF card,wire,draft,pace,days,cap,pulse,hidden ON settings
+      WHEN OLD.card IS NOT NEW.card OR OLD.wire IS NOT NEW.wire OR OLD.draft IS NOT NEW.draft OR
+           OLD.pace IS NOT NEW.pace OR OLD.days IS NOT NEW.days OR OLD.cap IS NOT NEW.cap OR
+           OLD.pulse IS NOT NEW.pulse OR OLD.hidden IS NOT NEW.hidden
+      BEGIN UPDATE settings SET revision=revision+1; END;
+    ''');
+    for (final table in ['neighbors', 'postcards']) {
+      for (final operation in ['INSERT', 'UPDATE', 'DELETE']) {
+        _db.execute('''
+          CREATE TRIGGER IF NOT EXISTS changed_${table}_$operation AFTER $operation ON $table
+          BEGIN UPDATE settings SET revision=revision+1; END;
+        ''');
+      }
+    }
+  }
+
+  factory SocialStore.open(String companionDir) => SocialStore(sqlite3.open('$companionDir/social.sqlite'));
+
+  static const recentPostcards = 100;
+  static const inviteLifetime = Duration(minutes: 30);
+  final Database _db;
+
+  T _transaction<T>(T Function() work, {bool write = true}) {
+    _db.execute(write ? 'BEGIN IMMEDIATE' : 'BEGIN');
+    try {
+      final result = work();
+      _db.execute('COMMIT');
+      return result;
+    } catch (_) {
+      _db.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  void close() => _db.close();
+
+  CompanionSocialState snapshot(DateTime now) => _transaction(() {
+    final prefs = _db.select('SELECT * FROM settings').single;
+    final (start, end) = _localDay(now);
+    final peers = _db.select('''
+      SELECT n.card, n.paired,
+        (SELECT MAX(sent_at) FROM receipts WHERE peer=n.fish AND sent_at IS NOT NULL) AS last_at,
+        (SELECT COUNT(*) FROM receipts WHERE peer=n.fish AND sent_at>=? AND sent_at<?) AS today
+      FROM neighbors n ORDER BY n.paired, n.fish
+    ''', [start, end]);
+    return CompanionSocialState(
+      ready: true,
+      card: _optionalCard(prefs['card'] as String?),
+      draft: _optionalCard(prefs['draft'] as String?),
+      neighbors: [
+        for (final row in peers)
+          SocialNeighbor(
+            card: _readCard(_map(row['card'] as String)),
+            pairedAt: _date(row['paired'] as int),
+            lastVisitAt: row['last_at'] == null ? null : _date(row['last_at'] as int),
+            visitsToday: row['today'] as int,
+          ),
+      ],
+      postcards: [
+        for (final row in _db.select('SELECT * FROM postcards ORDER BY at DESC, rowid DESC'))
+          _readPostcard(row),
+      ],
+      pace: SocialPace(
+        pace: VisitPace.values.byName(prefs['pace'] as String),
+        customDays: prefs['days'] as int,
+        perNeighborDailyCap: prefs['cap'] as int?,
+      ),
+      hidden: prefs['hidden'] == 1,
+      sharePulse: prefs['pulse'] == 1,
+    );
+  }, write: false);
+
+  int get revision => _db.select('SELECT revision FROM settings').single['revision'] as int;
+
+  int? get pendingHosting {
+    final rows = _db.select('SELECT hosting_revision FROM settings WHERE hosting_dirty=1');
+    return rows.isEmpty ? null : rows.single['hosting_revision'] as int;
+  }
+
+  void hostingApplied(int revision) => _db.execute(
+    'UPDATE settings SET hosting_dirty=0 WHERE hosting_revision=? AND hosting_dirty=1', [revision],
+  );
+
+  DateTime? get lastVisitAt {
+    final at = _db.select('SELECT MAX(sent_at) AS at FROM receipts').single['at'] as int?;
+    return at == null ? null : _date(at);
+  }
+
+  Map<String, dynamic>? get ownWire {
+    final raw = _db.select('SELECT wire FROM settings').single['wire'] as String?;
+    return raw == null ? null : _map(raw);
+  }
+
+  Map<String, dynamic>? neighborWire(String fishId) {
+    final rows = _db.select('SELECT wire FROM neighbors WHERE fish=?', [fishId]);
+    return rows.isEmpty ? null : _map(rows.single['wire'] as String);
+  }
+
+  void saveDraft(SocialCard card) =>
+      _db.execute('UPDATE settings SET draft=?', [jsonEncode(_cardJson(card))]);
+
+  void savePublished(SocialCard card, Map<String, dynamic> wire) =>
+      _db.execute('UPDATE settings SET card=?,wire=?,draft=NULL, hosting_dirty=1, hosting_revision=hosting_revision+1',
+          [jsonEncode(_cardJson(card)), jsonEncode(wire)]);
+
+  void setPace(SocialPace pace) => _db.execute('UPDATE settings SET pace=?,days=?,cap=?', [
+    pace.pace.name, pace.customDays, pace.perNeighborDailyCap,
+  ]);
+
+  void setSharePulse(bool on) => _db.execute('UPDATE settings SET pulse=?', [on ? 1 : 0]);
+  void setHidden(bool on) => _db.execute(
+    'UPDATE settings SET hidden=?, hosting_dirty=1, hosting_revision=hosting_revision+1 WHERE hidden!=?',
+    [on ? 1 : 0, on ? 1 : 0],
+  );
+  bool isBlocked(String fishId) => _db.select('SELECT 1 FROM blocked WHERE fish=?', [fishId]).isNotEmpty;
+
+  void issueInvite(String token, DateTime expiresAt) => _transaction(() {
+    _db.execute('DELETE FROM invites WHERE expires<=?', [expiresAt.subtract(inviteLifetime).millisecondsSinceEpoch]);
+    _db.execute('INSERT INTO invites(digest,expires) VALUES (?,?)', [_digest(token), expiresAt.millisecondsSinceEpoch]);
+  });
+
+  bool redeemInvite(String token, SocialCard card, Map<String, dynamic> wire, DateTime now, Uint8List confirmation) =>
+      _transaction(() {
+        if (isBlocked(card.fishId)) return false;
+        final at = now.millisecondsSinceEpoch;
+        _db.execute(
+          'UPDATE invites SET used=1 WHERE digest=? AND used=0 AND expires>? AND expires<=?',
+          [_digest(token), at, at + inviteLifetime.inMilliseconds],
+        );
+        if (_db.updatedRows == 0) return false;
+        _insertNeighbor(card, wire, now);
+        _db.execute('INSERT INTO outbox(fish,frame) VALUES (?,?)', [card.fishId, confirmation]);
+        return true;
+      });
+
+  void _insertNeighbor(SocialCard card, Map<String, dynamic> wire, DateTime paired) {
+    _db.execute('''
+      INSERT INTO neighbors(fish,card,wire,revision,paired) VALUES (?,?,?,?,?)
+      ON CONFLICT(fish) DO UPDATE SET card=excluded.card, wire=excluded.wire, revision=excluded.revision
+      WHERE excluded.revision > neighbors.revision
+    ''', [card.fishId, jsonEncode(_cardJson(card)), jsonEncode(wire), wire['updatedAtMs'], paired.millisecondsSinceEpoch]);
+  }
+
+  bool updateNeighbor(SocialCard card, Map<String, dynamic> wire) {
+    final revision = wire['updatedAtMs'];
+    _db.execute('UPDATE neighbors SET card=?,wire=?,revision=? WHERE fish=? AND revision<?', [
+      jsonEncode(_cardJson(card)), jsonEncode(wire), revision, card.fishId, revision,
+    ]);
+    return _db.updatedRows != 0;
+  }
+
+  void addNeighbor(SocialCard card, Map<String, dynamic> wire, DateTime now) => _transaction(() {
+    if (isBlocked(card.fishId)) throw const SocialException(SocialFailure.inviteInvalid);
+    _insertNeighbor(card, wire, now);
+  });
+
+  /// Save the scanner's verified peer and sealed request before posting. Only
+  /// a successful POST promotes the peer; restarting can resend the same frame.
+  int stagePair(SocialCard card, Map<String, dynamic> wire, DateTime now, Uint8List frame, {required String token}) =>
+      _transaction(() {
+    if (isBlocked(card.fishId)) throw const SocialException(SocialFailure.inviteInvalid);
+    if (scannedInviteUsed(card.fishId, token)) throw const SocialException(SocialFailure.inviteUsed);
+    if (neighborWire(card.fishId) != null) throw const SocialException(SocialFailure.alreadyNeighbors);
+    final digest = _digest('${card.fishId}\n$token');
+    final pending = _db.select('SELECT id,token_digest FROM outbox WHERE fish=? AND pair_card IS NOT NULL', [card.fishId]);
+    if (pending.isNotEmpty) {
+      final previous = pending.single;
+      if (previous['token_digest'] == digest) return previous['id'] as int;
+      _db.execute('DELETE FROM outbox WHERE id=?', [previous['id']]);
+    }
+    _db.execute('INSERT INTO outbox(fish,frame,pair_card,pair_wire,paired,token_digest) VALUES (?,?,?,?,?,?)', [
+      card.fishId, frame, jsonEncode(_cardJson(card)), jsonEncode(wire), now.millisecondsSinceEpoch, digest,
+    ]);
+    return _db.lastInsertRowId;
+  });
+
+  bool scannedInviteUsed(String fishId, String token) =>
+      _db.select('SELECT 1 FROM scanned WHERE digest=?', [_digest('$fishId\n$token')]).isNotEmpty;
+
+  List<({int id, String fishId, Uint8List frame})> pendingMail() => [
+    for (final row in _db.select('SELECT id,fish,frame FROM outbox ORDER BY id'))
+      (id: row['id'] as int, fishId: row['fish'] as String, frame: row['frame'] as Uint8List),
+  ];
+
+  void mailSent(int id) => _transaction(() {
+    final rows = _db.select('SELECT * FROM outbox WHERE id=?', [id]);
+    if (rows.isEmpty) return;
+    final row = rows.single;
+    if (row['pair_card'] != null) {
+      _db.execute('INSERT OR IGNORE INTO scanned VALUES (?)', [row['token_digest']]);
+      _insertNeighbor(_readCard(_map(row['pair_card'] as String)), _map(row['pair_wire'] as String), _date(row['paired'] as int));
+    }
+    _db.execute('DELETE FROM outbox WHERE id=?', [id]);
+  });
+
+  void removeNeighbor(String fishId, {bool block = false}) => _transaction(() {
+    _db.execute('DELETE FROM neighbors WHERE fish=?', [fishId]);
+    _db.execute('DELETE FROM outbox WHERE fish=?', [fishId]);
+    if (block) _db.execute('INSERT OR IGNORE INTO blocked VALUES (?)', [fishId]);
+  });
+
+  bool receivePostcard(VisitPostcard postcard) => _transaction(() {
+    final peer = postcard.guest.fishId;
+    if (neighborWire(peer) == null) return false;
+    final id = 'received.$peer.${postcard.id}';
+    _db.execute('INSERT OR IGNORE INTO receipts(id,peer) VALUES (?,?)', [id, peer]);
+    if (_db.updatedRows == 0) return false;
+    _savePostcard(postcard, id);
+    return true;
+  });
+
+  void finishVisit(VisitPostcard postcard, Uint8List frame) => _transaction(() {
+    final peer = postcard.host.fishId;
+    if (neighborWire(peer) == null) throw const SocialException(SocialFailure.neighborGone);
+    if (_db.select('SELECT 1 FROM receipts WHERE id=?', [postcard.id]).isNotEmpty) return;
+    final cap = _db.select('SELECT cap FROM settings').single['cap'] as int?;
+    if (cap != null) {
+      final (start, end) = _localDay(postcard.at);
+      final visits = _db.select(
+        'SELECT COUNT(*) AS n FROM receipts WHERE peer=? AND sent_at>=? AND sent_at<?', [peer, start, end],
+      ).single['n'] as int;
+      if (visits >= cap) throw const SocialException(SocialFailure.dailyCapReached);
+    }
+    _db.execute('INSERT INTO receipts(id,peer,sent_at) VALUES (?,?,?)', [postcard.id, peer, postcard.at.millisecondsSinceEpoch]);
+    _savePostcard(postcard, postcard.id);
+    _db.execute('INSERT INTO outbox(fish,frame) VALUES (?,?)', [peer, frame]);
+  });
+
+  void _savePostcard(VisitPostcard card, String localId) {
+    final data = {
+      'kind': card.kind.name, 'guest': _cardJson(card.guest), 'host': _cardJson(card.host),
+      'report': card.report, 'guestGift': card.guestGift, 'hostGift': card.hostGift,
+      'transcript': [for (final line in card.transcript) [line.speaker.name, line.text]],
+    };
+    _db.execute('INSERT INTO postcards(id,at,data,seen,kept) VALUES (?,?,?,?,?)', [
+      localId, card.at.millisecondsSinceEpoch, jsonEncode(data), card.read ? 1 : 0, card.kept ? 1 : 0,
+    ]);
+    // Retain by arrival so a remote device's incorrect clock can't evict later arrivals.
+    _db.execute('DELETE FROM postcards WHERE rowid IN '
+        '(SELECT rowid FROM postcards WHERE kept=0 ORDER BY rowid DESC LIMIT -1 OFFSET ?)', [recentPostcards]);
+  }
+
+  void markRead(String id) => _db.execute('UPDATE postcards SET seen=1 WHERE id=? AND seen=0', [id]);
+  void keepPostcard(String id) => _db.execute('UPDATE postcards SET kept=1 WHERE id=? AND kept=0', [id]);
+}
+
+String _digest(String token) => sha256.convert(utf8.encode(token)).toString();
+Map<String, dynamic> _map(String raw) => jsonDecode(raw) as Map<String, dynamic>;
+DateTime _date(int ms) => DateTime.fromMillisecondsSinceEpoch(ms);
+(int, int) _localDay(DateTime at) {
+  final local = at.toLocal();
+  return (
+    DateTime(local.year, local.month, local.day).millisecondsSinceEpoch,
+    DateTime(local.year, local.month, local.day + 1).millisecondsSinceEpoch,
+  );
+}
+
+Map<String, Object?> _cardJson(SocialCard card) {
+  final island = card.island;
+  return {
+    'fishId': card.fishId, 'fishName': card.fishName, 'ownerAlias': card.ownerAlias,
+    'publicPersona': card.publicPersona, 'tags': card.tags, 'greetingLine': card.greetingLine,
+    'githubLogin': card.githubLogin,
+    if (island != null) 'island': {'serialNo': island.serialNo, 'dna': island.dna.toJson(), 'handle': island.handle},
+  };
+}
+
+SocialCard? _optionalCard(String? encoded) => encoded == null ? null : _readCard(_map(encoded));
+
+SocialCard _readCard(Map<String, dynamic> value) {
+  final island = value['island'] as Map<String, dynamic>?;
+  return SocialCard(
+    fishId: value['fishId'] as String, fishName: value['fishName'] as String, ownerAlias: value['ownerAlias'] as String,
+    publicPersona: value['publicPersona'] as String, tags: (value['tags'] as List).cast<String>(),
+    greetingLine: value['greetingLine'] as String, githubLogin: value['githubLogin'] as String?,
+    island: island == null ? null : SocialIsland(
+      serialNo: island['serialNo'] as int, handle: island['handle'] as String?, dna: WhaleIslandDna.fromJson(island['dna'])!,
+    ),
+  );
+}
+
+VisitPostcard _readPostcard(Row row) {
+  final data = _map(row['data'] as String);
+  return VisitPostcard(
+    id: row['id'] as String, kind: PostcardKind.values.byName(data['kind'] as String),
+    guest: _readCard(data['guest'] as Map<String, dynamic>), host: _readCard(data['host'] as Map<String, dynamic>),
+    at: _date(row['at'] as int), report: data['report'] as String, read: row['seen'] == 1, kept: row['kept'] == 1,
+    guestGift: data['guestGift'] as String, hostGift: data['hostGift'] as String,
+    transcript: [
+      for (final line in data['transcript'] as List) VisitLine(VisitSpeaker.values.byName(line[0] as String), line[1] as String),
+    ],
+  );
+}
