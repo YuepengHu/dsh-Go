@@ -174,7 +174,10 @@ async function serveBlob(request: Request, env: Env, ctx: Ctx, meta: SubmissionM
   const ifRange = request.headers.get('If-Range');
   if (request.headers.has('Range') && ifRange !== null) {
     const date = parseHttpDate(ifRange), matches = ifRange.trim() === head.httpEtag || date !== null && Math.floor(head.uploaded.getTime() / 1000) * 1000 === date;
-    if (!matches) { const headers = new Headers(request.headers); headers.delete('Range'); input = new Request(request, { headers }); }
+    const headers = new Headers(request.headers);
+    headers.delete('If-Range');
+    if (!matches) headers.delete('Range');
+    input = new Request(request, { headers });
   }
   const bucket = {
     head: async (key: string) => checked(await env.BUCKET.head(key)),
