@@ -2515,6 +2515,7 @@ void main() {
   for (final (pressure, sourceChange) in [
     ('usage', 'keep'), ('reply', 'keep'), ('both', 'keep'),
     ('both', 'correct'), ('both', 'delete'), ('both and journal', 'keep'),
+    ('both and journal', 'recover both'), ('both and journal', 'recover journal'),
   ]) {
     test('a displayed chat reopens after the archive fills ($pressure, $sourceChange)', () async {
       final room = Directory.systemTemp.createTempSync('full-displayed-chat-');
@@ -2522,10 +2523,13 @@ void main() {
       final path = '${room.path}/memory.sqlite';
       const question = '是鲸吗？';
       const reply = '我看见灰鲸从水面露出尾巴。';
+      final nextTurn = sourceChange == 'recover both';
       Database? lockedJournal;
       addTearDown(() => lockedJournal?.close());
       late _Visit visit;
-      visit = await _Visit.open([_message(words: reply)], memoryPath: path, beforeReply: (_) async {
+      visit = await _Visit.open([_message(words: reply), if (nextTurn) _message(words: '我听到了。')],
+          memoryPath: path, beforeReply: (_) async {
+        if (visit.requests.length > 1) return;
         final db = visit.database;
         db.execute('CREATE TABLE pressure(data BLOB)');
         if (pressure != 'reply') {
@@ -2555,25 +2559,39 @@ void main() {
       final rev = source['source_rev']! as int;
       if (sourceChange == 'correct') visit.memory.store.editMessage(id: id, expectedSourceRev: rev, text: '其实是海鸥。');
       if (sourceChange == 'delete') visit.memory.store.deleteMessage(id: id, expectedSourceRev: rev);
+      if (sourceChange.startsWith('recover ')) {
+        lockedJournal?.close();
+        lockedJournal = null;
+        if (nextTurn) visit.database.execute('PRAGMA max_page_count=20000');
+        await visit.attachment.openMemory();
+        if (nextTurn) {
+          await visit.attachment.submit('换个话题。');
+          expect(visible, contains('我听到了。'));
+          expect(visit.requests, hasLength(2));
+        }
+      }
       await visit.close();
       lockedJournal?.close();
       lockedJournal = null;
       for (var i = 0; i < 2; i++) {
         final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => _now);
         try {
-          final receipt = cold.requests().single;
+          final requests = cold.requests();
+          expect(requests, hasLength(nextTurn ? 2 : 1));
+          final receipt = requests.singleWhere((row) => row['id'] == sent['id']);
           expect([receipt['id'], receipt['sent_at_ms']], [sent['id'], sent['sent_at_ms']]);
           final messages = cold.messages();
-          if (pressure == 'both and journal') {
+          if (pressure == 'both and journal' && sourceChange == 'keep') {
             expect(receipt['terminal'], isNot('complete'));
             expect([receipt['raw_usage'], receipt['input_uncached'], receipt['output_tokens']], [null, null, null]);
             expect(messages.map((row) => row['text']), [question]);
           } else {
             expect([receipt['terminal'], receipt['input_uncached'], receipt['output_tokens']], ['complete', 12, 8]);
             expect(messages.map((row) => row['text']), [
-              if (sourceChange == 'keep') ...[question, reply], if (sourceChange == 'correct') '其实是海鸥。',
+              if (sourceChange == 'keep' || sourceChange.startsWith('recover ')) ...[question, reply],
+              if (sourceChange == 'correct') '其实是海鸥。', if (nextTurn) ...['换个话题。', '我听到了。'],
             ]);
-            if (sourceChange == 'keep') expect(messages.last['id'], 'reply:$id:${sent['id']}');
+            if (sourceChange == 'keep' || sourceChange.startsWith('recover ')) expect(messages[1]['id'], 'reply:$id:${sent['id']}');
           }
         } finally {
           cold.close();
