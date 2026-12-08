@@ -491,6 +491,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     // to draw again.
     final hasOlder = messages.length >= window;
     if (_running && _sameBesides(_messages, messages, _streamNode) && hasOlder == _hasOlder) return;
+    ref.read(_displayRolesProvider(widget.chatId).notifier).update(messages);
     setState(() {
       _messages = messages;
       _hasOlder = hasOlder;
@@ -1625,6 +1626,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(_displayRolesProvider(widget.chatId).notifier);
     // A message to go to (舞台 › 在对话里搜索 › 到对话里这一条).
     ref.listen(tavernJumpProvider(widget.chatId), (_, nodeId) {
       if (nodeId != null) unawaited(_jumpTo(nodeId));
@@ -2816,16 +2818,37 @@ Widget _beside(Widget? stage, Widget story) => stage == null
         ],
       );
 
+/// Role is a display input even when the node, text and depth are unchanged.
+final _displayRolesProvider = NotifierProvider.autoDispose.family<_DisplayRoles, Map<String, TavernRole>, String>(
+  (chatId) => _DisplayRoles(),
+);
+
+class _DisplayRoles extends Notifier<Map<String, TavernRole>> {
+  @override
+  Map<String, TavernRole> build() => const {};
+
+  void update(List<TavernMessage> rows) {
+    final roles = state;
+    if (roles.length == rows.length && rows.every((row) => roles[row.nodeId] == row.role)) return;
+    state = {for (final row in rows) row.nodeId: row.role};
+  }
+}
+
 /// A message as shown (docs/design/roleplay-roadmap.md P0, engine T21): its
 /// text through the display regex of the card, the preset and the library,
 /// never stored. The text as written until that comes, or if it cannot.
 final tavernShownTextProvider = FutureProvider.autoDispose.family<String, (String, String, String)>((ref, key) async {
   final (chatId, nodeId, text) = key;
+  final roles = _displayRolesProvider(chatId);
+  final previous = ref.read(roles)[nodeId];
+  // Keep an absent floor's pass while it leaves the view. Re-selecting that
+  // physical node with a different role must also refresh a still-live key.
+  final role = ref.watch(roles.select((path) => path[nodeId] ?? previous));
   final tavern = ref.watch(tavernProvider);
   // Its row gone before its turn came: nothing to show it in, so no pass and
   // no frame waited for.
   return ref.watch(_displayQueueProvider).run(alive: () => ref.mounted, orElse: text, () async {
-    final shown = await tavern.displayText(chatId, nodeId: nodeId, text: text);
+    final shown = await tavern.displayText(chatId, nodeId: nodeId, text: text, role: role);
     return shown.superseded ? text : shown.text;
   });
 });
