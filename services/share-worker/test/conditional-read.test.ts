@@ -11,7 +11,7 @@ import { makeCtx, makeEnv } from './fakes';
 const key = 'beta/0.9.8/dsh-go-0.9.8-arm64.apk';
 const url = 'https://go.dshtui.com/download/0.9.8/dsh-go-0.9.8-arm64.apk';
 const runtimes: Miniflare[] = [];
-async function setup() {
+async function setup(size = 1024 * 1024) {
   const mf = new Miniflare({ telemetry: { enabled: false }, cf: false, workers: [{ config: {
     name: 'local', compatibilityDate: '2026-10-01',
     manifest: { mainModule: 'index.js', modules: { 'index.js': { type: 'esm', contents: 'export default {fetch(){return new Response("local");}}' } } },
@@ -20,7 +20,7 @@ async function setup() {
   const c = { ...makeEnv({ DOWNLOAD_ACCESS: 'public' }), ...makeCtx() };
   const bucket = await mf.getR2Bucket('BUCKET', 'local');
   c.env.BUCKET = bucket as unknown as R2Bucket;
-  const bytes = new Uint8Array(1024 * 1024);
+  const bytes = new Uint8Array(size);
   const meta = await bucket.put(key, bytes);
   return { ...c, bucket, etag: meta!.httpEtag, uploaded: meta!.uploaded, size: bytes.length,
     request: (headers: HeadersInit, method = 'GET') => worker.fetch(new Request(url, { method, headers }), c.env, c.ctx) };
@@ -118,6 +118,16 @@ it('unmatched validators still return the requested byte range', async () => {
   expect(response.status).toBe(206);
   expect(response.headers.get('content-range')).toBe(`bytes 10-19/${c.size}`);
   expect((await response.arrayBuffer()).byteLength).toBe(10);
+});
+
+it('ignores Range when the If-Range strong ETag does not match', async () => {
+  const c = await setup(32);
+  const response = await c.request({ Range: 'bytes=1-', 'If-Range': '"other-representation"' });
+  const body = new Uint8Array(await response.arrayBuffer());
+  expect(response.status).toBe(200);
+  expect(response.headers.get('content-range')).toBeNull();
+  expect(response.headers.get('content-length')).toBe(String(c.size));
+  expect(body).toEqual(new Uint8Array(c.size));
 });
 
 it('conditional HEAD cancels an unneeded R2 body and ignores Range', async () => {
