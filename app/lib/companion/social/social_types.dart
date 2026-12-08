@@ -183,6 +183,15 @@ class SocialInvite {
   final DateTime expiresAt;
 }
 
+/// A request awaiting the peer's matching confirmation, or its unread refusal.
+class SocialPendingPair {
+  const SocialPendingPair({required this.card, required this.sentAt, this.refused});
+
+  final SocialCard card;
+  final DateTime sentAt;
+  final SocialFailure? refused;
+}
+
 class CompanionSocialState {
   const CompanionSocialState({
     this.ready = false,
@@ -191,6 +200,7 @@ class CompanionSocialState {
     this.draft,
     this.drafting = false,
     this.neighbors = const [],
+    this.pendingPairs = const [],
     this.postcards = const [],
     this.outing,
     this.homecoming,
@@ -213,6 +223,7 @@ class CompanionSocialState {
   final SocialCard? draft;
   final bool drafting;
   final List<SocialNeighbor> neighbors;
+  final List<SocialPendingPair> pendingPairs;
 
   /// Newest first.
   final List<VisitPostcard> postcards;
@@ -281,7 +292,10 @@ abstract class CompanionSocialController extends Notifier<CompanionSocialState> 
 
   /// [text] is a scanned QR or anything pasted that contains an invite link.
   /// Returns null when a companion change cancels the pending action.
-  Future<SocialNeighbor?> acceptInvite(String text);
+  Future<SocialPendingPair?> acceptInvite(String text);
+
+  /// Dismiss a refused request or withdraw an outstanding request locally.
+  Future<void> dismissPendingPair(String fishId);
 
   /// Starts a trip; returns once she has left. [note] is「顺便带句话」.
   Future<void> sendVisit(String fishId, {required VisitGift gift, String? note});

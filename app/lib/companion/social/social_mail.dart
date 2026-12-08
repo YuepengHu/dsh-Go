@@ -86,11 +86,18 @@ void _checkContent(String kind, int at, Map<String, Object?> body) {
   if (!_timestamp(at)) throw const FormatException('Invalid mail timestamp');
   switch (kind) {
     case 'pair':
+    case 'pair_ok':
       final token = body['token'];
       if (body.length != 1 || token is! String) throw const FormatException('Invalid pairing body');
       decodeSocialBase64(token, 16);
       return;
-    case 'pair_ok':
+    case 'pair_no':
+      final token = body['token'];
+      if (body.length != 2 || token is! String || !const {'expired', 'used', 'invalid'}.contains(body['reason'])) {
+        throw const FormatException('Invalid pairing refusal body');
+      }
+      decodeSocialBase64(token, 16);
+      return;
     case 'card':
       if (body.isNotEmpty) throw const FormatException('Unexpected mail body fields');
       return;

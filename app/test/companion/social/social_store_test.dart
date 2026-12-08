@@ -12,6 +12,7 @@ const _friend = SocialCard(fishId: 'friend', fishName: '小鲸', ownerAlias: '�
 final _at = DateTime(2026, 12, 9, 10);
 final _frame = Uint8List.fromList([1, 2, 3]);
 final _wire = <String, dynamic>{'updatedAtMs': 7, 'signature': 'example'};
+Uint8List _rejection(SocialFailure failure) => Uint8List.fromList([failure.index]);
 
 VisitPostcard _post(String id, {bool sent = false, DateTime? at, SocialCard peer = _friend}) => VisitPostcard(
   id: id,
@@ -79,7 +80,7 @@ void main() {
 
   test('published updates coalesce, stop when hidden and cannot be cleared by late acknowledgements', () {
     store.issueInvite('code', _at.add(SocialStore.inviteLifetime));
-    store.redeemInvite('code', _friend, _wire, _at, _frame);
+    store.redeemInvite('code', _friend, _wire, _at, _frame, rejection: _rejection);
     final confirmation = store.pendingMail().single.id;
     expect(store.nextDraftVariant(), 1);
     store.saveDraft(_me);
@@ -140,23 +141,61 @@ void main() {
     }
   });
 
-  test('only one transaction spends an invite; rejected, early and expired attempts add nothing', () {
+  test('token replies distinguish early, expired and used and repeat acceptance for its owner', () {
     const other = SocialCard(fishId: 'other', fishName: '客人', ownerAlias: '');
     final end = _at.add(SocialStore.inviteLifetime);
+    store.issueInvite('early', end);
     store.issueInvite('used', end);
     store.issueInvite('expired', end);
-    expect(store.redeemInvite('used', other, _wire, _at.subtract(const Duration(milliseconds: 1)), _frame), isFalse);
-    expect(store.redeemInvite('expired', other, _wire, end, _frame), isFalse);
+    expect(
+      store.redeemInvite(
+        'early',
+        _friend,
+        _wire,
+        _at.subtract(const Duration(milliseconds: 1)),
+        _frame,
+        rejection: _rejection,
+      ),
+      isFalse,
+    );
+    expect(store.pendingMail().single.frame, orderedEquals(_rejection(SocialFailure.inviteInvalid)));
     reopen();
-    expect(store.redeemInvite('expired', other, _wire, end.subtract(const Duration(milliseconds: 1)), _frame), isFalse);
-    expect(store.redeemInvite('used', _friend, _wire, _at, _frame), isTrue);
+    expect(store.redeemInvite('early', _friend, _wire, _at, _frame, rejection: _rejection), isFalse);
+    expect(store.pendingMail().single.frame, orderedEquals(_rejection(SocialFailure.inviteInvalid)));
+    expect(store.neighborWire('friend'), isNull);
+    expect(store.redeemInvite('expired', other, _wire, end, _frame, rejection: _rejection), isFalse);
+    expect(store.pendingMail().last.frame, orderedEquals(_rejection(SocialFailure.inviteExpired)));
+    reopen();
+    expect(
+      store.redeemInvite(
+        'expired',
+        other,
+        _wire,
+        end.subtract(const Duration(milliseconds: 1)),
+        _frame,
+        rejection: _rejection,
+      ),
+      isFalse,
+    );
+    for (final mail in store.pendingMail()) {
+      store.mailSent(mail.id);
+    }
+    expect(store.redeemInvite('used', _friend, _wire, _at, _frame, rejection: _rejection), isTrue);
     final second = SocialStore.open(root.path);
     try {
-      expect(second.redeemInvite('used', other, _wire, _at, _frame), isFalse);
+      expect(second.redeemInvite('used', other, _wire, _at, _frame, rejection: _rejection), isFalse);
       expect(second.neighborWire('other'), isNull);
       expect(second.snapshot(_at).neighbors.single.card.fishId, 'friend');
-      expect(second.pendingMail().single.frame, orderedEquals(_frame));
-      second.mailSent(second.pendingMail().single.id);
+      expect(second.pendingMail().last.frame, orderedEquals(_rejection(SocialFailure.inviteUsed)));
+      final revision = second.revision;
+      // A lost reply and a later duplicate request still converge on pair_ok.
+      expect(second.redeemInvite('used', _friend, _wire, end, _frame, rejection: _rejection), isTrue);
+      expect(second.revision, revision);
+      expect(second.pendingMail().where((mail) => mail.fishId == 'friend'), hasLength(1));
+      expect(second.pendingMail().last.frame, orderedEquals(_frame));
+      for (final mail in second.pendingMail()) {
+        second.mailSent(mail.id);
+      }
       expect(store.pendingMail(), isEmpty);
     } finally {
       second.close();
@@ -168,58 +207,211 @@ void main() {
     final connection = sqlite3.open('${root.path}/social.sqlite');
     try {
       connection.execute("CREATE TRIGGER fail_outbox BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT,'full'); END");
-      expect(() => store.redeemInvite('token', _friend, _wire, _at, _frame), throwsA(isA<SqliteException>()));
+      expect(
+        () => store.redeemInvite('token', _friend, _wire, _at, _frame, rejection: _rejection),
+        throwsA(isA<SqliteException>()),
+      );
       expect(store.neighborWire('friend'), isNull);
       connection.execute('DROP TRIGGER fail_outbox');
-      expect(store.redeemInvite('token', _friend, _wire, _at, _frame), isTrue);
+      expect(store.redeemInvite('token', _friend, _wire, _at, _frame, rejection: _rejection), isTrue);
     } finally {
       connection.close();
     }
   });
 
   test('scanner persists sealed work before POST; deletion wins against a late completion', () {
-    final id = store.stagePair(_friend, _wire, _at, _frame, token: 'code');
+    final id = store.stagePair(_friend, _wire, _at, _frame, token: 'code')!;
     reopen();
     expect(store.neighborWire('friend'), isNull);
     expect(store.stagePair(_friend, _wire, _at, _frame, token: 'code'), id);
     expect(store.pendingMail().single.frame, orderedEquals(_frame));
     store.mailSent(id);
     store.mailSent(id);
+    reopen();
+    expect(store.scannedInviteUsed('friend', 'code'), isFalse);
+    expect(store.snapshot(_at).neighbors, isEmpty);
+    expect(store.snapshot(_at).pendingPairs.single.sentAt, _at);
+    expect(store.stagePair(_friend, _wire, _at.add(const Duration(minutes: 1)), _frame, token: 'code'), isNull);
+    expect(store.snapshot(_at).pendingPairs.single.sentAt, _at);
+    expect(store.pendingMail(), isEmpty);
+    expect(store.confirmStagedPair(_friend, _wire, token: 'code', now: _at), isTrue);
     expect(store.scannedInviteUsed('friend', 'code'), isTrue);
     expect(store.snapshot(_at).neighbors, hasLength(1));
+    expect(store.snapshot(_at).pendingPairs, isEmpty);
     expect(() => store.stagePair(_friend, _wire, _at, _frame, token: 'code'), _failure(SocialFailure.inviteUsed));
     expect(
       () => store.stagePair(_friend, _wire, _at, _frame, token: 'other'),
       _failure(SocialFailure.alreadyNeighbors),
     );
     store.removeNeighbor('friend');
-    final pending = store.stagePair(_friend, _wire, _at, _frame, token: 'fresh');
+    final pending = store.stagePair(_friend, _wire, _at, _frame, token: 'fresh')!;
     store.removeNeighbor('friend', block: true);
     store.mailSent(pending);
     reopen();
     expect(store.isBlocked('friend'), isTrue);
     expect(store.neighborWire('friend'), isNull);
+    expect(store.snapshot(_at).pendingPairs, isEmpty);
     expect(store.receivePostcard(_post('late')), isFalse);
     expect(() => store.stagePair(_friend, _wire, _at, _frame, token: 'more'), _failure(SocialFailure.neighborGone));
   });
 
-  test('authenticated confirmation can promote only a staged peer with both matching keys', () {
+  test('a confirmation needs the current token and both verified keys', () {
     final wire = {..._wire, 'publicKey': 'exchange key', 'signingKey': 'signing key'};
-    expect(store.confirmStagedPair(_friend, wire), isFalse);
-    final id = store.stagePair(_friend, wire, _at, _frame, token: 'lost-reply');
+    expect(store.confirmStagedPair(_friend, wire, token: 'lost-reply', now: _at), isFalse);
+    final oldId = store.stagePair(_friend, wire, _at, _frame, token: 'old-code')!;
+    final id = store.stagePair(_friend, wire, _at, _frame, token: 'lost-reply')!;
+    store.mailSent(oldId);
     reopen();
+    expect(store.confirmStagedPair(_friend, wire, token: 'old-code', now: _at), isFalse);
+    expect(
+      store.refuseStagedPair(_friend, wire, token: 'old-code', reason: SocialFailure.inviteUsed, now: _at),
+      isFalse,
+    );
     for (final key in ['publicKey', 'signingKey']) {
-      expect(store.confirmStagedPair(_friend, {...wire, key: 'different'}), isFalse);
+      expect(store.confirmStagedPair(_friend, {...wire, key: 'different'}, token: 'lost-reply', now: _at), isFalse);
+      expect(
+        store.refuseStagedPair(
+          _friend,
+          {...wire, key: 'different'},
+          token: 'lost-reply',
+          reason: SocialFailure.inviteInvalid,
+          now: _at,
+        ),
+        isFalse,
+      );
       expect(store.hasPendingMail(id), isTrue);
       expect(store.neighborWire('friend'), isNull);
     }
     final confirmed = {...wire, 'updatedAtMs': 8};
-    expect(store.confirmStagedPair(_friend, confirmed), isTrue);
-    expect(store.confirmStagedPair(_friend, confirmed), isFalse);
+    expect(store.confirmStagedPair(_friend, confirmed, token: 'lost-reply', now: _at), isTrue);
+    final revision = store.revision;
+    expect(store.confirmStagedPair(_friend, confirmed, token: 'lost-reply', now: _at), isFalse);
+    expect(
+      store.refuseStagedPair(_friend, confirmed, token: 'lost-reply', reason: SocialFailure.inviteUsed, now: _at),
+      isFalse,
+    );
+    expect(store.revision, revision);
     expect(store.scannedInviteUsed('friend', 'lost-reply'), isTrue);
     expect(store.pendingMail(), isEmpty);
     store.mailSent(id);
     expect(store.neighborWire('friend'), confirmed);
+  });
+
+  test('refusal remains visible until dismissal or a new code and stops retries', () {
+    final id = store.stagePair(_friend, _wire, _at, _frame, token: 'expired')!;
+    expect(
+      store.refuseStagedPair(_friend, _wire, token: 'expired', reason: SocialFailure.inviteExpired, now: _at),
+      isTrue,
+    );
+    store.mailSent(id);
+    reopen();
+    store.expirePendingPairs(_at.add(const Duration(days: 2)));
+    var pending = store.snapshot(_at).pendingPairs.single;
+    expect(pending.card.fishId, 'friend');
+    expect(pending.sentAt, _at);
+    expect(pending.refused, SocialFailure.inviteExpired);
+    expect(store.pendingMail(), isEmpty);
+    expect(store.stagePair(_friend, _wire, _at, _frame, token: 'expired'), isNull);
+    expect(store.confirmStagedPair(_friend, _wire, token: 'expired', now: _at), isFalse);
+    expect(store.neighborWire('friend'), isNull);
+    final newTime = _at.add(const Duration(minutes: 1));
+    store.stagePair(_friend, _wire, newTime, _frame, token: 'new-code');
+    pending = store.snapshot(newTime).pendingPairs.single;
+    expect(pending.refused, isNull);
+    expect(pending.sentAt, newTime);
+    expect(store.confirmStagedPair(_friend, _wire, token: 'expired', now: newTime), isFalse);
+    store.dismissPendingPair('friend');
+    final revision = store.revision;
+    store.dismissPendingPair('friend');
+    expect(store.revision, revision);
+    expect(store.pendingMail(), isEmpty);
+    expect(store.snapshot(_at).pendingPairs, isEmpty);
+    expect(store.confirmStagedPair(_friend, _wire, token: 'new-code', now: newTime), isFalse);
+  });
+
+  test('unanswered requests expire at 24 hours across reopen and cannot return on rollback', () {
+    final id = store.stagePair(_friend, _wire, _at, _frame, token: 'code')!;
+    final boundary = _at.add(SocialStore.pendingPairLifetime);
+    reopen();
+    store.expirePendingPairs(boundary.subtract(const Duration(milliseconds: 1)));
+    expect(store.hasPendingMail(id), isTrue);
+    expect(store.snapshot(boundary).pendingPairs, hasLength(1));
+    final second = SocialStore.open(root.path);
+    try {
+      expect(second.confirmStagedPair(_friend, _wire, token: 'code', now: boundary), isFalse);
+      expect(store.hasPendingMail(id), isFalse);
+      expect(store.snapshot(boundary).pendingPairs, isEmpty);
+      expect(second.confirmStagedPair(_friend, _wire, token: 'code', now: _at), isFalse);
+      expect(second.scannedInviteUsed('friend', 'code'), isFalse);
+      final revision = store.revision;
+      store.expirePendingPairs(boundary);
+      expect(store.revision, revision);
+    } finally {
+      second.close();
+    }
+  });
+
+  test('replacing and confirming a pending request roll back together on SQLite failures', () {
+    final original = store.stagePair(_friend, _wire, _at, _frame, token: 'original')!;
+    final connection = sqlite3.open('${root.path}/social.sqlite');
+    try {
+      final revision = store.revision;
+      connection.execute("CREATE TRIGGER fail_outbox BEFORE INSERT ON outbox BEGIN SELECT RAISE(ABORT,'full'); END");
+      expect(() => store.stagePair(_friend, _wire, _at, _frame, token: 'replacement'), throwsA(isA<SqliteException>()));
+      connection.execute('DROP TRIGGER fail_outbox');
+      expect(store.revision, revision);
+      expect(store.hasPendingMail(original), isTrue);
+      expect(store.confirmStagedPair(_friend, _wire, token: 'replacement', now: _at), isFalse);
+      connection.execute(
+        "CREATE TRIGGER fail_neighbor BEFORE INSERT ON neighbors BEGIN SELECT RAISE(ABORT,'full'); END",
+      );
+      expect(
+        () => store.confirmStagedPair(_friend, _wire, token: 'original', now: _at),
+        throwsA(isA<SqliteException>()),
+      );
+      connection.execute('DROP TRIGGER fail_neighbor');
+      expect(store.revision, revision);
+      expect(store.hasPendingMail(original), isTrue);
+      expect(store.scannedInviteUsed('friend', 'original'), isFalse);
+      expect(store.snapshot(_at).pendingPairs, hasLength(1));
+      expect(store.confirmStagedPair(_friend, _wire, token: 'original', now: _at), isTrue);
+      expect(store.pendingMail(), isEmpty);
+      expect(store.snapshot(_at).pendingPairs, isEmpty);
+    } finally {
+      connection.close();
+    }
+  });
+
+  test('version two journals retain completed neighbors and move unfinished scans into pending', () {
+    const existing = SocialCard(fishId: 'existing', fishName: '老邻居', ownerAlias: '');
+    store.addNeighbor(existing, _wire, _at);
+    store.finishVisit(_post('completed', sent: true, peer: existing), _frame);
+    final staged = store.stagePair(_friend, _wire, _at, _frame, token: 'unfinished')!;
+    store.issueInvite('legacy-used', _at.add(SocialStore.inviteLifetime));
+    store.issueInvite('legacy-reply', _at.add(SocialStore.inviteLifetime));
+    store.redeemInvite('legacy-reply', existing, _wire, _at, _frame, rejection: _rejection);
+    store.close();
+    final old = sqlite3.open('${root.path}/social.sqlite');
+    old.execute('DROP TABLE pending_pairs');
+    old.execute('ALTER TABLE invites DROP COLUMN expired');
+    old.execute('ALTER TABLE invites DROP COLUMN accepted_by');
+    old.execute('UPDATE invites SET used=1');
+    old.userVersion = 2;
+    old.close();
+    store = SocialStore.open(root.path);
+    expect(store.snapshot(_at).neighbors.single.card.fishId, 'existing');
+    expect(store.snapshot(_at).pendingPairs.single.card.fishId, 'friend');
+    expect(store.snapshot(_at).pendingPairs.single.sentAt, _at);
+    expect(store.snapshot(_at).postcards.single.id, 'completed');
+    expect(store.pendingMail(), hasLength(2));
+    store.mailSent(staged);
+    reopen();
+    expect(store.snapshot(_at).neighbors, hasLength(1));
+    expect(store.snapshot(_at).pendingPairs, hasLength(1));
+    expect(store.redeemInvite('legacy-used', _friend, _wire, _at, _frame, rejection: _rejection), isFalse);
+    expect(store.pendingMail().last.frame, orderedEquals(_rejection(SocialFailure.inviteUsed)));
+    expect(store.confirmStagedPair(_friend, _wire, token: 'unfinished', now: _at), isTrue);
+    expect(store.snapshot(_at).neighbors, hasLength(2));
   });
 
   test('visit completion charges once; local-midnight cap survives removal and clock rollback', () {
@@ -256,17 +448,20 @@ void main() {
     store.finishVisit(_post('completed', sent: true), _frame);
     final delivery = store.pendingMail().single.id;
     store.issueInvite('reply', _at.add(SocialStore.inviteLifetime));
-    expect(store.redeemInvite('reply', _friend, _wire, _at, _frame), isTrue);
+    expect(store.redeemInvite('reply', _friend, _wire, _at, _frame, rejection: _rejection), isTrue);
     final reply = store.pendingMail().last.id;
-    final scanner = store.stagePair(scanned, _wire, _at, _frame, token: 'scanner');
+    final scanner = store.stagePair(scanned, _wire, _at, _frame, token: 'scanner')!;
     store.issueInvite('hosted', _at.add(SocialStore.inviteLifetime));
     store.savePublished(_me, _wire, updates: {'friend': _frame});
     expect(store.reconcileRoster('second'), isTrue);
     expect(store.hasPendingMail(scanner), isFalse);
+    expect(store.snapshot(_at).pendingPairs, isEmpty);
     expect(store.hasPendingMail(reply), isFalse);
     expect(store.hasPendingMail(delivery), isTrue);
     expect(store.pendingMail(), hasLength(1));
-    expect(store.redeemInvite('hosted', scanned, _wire, _at, _frame), isFalse);
+    expect(store.redeemInvite('hosted', scanned, _wire, _at, _frame, rejection: _rejection), isFalse);
+    expect(store.pendingMail().last.frame, orderedEquals(_rejection(SocialFailure.inviteInvalid)));
+    expect(store.redeemInvite('reply', _friend, _wire, _at, _frame, rejection: _rejection), isFalse);
     expect(store.needsRosterDraft, isTrue);
     expect(store.ownWire, isNull);
     expect(store.journalHost!.fishId, _me.fishId);

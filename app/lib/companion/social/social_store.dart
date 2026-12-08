@@ -29,6 +29,10 @@ class SocialStore {
         digest TEXT PRIMARY KEY, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0
       );
       CREATE TABLE IF NOT EXISTS scanned (digest TEXT PRIMARY KEY);
+      CREATE TABLE IF NOT EXISTS pending_pairs (
+        fish TEXT PRIMARY KEY, card TEXT NOT NULL, wire TEXT NOT NULL,
+        sent_at INTEGER NOT NULL, token_digest TEXT NOT NULL, refused TEXT
+      );
       CREATE TABLE IF NOT EXISTS roster (
         id INTEGER PRIMARY KEY CHECK(id=1), owner_fish TEXT, observed INTEGER NOT NULL DEFAULT 0,
         pack TEXT, generation INTEGER NOT NULL DEFAULT 0, needs_draft INTEGER NOT NULL DEFAULT 0,
@@ -65,6 +69,21 @@ class SocialStore {
         _db.execute('ALTER TABLE outbox ADD COLUMN pair_reply INTEGER NOT NULL DEFAULT 0');
         _db.userVersion = 2;
       }
+      if (_db.userVersion == 2) {
+        _db.execute('ALTER TABLE invites ADD COLUMN expired INTEGER NOT NULL DEFAULT 0');
+        _db.execute('ALTER TABLE invites ADD COLUMN accepted_by TEXT');
+        _db.execute('''
+          INSERT INTO pending_pairs(fish,card,wire,sent_at,token_digest)
+          SELECT fish,pair_card,pair_wire,paired,token_digest FROM outbox
+          WHERE pair_card IS NOT NULL AND fish NOT IN (SELECT fish FROM neighbors)
+        ''');
+        // Legacy confirmations have no token in their sealed body. Completed
+        // neighbors stay intact; unfinished scanners now await a token reply.
+        _db.execute(
+          'DELETE FROM outbox WHERE pair_reply=1 OR (pair_card IS NOT NULL AND fish IN (SELECT fish FROM neighbors))',
+        );
+        _db.userVersion = 3;
+      }
     });
     _db.execute('''
       CREATE TRIGGER IF NOT EXISTS changed_settings AFTER UPDATE OF card,wire,draft,pace,days,cap,pulse,hidden ON settings
@@ -73,7 +92,7 @@ class SocialStore {
            OLD.pulse IS NOT NEW.pulse OR OLD.hidden IS NOT NEW.hidden
       BEGIN UPDATE settings SET revision=revision+1; END;
     ''');
-    for (final table in ['neighbors', 'postcards']) {
+    for (final table in ['neighbors', 'postcards', 'pending_pairs']) {
       for (final operation in ['INSERT', 'UPDATE', 'DELETE']) {
         _db.execute('''
           CREATE TRIGGER IF NOT EXISTS changed_${table}_$operation AFTER $operation ON $table
@@ -95,6 +114,7 @@ class SocialStore {
 
   static const recentPostcards = 100;
   static const inviteLifetime = Duration(minutes: 30);
+  static const pendingPairLifetime = Duration(hours: 24);
   static const pulseInterval = Duration(seconds: 180);
 
   /// The same local date and current UTC offset can have different midnight
@@ -158,6 +178,14 @@ class SocialStore {
             pairedAt: _date(row['paired'] as int),
             lastVisitAt: row['last_at'] == null ? null : _date(row['last_at'] as int),
             visitsToday: row['today'] as int,
+          ),
+      ],
+      pendingPairs: [
+        for (final row in _db.select('SELECT card,sent_at,refused FROM pending_pairs ORDER BY sent_at DESC,fish'))
+          SocialPendingPair(
+            card: _readCard(_map(row['card'] as String)),
+            sentAt: _date(row['sent_at'] as int),
+            refused: row['refused'] == null ? null : SocialFailure.values.byName(row['refused'] as String),
           ),
       ],
       postcards: [
@@ -237,7 +265,8 @@ class SocialStore {
       'hosting_dirty=CASE WHEN ?=1 THEN 1 ELSE hosting_dirty END, hosting_revision=hosting_revision+?',
       [published ? 1 : 0, published ? 1 : 0],
     );
-    _db.execute('DELETE FROM invites WHERE used=0');
+    _db.execute('DELETE FROM invites');
+    _db.execute('DELETE FROM pending_pairs');
     _db.execute('DELETE FROM outbox WHERE card_update=1 OR pair_card IS NOT NULL OR pair_reply=1');
     return true;
   });
@@ -337,27 +366,55 @@ class SocialStore {
   bool isBlocked(String fishId) => _db.select('SELECT 1 FROM blocked WHERE fish=?', [fishId]).isNotEmpty;
 
   void issueInvite(String token, DateTime expiresAt) => _transaction(() {
-    _db.execute('DELETE FROM invites WHERE expires<=?', [expiresAt.subtract(inviteLifetime).millisecondsSinceEpoch]);
+    _db.execute('UPDATE invites SET expired=1 WHERE used=0 AND expired=0 AND expires<=?', [
+      expiresAt.subtract(inviteLifetime).millisecondsSinceEpoch,
+    ]);
     _db.execute('INSERT INTO invites(digest,expires) VALUES (?,?)', [_digest(token), expiresAt.millisecondsSinceEpoch]);
   });
 
-  bool redeemInvite(String token, SocialCard card, Map<String, dynamic> wire, DateTime now, Uint8List confirmation) =>
-      _transaction(() {
-        if (isBlocked(card.fishId)) return false;
-        final at = now.millisecondsSinceEpoch;
-        final digest = _digest(token);
-        // A clock correction cannot revive a code we already saw expire.
-        _db.execute('DELETE FROM invites WHERE digest=? AND expires<=?', [digest, at]);
-        _db.execute('UPDATE invites SET used=1 WHERE digest=? AND used=0 AND expires>? AND expires<=?', [
-          digest,
-          at,
-          at + inviteLifetime.inMilliseconds,
-        ]);
-        if (_db.updatedRows == 0) return false;
-        _insertNeighbor(card, wire, now);
-        _db.execute('INSERT INTO outbox(fish,frame,pair_reply) VALUES (?,?,1)', [card.fishId, confirmation]);
-        return true;
-      });
+  bool redeemInvite(
+    String token,
+    SocialCard card,
+    Map<String, dynamic> wire,
+    DateTime now,
+    Uint8List confirmation, {
+    required Uint8List Function(SocialFailure) rejection,
+  }) => _transaction(() {
+    if (isBlocked(card.fishId)) return false;
+    final at = now.millisecondsSinceEpoch;
+    final digest = _digest(token);
+    final rows = _db.select('SELECT expires,used,expired,accepted_by FROM invites WHERE digest=?', [digest]);
+    final invite = rows.isEmpty ? null : rows.single;
+    SocialFailure? failure;
+    if (invite == null) {
+      failure = SocialFailure.inviteInvalid;
+    } else if (invite['used'] == 1) {
+      if (invite['accepted_by'] != card.fishId) failure = SocialFailure.inviteUsed;
+    } else if (invite['expired'] == 1 || (invite['expires'] as int) <= at) {
+      _db.execute('UPDATE invites SET expired=1 WHERE digest=? AND expired=0', [digest]);
+      failure = SocialFailure.inviteExpired;
+    } else if ((invite['expires'] as int) > at + inviteLifetime.inMilliseconds) {
+      // A clock correction must not turn a terminal refusal into a later
+      // acceptance of another delivery of this same request.
+      _db.execute('DELETE FROM invites WHERE digest=?', [digest]);
+      failure = SocialFailure.inviteInvalid;
+    }
+    if (failure != null) {
+      _queuePairReply(card.fishId, digest, rejection(failure));
+      return false;
+    }
+    if (invite!['used'] == 0) {
+      _db.execute('UPDATE invites SET used=1,accepted_by=? WHERE digest=?', [card.fishId, digest]);
+      _insertNeighbor(card, wire, now);
+    }
+    _queuePairReply(card.fishId, digest, confirmation);
+    return true;
+  });
+
+  void _queuePairReply(String fishId, String digest, Uint8List frame) {
+    _db.execute('DELETE FROM outbox WHERE fish=? AND pair_reply=1 AND token_digest=?', [fishId, digest]);
+    _db.execute('INSERT INTO outbox(fish,frame,pair_reply,token_digest) VALUES (?,?,1,?)', [fishId, frame, digest]);
+  }
 
   void _insertNeighbor(SocialCard card, Map<String, dynamic> wire, DateTime paired) {
     _db.execute(
@@ -387,22 +444,28 @@ class SocialStore {
     _insertNeighbor(card, wire, now);
   });
 
-  /// Save the scanner's verified peer and sealed request before posting. Only
-  /// a successful POST promotes the peer; restarting can resend the same frame.
-  int stagePair(SocialCard card, Map<String, dynamic> wire, DateTime now, Uint8List frame, {required String token}) =>
+  /// Save the verified peer and sealed request together before posting. A
+  /// delivered request keeps its original deadline while awaiting confirmation.
+  int? stagePair(SocialCard card, Map<String, dynamic> wire, DateTime now, Uint8List frame, {required String token}) =>
       _transaction(() {
+        _expirePendingPairs(now);
         if (isBlocked(card.fishId)) throw const SocialException(SocialFailure.neighborGone);
         if (scannedInviteUsed(card.fishId, token)) throw const SocialException(SocialFailure.inviteUsed);
         if (neighborWire(card.fishId) != null) throw const SocialException(SocialFailure.alreadyNeighbors);
         final digest = _digest('${card.fishId}\n$token');
-        final pending = _db.select('SELECT id,token_digest FROM outbox WHERE fish=? AND pair_card IS NOT NULL', [
-          card.fishId,
-        ]);
-        if (pending.isNotEmpty) {
-          final previous = pending.single;
-          if (previous['token_digest'] == digest) return previous['id'] as int;
-          _db.execute('DELETE FROM outbox WHERE id=?', [previous['id']]);
+        final pending = _db.select('SELECT token_digest FROM pending_pairs WHERE fish=?', [card.fishId]);
+        if (pending.isNotEmpty && pending.single['token_digest'] == digest) {
+          final queued = _db.select('SELECT id FROM outbox WHERE fish=? AND pair_card IS NOT NULL', [card.fishId]);
+          return queued.isEmpty ? null : queued.single['id'] as int;
         }
+        _db.execute('DELETE FROM outbox WHERE fish=? AND pair_card IS NOT NULL', [card.fishId]);
+        _db.execute('INSERT OR REPLACE INTO pending_pairs(fish,card,wire,sent_at,token_digest) VALUES (?,?,?,?,?)', [
+          card.fishId,
+          jsonEncode(_cardJson(card)),
+          jsonEncode(wire),
+          now.millisecondsSinceEpoch,
+          digest,
+        ]);
         _db.execute('INSERT INTO outbox(fish,frame,pair_card,pair_wire,paired,token_digest) VALUES (?,?,?,?,?,?)', [
           card.fishId,
           frame,
@@ -424,37 +487,72 @@ class SocialStore {
 
   bool hasPendingMail(int id) => _db.select('SELECT 1 FROM outbox WHERE id=?', [id]).isNotEmpty;
 
-  /// An authenticated acknowledgement can arrive when the original HTTP POST
-  /// committed but its response was lost. Only a locally staged peer may join.
-  bool confirmStagedPair(SocialCard card, Map<String, dynamic> wire) => _transaction(() {
-    final rows = _db.select('SELECT * FROM outbox WHERE fish=? AND pair_card IS NOT NULL', [card.fishId]);
+  bool confirmStagedPair(SocialCard card, Map<String, dynamic> wire, {required String token, required DateTime now}) =>
+      _transaction(() {
+        _expirePendingPairs(now);
+        final rows = _db.select('SELECT * FROM pending_pairs WHERE fish=? AND token_digest=? AND refused IS NULL', [
+          card.fishId,
+          _digest('${card.fishId}\n$token'),
+        ]);
+        if (rows.isEmpty) return false;
+        final row = rows.single;
+        final expected = _map(row['wire'] as String);
+        if (expected['signingKey'] != wire['signingKey'] || expected['publicKey'] != wire['publicKey']) return false;
+        _db.execute('INSERT OR IGNORE INTO scanned VALUES (?)', [row['token_digest']]);
+        _insertNeighbor(_readCard(_map(row['card'] as String)), expected, _date(row['sent_at'] as int));
+        updateNeighbor(card, wire);
+        _dismissPendingPair(card.fishId);
+        return true;
+      });
+
+  bool refuseStagedPair(
+    SocialCard card,
+    Map<String, dynamic> wire, {
+    required String token,
+    required SocialFailure reason,
+    required DateTime now,
+  }) => _transaction(() {
+    _expirePendingPairs(now);
+    final rows = _db.select('SELECT wire FROM pending_pairs WHERE fish=? AND token_digest=? AND refused IS NULL', [
+      card.fishId,
+      _digest('${card.fishId}\n$token'),
+    ]);
     if (rows.isEmpty) return false;
-    final row = rows.single;
-    final expected = _map(row['pair_wire'] as String);
+    final expected = _map(rows.single['wire'] as String);
     if (expected['signingKey'] != wire['signingKey'] || expected['publicKey'] != wire['publicKey']) return false;
-    _promotePair(row, expected);
-    updateNeighbor(card, wire);
-    _db.execute('DELETE FROM outbox WHERE id=?', [row['id']]);
+    _db.execute('UPDATE pending_pairs SET refused=? WHERE fish=?', [reason.name, card.fishId]);
+    _db.execute('DELETE FROM outbox WHERE fish=? AND pair_card IS NOT NULL', [card.fishId]);
     return true;
   });
 
-  void _promotePair(Row row, Map<String, dynamic> wire) {
-    _db.execute('INSERT OR IGNORE INTO scanned VALUES (?)', [row['token_digest']]);
-    _insertNeighbor(_readCard(_map(row['pair_card'] as String)), wire, _date(row['paired'] as int));
+  void dismissPendingPair(String fishId) => _transaction(() => _dismissPendingPair(fishId));
+
+  void _dismissPendingPair(String fishId) {
+    _db.execute('DELETE FROM pending_pairs WHERE fish=?', [fishId]);
+    _db.execute('DELETE FROM outbox WHERE fish=? AND pair_card IS NOT NULL', [fishId]);
   }
 
-  void mailSent(int id) => _transaction(() {
-    final rows = _db.select('SELECT * FROM outbox WHERE id=?', [id]);
-    if (rows.isEmpty) return;
-    final row = rows.single;
-    if (row['pair_card'] != null) {
-      _promotePair(row, _map(row['pair_wire'] as String));
-    }
-    _db.execute('DELETE FROM outbox WHERE id=?', [id]);
-  });
+  void expirePendingPairs(DateTime now) => _transaction(() => _expirePendingPairs(now));
+
+  void _expirePendingPairs(DateTime now) {
+    final cutoff = now.subtract(pendingPairLifetime).millisecondsSinceEpoch;
+    _db.execute(
+      '''
+      DELETE FROM outbox WHERE pair_card IS NOT NULL AND EXISTS (
+        SELECT 1 FROM pending_pairs p WHERE p.fish=outbox.fish
+        AND p.token_digest=outbox.token_digest AND p.refused IS NULL AND p.sent_at<=?
+      )
+    ''',
+      [cutoff],
+    );
+    _db.execute('DELETE FROM pending_pairs WHERE refused IS NULL AND sent_at<=?', [cutoff]);
+  }
+
+  void mailSent(int id) => _db.execute('DELETE FROM outbox WHERE id=?', [id]);
 
   void removeNeighbor(String fishId, {bool block = false}) => _transaction(() {
     _db.execute('DELETE FROM neighbors WHERE fish=?', [fishId]);
+    _db.execute('DELETE FROM pending_pairs WHERE fish=?', [fishId]);
     _db.execute('DELETE FROM outbox WHERE fish=?', [fishId]);
     if (block) _db.execute('INSERT OR IGNORE INTO blocked VALUES (?)', [fishId]);
   });
