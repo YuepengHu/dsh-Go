@@ -28,6 +28,13 @@ void main() {
     }
   });
 
+  test('ordinary words between two comparisons stay in separate paragraphs', () {
+    const parts = ['Compare the two limits: a<b', 'The left value is smaller.', 'When a > b, reverse the result.'];
+    final text = parts.join('\n\n');
+    expect(tavernHtmlBlocks(text), parts);
+    expect(tavernStoryHtml(text), contains('<p>The left value is smaller.</p>'));
+  });
+
   test('preformatted children and textarea text keep their own closing rules', () {
     for (final panel in [
       '<pre><span title="</pre>">a</span>\n  \nb</pre>',
