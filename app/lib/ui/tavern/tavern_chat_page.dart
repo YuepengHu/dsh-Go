@@ -611,7 +611,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     if (!mounted || !loaded()) return;
     setState(() => _jumpTarget = nodeId);
     RenderSliverMultiBoxAdaptor? sliver;
-    double? newer, older;
+    final bounds = TavernJumpBounds();
     for (var i = 0; i < 60; i++) {
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
@@ -634,11 +634,9 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
       final pixels = position.pixels;
       final double edge;
       if (target < list.indexOf(first)) {
-        older = pixels;
-        edge = newer ?? position.minScrollExtent;
+        edge = bounds.towardNewer(pixels, position.minScrollExtent);
       } else if (target > list.indexOf(last)) {
-        newer = pixels;
-        edge = older ?? position.maxScrollExtent;
+        edge = bounds.towardOlder(pixels, position.maxScrollExtent);
       } else {
         continue;
       }

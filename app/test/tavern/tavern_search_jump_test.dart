@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dsh_app/tavern/tavern_jump.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
 import 'package:dsh_app/ui/chat/render/markdown_body.dart';
@@ -7,6 +8,7 @@ import 'package:dsh_app/ui/tavern/tavern_chat_page.dart';
 import 'package:dsh_app/ui/tavern/tavern_search_page.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderSliverList;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,6 +39,82 @@ Future<void> _settle(WidgetTester tester) async {
 }
 
 void main() {
+  test('jump bounds narrow until a measured target crosses an old edge', () {
+    final bounds = TavernJumpBounds();
+    expect(bounds.towardNewer(3300, 0), 0);
+    expect(bounds.towardOlder(1900, 6200), 3300);
+    expect(bounds.towardNewer(2800, 0), 1900);
+    expect(bounds.towardOlder(2100, 6200), 2800);
+    // At the old edge the observed direction now leads beyond it.
+    expect(bounds.towardOlder(2800, 6200), 6200);
+    expect(bounds.towardNewer(2800, 0), 0);
+  });
+
+  for (final grows in [true, false]) {
+    testWidgets('a measured row ${grows ? 'growing' : 'shrinking'} can move a target across a remembered offset', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(400, 640);
+      addTearDown(tester.view.reset);
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      final heights = List<double>.filled(grows ? 81 : 51, 84);
+      final changing = grows ? 28 : 11;
+      final target = grows ? 34 : 20;
+      final offset = grows ? 3346.0 : 2046.0;
+      heights[changing] = grows ? 100 : 1400;
+      late StateSetter resize;
+      await tester.pumpWidget(Directionality(
+        textDirection: TextDirection.ltr,
+        child: StatefulBuilder(builder: (context, setState) {
+          resize = setState;
+          return ListView(
+            controller: controller,
+            reverse: true,
+            padding: EdgeInsets.zero,
+            children: [
+              for (final (i, h) in heights.indexed) SizedBox(key: ValueKey(i), height: h),
+            ],
+          );
+        }),
+      ));
+      Future<void> go(double pixels) async {
+        controller.jumpTo(pixels);
+        await tester.pump();
+      }
+
+      final list = tester.renderObject<RenderSliverList>(find.byType(SliverList));
+      final bounds = TavernJumpBounds();
+      await go(offset);
+      if (grows) {
+        expect(target, lessThan(list.indexOf(list.firstChild!)));
+        bounds.towardNewer(controller.offset, controller.position.minScrollExtent);
+        // The row that will enlarge is laid out again on our way toward the target.
+        await go(1929);
+      } else {
+        expect(target, greaterThan(list.indexOf(list.lastChild!)));
+        bounds.towardOlder(controller.offset, controller.position.maxScrollExtent);
+      }
+      expect(find.byKey(ValueKey(changing)), findsOneWidget);
+      resize(() => heights[changing] = grows ? 1600 : 84);
+      await tester.pump();
+      await go(offset);
+      expect(find.byKey(ValueKey(target)), findsNothing);
+      final p = controller.position;
+      if (grows) {
+        expect(target, greaterThan(list.indexOf(list.lastChild!)));
+        final edge = bounds.towardOlder(p.pixels, p.maxScrollExtent);
+        expect(edge, greaterThan(p.pixels));
+        await go((p.pixels + p.viewportDimension).clamp(p.pixels, edge));
+      } else {
+        expect(target, lessThan(list.indexOf(list.firstChild!)));
+        final edge = bounds.towardNewer(p.pixels, p.minScrollExtent);
+        expect(edge, lessThan(p.pixels));
+        await go((p.pixels - p.viewportDimension).clamp(edge, p.pixels));
+      }
+      expect(find.byKey(ValueKey(target)), findsOneWidget);
+    });
+  }
+
   for (final (n, paged) in [(3, true), (30, false), (72, false)]) {
     testWidgets('a search hit is gone to: line $n (${paged ? 'paged back to' : 'already loaded'})', (tester) async {
       SharedPreferences.setMockInitialValues({});

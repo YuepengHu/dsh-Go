@@ -21,3 +21,19 @@ class TavernJump extends Notifier<String?> {
   /// The page has gone there (or given up).
   void done() => state = null;
 }
+
+/// Bounds learned from the laid-out rows while locating one message.
+class TavernJumpBounds {
+  double? _newer;
+  double? _older;
+
+  double towardNewer(double pixels, double minimum) {
+    _older = pixels;
+    return _newer ?? minimum;
+  }
+
+  double towardOlder(double pixels, double maximum) {
+    _newer = pixels;
+    return _older ?? maximum;
+  }
+}
