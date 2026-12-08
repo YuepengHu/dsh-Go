@@ -398,24 +398,29 @@ ${lowPower ? tavernCalmJs : ''}
     block.appendChild(name);block.appendChild(text);m.appendChild(block);
     return m;
   }
-  var stream=null,writing=false,streamViewport=0,streamY=0,followStream=false,readingStreamY=null;
+  var stream=null,writing=false,streamViewport=0,streamY=0,followStream=false,readingStreamY=null,resizeFollows=null;
   function streamScrolled(){
     var y=window.scrollY;
     if(y===streamY)return;
     var height=window.innerHeight,extent=document.body.scrollHeight;
-    // A viewport change can clamp scrollY, including when text reflows to
-    // fewer lines. Reaching that new maximum is not a user scroll.
-    if(!(height!==streamViewport&&y+height>=extent-1)){
-      followStream=y+Math.min(height,streamViewport)>=extent-80;
-      readingStreamY=null;
-    }
-    streamY=y;
+    var near=y+height>=extent-80;
+    // A position change may precede resize. Keep the old reading intent for
+    // that notification; ordinary scrolling still follows the current view.
+    if(height!==streamViewport){
+      if(y<streamY&&y+height>=extent-1){
+        if(resizeFollows===null)resizeFollows=followStream;
+      }else{
+        resizeFollows=(y>streamY&&y+height>=extent-1)||y+Math.min(height,streamViewport)>=extent-80;
+      }
+    }else resizeFollows=null;
+    streamY=y;followStream=near;readingStreamY=null;
   }
   function streamResized(){
     var height=window.innerHeight;
     if(!stream||height===streamViewport)return;
     streamScrolled();
     streamViewport=height;
+    if(resizeFollows!==null){followStream=resizeFollows;resizeFollows=null;}
     // If the old reader is now within 80px, keep their position through
     // the next render, even if stream(null) arrives before the final reply.
     readingStreamY=followStream?null:window.scrollY;
@@ -511,7 +516,7 @@ ${lowPower ? tavernCalmJs : ''}
       var stay=(!stream||readingStreamY!==window.scrollY)&&nearBottom();
       writing=true;
       if(!stream){
-        streamViewport=window.innerHeight;streamY=window.scrollY;readingStreamY=null;
+        streamViewport=window.innerHeight;streamY=window.scrollY;readingStreamY=null;resizeFollows=null;
         if(window.addEventListener){
           window.addEventListener('scroll',streamScrolled,{passive:true});
           window.addEventListener('resize',streamResized);
