@@ -36,6 +36,15 @@ void main() {
     expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
   });
 
+  test("on the canvas: after the helpers, the preset delivered through it, ST's places made by the first script", () {
+    final page = _canvas();
+    expect(page, contains(tavernCanvasHostJs));
+    expect(page.indexOf(tavernCanvasHostJs), greaterThan(page.indexOf('function adoptResources(')));
+    expect(page, contains('res=r;\n    presetDelivered(was,r.preset);'));
+    expect(page, contains('function startFrame(s){\n    hostAnchors();'));
+    expect(page, contains("if(d.kind==='press'){press(d.id);return;}"));
+  });
+
   test('preset regex updates use the list read by the updater', () async {
     final dir = Directory.systemTemp.createTempSync('dsh-regex-updates-');
     addTearDown(() => dir.deleteSync(recursive: true));
@@ -46,14 +55,5 @@ void main() {
       environment: {'DSH_REGEX_UPDATE_PAGE': file.path},
     );
     expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
-  });
-
-  test("on the canvas: after the helpers, the preset delivered through it, ST's places made by the first script", () {
-    final page = _canvas();
-    expect(page, contains(tavernCanvasHostJs));
-    expect(page.indexOf(tavernCanvasHostJs), greaterThan(page.indexOf('function adoptResources(')));
-    expect(page, contains('res=r;\n    presetDelivered(was,r.preset);'));
-    expect(page, contains('function startFrame(s){\n    hostAnchors();'));
-    expect(page, contains("if(d.kind==='press'){press(d.id);return;}"));
   });
 }
