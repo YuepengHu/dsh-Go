@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'social_generation.dart';
-import 'social_models.dart';
+import 'social_types.dart';
 
 const _angles = [
   'Introduce her through a small everyday ritual.',
@@ -71,6 +71,8 @@ If ownerAlias is empty, also write ownerAlias, a short, gentle name for the owne
           tags: List.unmodifiable(tags.take(3).map((tag) => _field(tag, 12))),
           greetingLine: _field(fields['greetingLine'], 30),
         );
+      } on SocialReplyUnavailable {
+        throw const SocialException(SocialFailure.noModel);
       } on FormatException {
         // The first malformed reply is discarded; it is never added to the next request.
       }
@@ -82,6 +84,7 @@ If ownerAlias is empty, also write ownerAlias, a short, gentle name for the owne
 String _field(Object? value, int limit) {
   if (value is! String) throw const FormatException('text');
   final oneLine = socialOutput(value).replaceAll(RegExp(r'\s+'), ' ').trim();
-  if (oneLine.isEmpty) throw const FormatException('empty text');
-  return socialVisibleField(oneLine, limit);
+  final shown = socialWrittenField(oneLine, limit);
+  if (shown.isEmpty) throw const FormatException('empty text');
+  return shown;
 }

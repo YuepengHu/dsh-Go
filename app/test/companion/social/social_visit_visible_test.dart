@@ -31,6 +31,43 @@ Matcher get _privateText =>
     throwsA(isA<SocialException>().having((error) => error.failure, 'failure', SocialFailure.privateText));
 
 void main() {
+  const invisible = '\u2800\u200d\u034f\ufe0f';
+  test('a blank utterance retries, while blank items beside readable notes are simply skipped', () async {
+    const line = '⠃⠀⠓。👋！';
+    const note = '门开着。我把鞋尖擦干了。';
+    final runner = DiplomaticRunner(
+      _script([
+        _scene(guest: invisible),
+        _scene(guest: line),
+        {
+          'reportForGuestOwner': [invisible, note],
+          'reportForHostOwner': ['👋', invisible, '……'],
+        },
+      ]),
+      () => 'zh',
+    );
+    final visit = await runner.run(guest: _base, host: _base, gift: VisitGift.tea);
+    expect(visit.transcript.first.text, line);
+    expect(visit.reportForGuestOwner, note);
+    expect(visit.reportForHostOwner, '👋……');
+  });
+
+  test('a wholly invisible report uses just the closing-stage correction before returning visitFailed', () async {
+    final blankReport = {
+      ..._mail,
+      'reportForHostOwner': [invisible],
+    };
+    final replies = [_scene(), blankReport, blankReport];
+    final runner = DiplomaticRunner(({required system, required input, required maxTokens, cancelled}) async {
+      return jsonEncode(replies.removeAt(0));
+    }, () => 'zh');
+    await expectLater(
+      runner.run(guest: _base, host: _base, gift: VisitGift.tea),
+      throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.visitFailed)),
+    );
+    expect(replies, isEmpty);
+  });
+
   for (final scene in [_scene(guest: _masked), _scene(gift: _masked)]) {
     test('rejects a masked-only ${scene['hostGift'] == _masked ? 'gift' : 'utterance'} before the postcard', () async {
       final runner = DiplomaticRunner(_script([scene]), () => 'zh_CN');
@@ -44,7 +81,7 @@ void main() {
         _scene(),
         {
           ..._mail,
-          'reportForHostOwner': [_masked, '凉一点再喝。'],
+          'reportForHostOwner': ['$_masked$invisible', '凉一点再喝。'],
         },
       ]),
       () => 'zh_CN',

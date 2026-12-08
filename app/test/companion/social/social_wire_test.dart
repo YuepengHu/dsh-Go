@@ -55,7 +55,7 @@ ProviderContainer _phone(_Usage usage, MockClientHandler reply, {String key = 'f
   return phone;
 }
 
-http.Response _response(Object json, int n, {bool stopped = true}) {
+http.Response _response(Object json, int n, {bool stopped = true, String stopReason = 'end_turn'}) {
   final events = [
     {
       'type': 'message_start',
@@ -65,12 +65,12 @@ http.Response _response(Object json, int n, {bool stopped = true}) {
     },
     {
       'type': 'content_block_delta',
-      'delta': {'type': 'text_delta', 'text': jsonEncode(json)},
+      'delta': {'type': 'text_delta', 'text': json is String ? json : jsonEncode(json)},
     },
     if (stopped) ...[
       {
         'type': 'message_delta',
-        'delta': {'stop_reason': 'end_turn'},
+        'delta': {'stop_reason': stopReason},
         'usage': {'output_tokens': n + 1},
       },
       {'type': 'message_stop'},
@@ -116,6 +116,58 @@ void main() {
     expect(usage.receipts.map((r) => r.counts), [
       for (final n in [10, 20, 30]) {'inputTokens': n, 'outputTokens': n + 1},
     ]);
+  });
+
+  test('each visit stage corrects its own malformed reply and records all four calls', () async {
+    final usage = _Usage();
+    final requests = <Map<String, dynamic>>[];
+    final replies = [
+      '{broken-dialogue',
+      _dialogue,
+      {
+        'reportForGuestOwner': ['missing-postcard'],
+      },
+      _report('竹哨'),
+    ];
+    final phone = _phone(usage, (request) async {
+      requests.add(jsonDecode(request.body) as Map<String, dynamic>);
+      return _response(replies[requests.length - 1], 10 * requests.length);
+    });
+    final visit = await phone.read(visitRunnerProvider).run(guest: _guest, host: _host, gift: VisitGift.tea);
+    expect(visit.hostGift, '竹哨');
+    expect(requests.map((r) => r['max_tokens']), [1800, 1800, 1000, 1000]);
+    for (final first in [0, 2]) {
+      final correction = requests[first + 1];
+      expect(correction['system'], isNot(equals(requests[first]['system'])));
+      expect(correction['messages'], hasLength(1));
+      expect(jsonEncode(correction), isNot(contains(first == 0 ? 'broken-dialogue' : 'missing-postcard')));
+    }
+    expect(usage.receipts.map((r) => r.counts?['inputTokens']), [10, 20, 30, 40]);
+    expect(usage.receipts.map((r) => r.partial), everyElement(isFalse));
+  });
+
+  test('provider refusal, request size and invalid credentials keep their own failures and receipts', () async {
+    for (final (status, failure) in [
+      (200, SocialFailure.visitFailed),
+      (413, SocialFailure.visitFailed),
+      (401, SocialFailure.noModel),
+      (403, SocialFailure.noModel),
+    ]) {
+      final usage = _Usage();
+      var calls = 0;
+      final phone = _phone(usage, (_) async {
+        calls++;
+        return status == 200 ? _response('refused', 7, stopReason: 'refusal') : http.Response('', status);
+      });
+      await expectLater(
+        phone.read(visitRunnerProvider).run(guest: _guest, host: _host, gift: VisitGift.tea),
+        _failure(failure),
+        reason: 'HTTP $status',
+      );
+      expect(calls, 1);
+      expect(usage.receipts.single.partial, status != 200);
+      expect(usage.receipts.single.counts, status == 200 ? {'inputTokens': 7, 'outputTokens': 8} : isEmpty);
+    }
   });
 
   test('an unset key does not dispatch or create a usage receipt', () async {

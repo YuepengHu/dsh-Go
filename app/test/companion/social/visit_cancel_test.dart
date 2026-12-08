@@ -54,18 +54,23 @@ void main() {
     });
   }
 
-  test('ignores a success returned after cancellation', () async {
-    final cancel = Completer<void>();
-    var calls = 0;
-    final runner = DiplomaticRunner(({required system, required input, required maxTokens, cancelled}) async {
-      calls++;
-      cancel.complete();
-      return '{"guestGift":"mint tea","hostGift":"spoon","rounds":[{"guest":"Tea?","host":"Thanks."}]}';
-    }, () => 'en');
-    await expectLater(
-      runner.run(guest: _guest, host: _host, gift: VisitGift.tea, cancel: cancel),
-      throwsA(isA<VisitCancelled>()),
-    );
-    expect(calls, 1);
+  test('cancellation wins over both a completed reply and a reply that would need a retry', () async {
+    for (final reply in [
+      '{"guestGift":"mint tea","hostGift":"spoon","rounds":[{"guest":"Tea?","host":"Thanks."}]}',
+      '{',
+    ]) {
+      final cancel = Completer<void>();
+      var calls = 0;
+      final runner = DiplomaticRunner(({required system, required input, required maxTokens, cancelled}) async {
+        calls++;
+        cancel.complete();
+        return reply;
+      }, () => 'en');
+      await expectLater(
+        runner.run(guest: _guest, host: _host, gift: VisitGift.tea, cancel: cancel),
+        throwsA(isA<VisitCancelled>()),
+      );
+      expect(calls, 1);
+    }
   });
 }

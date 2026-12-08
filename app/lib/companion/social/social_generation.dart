@@ -4,7 +4,7 @@ import 'package:flutter/widgets.dart' show StringCharacters;
 
 import '../../diagnostics/ansi.dart';
 import '../../diagnostics/redact.dart';
-import 'social_models.dart' show SocialException, SocialFailure;
+import 'social_types.dart' show SocialException, SocialFailure;
 
 typedef SocialModel = Future<String> Function({
   required String system,
@@ -12,6 +12,11 @@ typedef SocialModel = Future<String> Function({
   required int maxTokens,
   Future<void>? cancelled,
 });
+
+/// The provider could not supply a usable reply. Both social actions report this in their own UI.
+class SocialReplyUnavailable implements Exception {
+  const SocialReplyUnavailable();
+}
 
 final _email = RegExp(
   r"[\p{L}\p{M}\p{N}_.!#$%&'*+/=?^`{|}~-]+@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+",
@@ -104,12 +109,21 @@ String socialVisibleField(String text, [int? limit]) {
   return shown;
 }
 
+/// Empty means the clipped model text consists entirely of whitespace or invisible characters.
+String socialWrittenField(String text, [int? limit]) {
+  final shown = socialVisibleField(text, limit);
+  return _writing.hasMatch(shown) ? shown : '';
+}
+
 final _credentialMarks = RegExp(
   r'(?:\b(?:api[_-]?key|authorization)[ \t]*[:=][ \t]*)?'
   '(?:${diagnosticCredentialPrefixes.map(RegExp.escape).join('|')}|(?:Bearer|Basic)\\s+)?$redactionMark',
   caseSensitive: false,
 );
-final _visibleCharacter = RegExp(r'[^\p{P}\p{C}\s\uFE0E\uFE0F]', unicode: true);
+// U+2800 is the zero-dot braille cell. All other braille cells carry visible dots.
+const _invisibleForms = r'\p{Default_Ignorable_Code_Point}\u2800';
+final _writing = RegExp('[^\\s\\p{Cc}\\p{Cf}$_invisibleForms]', unicode: true);
+final _visibleCharacter = RegExp('[^\\p{P}\\p{C}\\s$_invisibleForms]', unicode: true);
 
 String socialClip(String text, int limit) {
   final chars = text.characters;
