@@ -208,7 +208,7 @@ List<TavernPart> tavernParts(String text, {bool islands = true}) {
   return parts;
 }
 
-final _inlineTag = RegExp(r'''<!--[\s\S]*?(?:-->|$)|</?[A-Za-z](?:[^<>"']|"[^"]*"|'[^']*')*>''');
+final _inlineTag = RegExp(r'''<!--[\s\S]*?(?:-->|$)|</?[A-Za-z](?:[^<>"']|"[^"]*"|'[^']*')*(?:>|"[^"]*$|'[^']*$)''');
 
 /// Format the text between inline HTML tags, leaving attributes and comments as written.
 String tavernFormatInlineText(String text, String Function(String) format) {
