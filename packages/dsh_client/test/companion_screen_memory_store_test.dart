@@ -1842,6 +1842,105 @@ void main() {
     ]);
   });
 
+  for (final kind in ['waiting for dispatch', 'old source', 'matching live reply']) {
+    test('a live callback respects the position of an authenticated legacy receipt ($kind)', () {
+      final first = say('user::one', '灯在哪里？', role: 'user');
+      final second = say('user::two', '船呢？', role: 'user');
+      if (kind == 'old source') store.editMessage(id: 'user::two', expectedSourceRev: 1, text: '船在谁手里？');
+      final revision = store.archive['control_revision'] as int;
+      final request = store.reserveRequest(
+        category: 'chat',
+        provider: 'local',
+        model: 'm',
+        inputTokens: 1,
+        outputTokens: 1,
+      )!;
+      store.markRequestUncertain(request);
+      final start = now;
+      now = start + 10;
+      deferScreen('screen::earlier');
+      now = start + 15;
+      expect(
+        store.deferConfirmedHostReply(
+          source: first,
+          requestId: 'first',
+          controlRevision: revision,
+          text: '蓝灯。',
+          saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+        ),
+        isTrue,
+      );
+      now = start + 20;
+      final at = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
+      if (kind == 'waiting for dispatch') {
+        expect(
+          store.deferCompletedChatReply(
+            source: second,
+            requestId: request,
+            controlRevision: revision,
+            text: '有帆。',
+            saidAt: at,
+            provider: 'local',
+            model: 'm',
+            usage: {'terminal': 'complete'},
+          ),
+          isTrue,
+        );
+      } else {
+        expect(
+          store.deferConfirmedHostReply(
+            source: second,
+            requestId: request,
+            controlRevision: revision,
+            text: '有帆。',
+            saidAt: at,
+          ),
+          isTrue,
+        );
+      }
+      if (kind == 'matching live reply') {
+        now = start + 30;
+        deferScreen('screen::later');
+      }
+      final path = '${store.databasePath}.screen-usage.sqlite';
+      final side = sqlite3.open(path);
+      for (final row in side.select("SELECT name FROM sqlite_schema WHERE type='trigger'")) {
+        side.execute("DROP TRIGGER ${row['name']}");
+      }
+      side.execute('DROP TABLE original_receipt_order');
+      expect(side.select('PRAGMA integrity_check').single.values.single, 'ok');
+      side.close();
+      final id = 'reply:user::two:$request';
+      store.submitMessage(
+        id: id,
+        sessionId: 'light:screen',
+        role: 'assistant',
+        text: '有帆。',
+        saidAtUtc: at.millisecondsSinceEpoch,
+        offsetMinutes: 0,
+        characterId: character,
+        expectedControlRevision: revision,
+      );
+      expect(store.messages().map((r) => r['id']), [
+        'user::one',
+        'user::two',
+        'screen::earlier',
+        'reply:user::one:first',
+        id,
+      ]);
+      store.close();
+      open();
+      expect(store.messages().map((r) => r['id']), [
+        'user::one',
+        'user::two',
+        'screen::earlier',
+        'reply:user::one:first',
+        id,
+        if (kind == 'matching live reply') 'screen::later',
+      ]);
+    });
+  }
+
   test('a damaged legacy reply copy cannot stop a later live callback before an earlier screen', () {
     final q = say('user::q', '灯在哪里？', role: 'user');
     final rev = store.archive['control_revision'] as int;
