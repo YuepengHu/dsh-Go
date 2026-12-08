@@ -212,6 +212,30 @@ test('a reader can move after the draft is removed and before its committed row 
   assert.equal(p.w.scrollY, y);
 });
 
+for (const clearFirst of [false, true]) {
+  test('a followed reply may settle before its resize event, clear first = ' + clearFirst, () => {
+    const p = setup();
+    p.resize(410, false);
+    if (clearFirst) p.w.dsh.stream('', null);
+    p.commit();
+    p.fire('resize');
+    assert.equal(p.gap(), 0);
+    assert.equal(p.listeners(), 0);
+  });
+}
+
+test('an explicit scroll between a cleared followed preview and its reply wins', () => {
+  const p = setup();
+  p.resize(410, false);
+  p.w.dsh.stream('', null);
+  p.w.scrollY -= 130;
+  p.fire('scroll');
+  const y = p.w.scrollY;
+  p.commit();
+  p.fire('resize');
+  assert.equal(p.w.scrollY, y);
+});
+
 test('width-only or visual-only changes and a closed reply do not steer the viewport', () => {
   const p = setup();
   const before = p.scrolls();
