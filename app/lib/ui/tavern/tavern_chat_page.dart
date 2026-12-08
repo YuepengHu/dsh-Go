@@ -139,12 +139,12 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   /// Stops reading aloud if what is being read is one of the tavern's lines,
   /// and drops a read still waiting for its display text.
   void _quietTavern() {
-    _readAsk++;
+    _readAsk = null;
     _readAloud.stopWhere((id) => id.startsWith('tavern:'));
   }
 
-  /// Counts read-aloud asks: one overtaken while its text was made is dropped.
-  int _readAsk = 0;
+  /// The latest start request. A second start, even for the same line, gets its own token.
+  ({String id, Object token})? _readAsk;
   StreamSubscription<void>? _changes;
   StreamSubscription<Object?>? _turn;
 
@@ -1500,14 +1500,20 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
       case _MessageAction.readAloud:
         if (reading) {
           // Honor the stop action that was shown, even if playback has moved.
+          if (_readAsk?.id == readId) _readAsk = null;
           _readAloud.stopWhere((id) => id == readId);
           return;
         }
         // What the bubble shows (through the display regex), not what is stored.
-        final ask = ++_readAsk;
-        final shown = await _tavern.displayText(widget.chatId, nodeId: message.nodeId, text: message.text);
-        if (!mounted || ask != _readAsk) return;
-        readAloudReply(context, readId, tavernStripMarkers(shown.superseded ? message.text : shown.text));
+        final ask = (id: readId, token: Object());
+        _readAsk = ask;
+        try {
+          final shown = await _tavern.displayText(widget.chatId, nodeId: message.nodeId, text: message.text);
+          if (!mounted || ask != _readAsk) return;
+          readAloudReply(context, readId, tavernStripMarkers(shown.superseded ? message.text : shown.text));
+        } finally {
+          if (_readAsk == ask) _readAsk = null;
+        }
       case _MessageAction.edit:
         await _edit(message);
       case _MessageAction.bookmark:
