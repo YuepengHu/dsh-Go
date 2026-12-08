@@ -77,6 +77,9 @@ void main() {
     }
     const tail = ['Compare a<b', 'Some words.', 'Return a > <plaintext>text</plaintext></b>'];
     expect(tavernHtmlBlocks(tail.join('\n\n')), tail);
+    const pre = '<div>Sample: <pre\n\n title="Example <textarea>"\n\n data-note>'
+        '<span title="not </pre>">text</span></pre></div>';
+    expect(tavernHtmlBlocks('$pre\n\n## Next'), [pre, '## Next']);
   });
 
   test('preformatted children and textarea text keep their own closing rules', () {

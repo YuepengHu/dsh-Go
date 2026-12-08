@@ -150,7 +150,9 @@ bool _followedByClose(String text, RegExpMatch token) {
     final child = mark[3]!.toLowerCase();
     if (mark[2] == '/') {
       if (child == name && --depth == 0) return true;
-    } else if (_blockTextEnd[child] case final raw?) {
+    } else if (child == 'plaintext') {
+      return false;
+    } else if (_lookaheadTextEnd[child] case final raw?) {
       final end = raw.allMatches(text, mark.end).firstOrNull;
       if (end == null) return false;
       marks = _blockToken.allMatches(text, end.end).iterator;
@@ -163,6 +165,14 @@ bool _followedByClose(String text, RegExpMatch token) {
 
 final _blockTextEnd = {
   for (final name in ['style', 'script', 'textarea']) name: RegExp('</$name\\s*>', caseSensitive: false),
+};
+
+// A later end tag can only establish markup when the HTML parser can see it.
+// Keep this distinct from the elements whose blank lines the story preserves.
+final _lookaheadTextEnd = {
+  ..._blockTextEnd,
+  for (final name in ['title', 'iframe', 'xmp', 'noembed', 'noframes', 'noscript'])
+    name: RegExp('</$name\\s*>', caseSensitive: false),
 };
 
 /// [text]'s blocks, keeping a preformatted element or comment intact.
