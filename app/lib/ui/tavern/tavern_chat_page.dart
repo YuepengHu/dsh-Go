@@ -250,6 +250,8 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   /// MVU being turned on for this chat; a reply starts after it, so its
   /// variables are counted from the first.
   Future<void>? _mvuOn;
+  bool _mvuSettled = false;
+  bool _waitingMvuReply = false;
 
   Stream<TavernEvent> _afterMvu(Stream<TavernEvent> Function() start) {
     final on = _mvuOn;
@@ -259,15 +261,19 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   /// Turns the engine's MVU on for this chat, once: the card's [initvar]
   /// read in, and its replies' variable updates kept from then on.
   Future<void> _turnOnMvu() async {
-    final prefs = await SharedPreferences.getInstance();
-    final key = '$tavernMvuOnKey${widget.chatId}';
-    if (prefs.getBool(key) ?? false) return;
-    final reply = await _canvasCalls.handle({
-      'id': 0,
-      'method': 'setMvuEnabled',
-      'params': {'enabled': true},
-    });
-    if (reply['ok'] == true) await prefs.setBool(key, true);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = '$tavernMvuOnKey${widget.chatId}';
+      if (prefs.getBool(key) ?? false) return;
+      final reply = await _canvasCalls.handle({
+        'id': 0,
+        'method': 'setMvuEnabled',
+        'params': {'enabled': true},
+      });
+      if (reply['ok'] == true) await prefs.setBool(key, true);
+    } finally {
+      _mvuSettled = true;
+    }
   }
 
   /// A card script's request to the person, shown here: a dialog, a notice,
@@ -634,6 +640,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   void _run(Stream<TavernEvent> Function() start, {String? draft, bool rejoin = false, bool continuing = false}) {
     // A rejoin still listening for nothing must not end this turn when it closes.
     unawaited(_turn?.cancel());
+    _waitingMvuReply = false;
     _immersive.value = false;
     _rejoining = rejoin;
     _continuing = continuing;
@@ -714,7 +721,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
                   calm: true,
                   action: (
                     label: l10n.tavernContinueReply,
-                    onPressed: () => _run(() => _tavern.continueReply(widget.chatId, message.nodeId), continuing: true),
+                    onPressed: () => _runReply(message.nodeId, continuing: true),
                   ),
                 );
               case 'content_filter':
@@ -723,7 +730,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
                   calm: true,
                   action: (
                     label: l10n.tavernRegenerate,
-                    onPressed: () => _run(() => _tavern.regenerate(widget.chatId, message.nodeId)),
+                    onPressed: () => _runReply(message.nodeId),
                   ),
                 );
               default:
@@ -749,7 +756,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
                   label: l10n.commonRetry,
                   onPressed: switch (partial) {
                     null when draft != null => _send,
-                    final p? => () => _run(() => _tavern.regenerate(widget.chatId, p.nodeId)),
+                    final p? => () => _runReply(p.nodeId),
                     null => () => _run(start, continuing: continuing),
                   },
                 ),
@@ -1140,9 +1147,9 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     _input.clear();
     switch (command) {
       case TavernSlash.continueReply:
-        _run(() => _tavern.continueReply(widget.chatId, last.nodeId), continuing: true);
+        _runReply(last.nodeId, continuing: true);
       case TavernSlash.regenerate:
-        _run(() => _tavern.regenerate(widget.chatId, last.nodeId));
+        _runReply(last.nodeId);
       case TavernSlash.narrate || TavernSlash.sendOnly || TavernSlash.impersonate:
         break;
     }
@@ -1151,6 +1158,10 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   /// Stop, as ST's button: the reply, and the scripts' generations that are
   /// not silent (silent ones go on).
   void _stop() {
+    if (_waitingMvuReply) {
+      _waitingMvuReply = false;
+      _finish();
+    }
     _tavern.stop(widget.chatId);
     if (_tavern.scripts case final TavernHelperGenerationControl helper) {
       unawaited(helper.stopNonSilentHelperGenerations());
@@ -1319,12 +1330,26 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     _focus.requestFocus();
   }
 
+  void _runReply(String nodeId, {bool continuing = false}) {
+    Stream<TavernEvent> start() => continuing
+        ? _tavern.continueReply(widget.chatId, nodeId)
+        : _tavern.regenerate(widget.chatId, nodeId);
+    _run(() {
+      if (_groupChat || _mvuOn == null || _mvuSettled) return start();
+      _waitingMvuReply = true;
+      return _afterMvu(() {
+        _waitingMvuReply = false;
+        return start();
+      });
+    }, continuing: continuing);
+  }
+
   /// 接着写: the newest reply goes on from where it stopped.
   void _continueLast() {
     final last = _messages?.lastOrNull;
     if (_running || last == null || last.role != TavernRole.character) return;
     Feel.tick();
-    _run(() => _tavern.continueReply(widget.chatId, last.nodeId), continuing: true);
+    _runReply(last.nodeId, continuing: true);
   }
 
   /// 掷骰: what came up joins whatever is in the box, on a line of its own.
@@ -1416,7 +1441,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     if (_running) return;
     final index = message.siblingIndex + delta;
     if (index >= message.siblingCount) {
-      _run(() => _tavern.regenerate(widget.chatId, message.nodeId));
+      _runReply(message.nodeId);
       return;
     }
     Feel.tick();
@@ -1510,9 +1535,9 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
         final now = await ref.read(tavernBookmarksProvider(widget.chatId).notifier).toggle(message);
         messenger?.showBriefNotice(now ? l10n.tavernBookmarkAdded : l10n.tavernBookmarkRemoved);
       case _MessageAction.regenerate:
-        if (!_running) _run(() => _tavern.regenerate(widget.chatId, message.nodeId));
+        if (!_running) _runReply(message.nodeId);
       case _MessageAction.continueReply:
-        if (!_running) _run(() => _tavern.continueReply(widget.chatId, message.nodeId), continuing: true);
+        if (!_running) _runReply(message.nodeId, continuing: true);
       case _MessageAction.inspect:
         await Navigator.of(context).push(TavernInspectorPage.route(widget.chatId, nodeId: message.nodeId));
       case _MessageAction.branchHere:
