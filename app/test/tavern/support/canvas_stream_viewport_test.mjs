@@ -13,12 +13,26 @@ function setup(height = 720) {
     children = [];
     dataset = {};
     attrs = {};
-    classList = {contains: () => false};
+    classList = {contains: () => false, add() {}, remove() {}};
+    get firstChild() { return this.children[0]; }
+    get firstElementChild() { return this.firstChild; }
+    get lastElementChild() { return this.children.at(-1); }
+    get nextElementSibling() { const siblings = this.parentNode.children; return siblings[siblings.indexOf(this) + 1]; }
+    getBoundingClientRect() {
+      const top = this.dataset.node === 'history' ? -w.scrollY : 4000 - w.scrollY;
+      const height = this.dataset.node === 'history' ? 4000 : rowHeight;
+      return {top, height, bottom: top + height};
+    }
+    insertBefore(el, ref) {
+      if (el.parentNode) el.remove();
+      el.parentNode = this;
+      this.children.splice(ref == null ? this.children.length : this.children.indexOf(ref), 0, el);
+    }
     addEventListener() {}
     setAttribute(k, v) { this.attrs[k] = v; }
     getAttribute(k) { return this.attrs[k]; }
     appendChild(el) { el.parentNode = this; this.children.push(el); }
-    remove() { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); }
+    remove() { this.parentNode.children.splice(this.parentNode.children.indexOf(this), 1); this.parentNode = null; }
     querySelectorAll(sel) {
       return this.children.flatMap(e => [...(sel === '.' + e.className ? [e] : []), ...e.querySelectorAll(sel)]);
     }
@@ -26,7 +40,8 @@ function setup(height = 720) {
   }
   const chat = new Element(), events = new Map();
   let replySize, scrolls = 0;
-  const extent = () => 4000 + (chat.children.length ? 48 : 0);
+  const extent = () => chat.children.reduce((sum, e) => sum + (e.dataset.node === 'history' ? 4000 : rowHeight), 0);
+  let rowHeight = 48;
   const w = {
     innerHeight: height, scrollY: 4000 - height, setTimeout, clearTimeout,
     document: {
@@ -48,7 +63,7 @@ function setup(height = 720) {
       observe() { replySize = this.fn; }
       disconnect() { replySize = null; }
     },
-    IntersectionObserver: class {},
+    IntersectionObserver: class { observe() {} unobserve() {} disconnect() {} },
     customElements: {get: () => true},
   };
   w.window = w;
@@ -59,9 +74,12 @@ function setup(height = 720) {
     w.scrollY = Math.min(w.scrollY, extent() - next);
     if (notify) fire('resize');
   }
+  const history = {node:'history', mesid:0, name:'reader', html:'<p>Earlier account</p>'};
+  const answer = {node:'answer', mesid:1, name:'speaker', html:'<p>Short reply continues</p>'};
+  w.dsh.render([history]);
   w.dsh.stream('speaker', '<p>Short reply</p>');
   replySize?.();
-  return {w, fire, resize, gap: () => extent() - w.innerHeight - w.scrollY, scrolls: () => scrolls,
+  return {w, fire, resize, commit: () => w.dsh.render([history, answer]), wrap: height => { rowHeight = height; }, gap: () => extent() - w.innerHeight - w.scrollY, scrolls: () => scrolls,
     listeners: () => events.get('resize')?.size ?? 0};
 }
 
@@ -89,6 +107,32 @@ test('opening and closing the keyboard while reading history preserves the reade
   assert.equal(p.w.scrollY, y);
 });
 
+for (const clearFirst of [false, true]) {
+  test('a previously scrolled reader keeps their place on commit, clear first = ' + clearFirst, () => {
+    const p = setup(410);
+    p.w.scrollY -= 350;
+    p.fire('scroll');
+    const y = p.w.scrollY;
+    p.resize(720);
+    if (clearFirst) p.w.dsh.stream('', null);
+    p.commit();
+    assert.equal(p.w.scrollY, y);
+    assert.equal(p.gap(), 40);
+    assert.equal(p.listeners(), 0);
+  });
+}
+
+test('narrowing the layout can wrap a line and growing can clamp directly to the end', () => {
+  const p = setup();
+  p.wrap(96);
+  p.resize(410);
+  assert.equal(p.gap(), 0);
+  const calls = p.scrolls();
+  p.resize(720); // The browser clamps to the new end before the event.
+  assert.equal(p.gap(), 0);
+  assert.equal(p.scrolls(), calls);
+});
+
 test('a resize cannot reclaim the reader before their scroll event is delivered', () => {
   const p = setup();
   p.w.scrollY -= 450;
@@ -103,7 +147,9 @@ test('a resize cannot reclaim the reader before their scroll event is delivered'
 test('width-only or visual-only changes and a closed reply do not steer the viewport', () => {
   const p = setup();
   const before = p.scrolls();
+  p.w.innerWidth = 520;
   p.fire('resize');
+  p.w.visualViewport = {height: 410};
   assert.equal(p.scrolls(), before);
   p.resize(410, false);
   assert.equal(p.gap(), 310);
