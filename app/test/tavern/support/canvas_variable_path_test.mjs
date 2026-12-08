@@ -181,29 +181,6 @@ test('a second structural change cannot redirect a numbered merge already in fli
 });
 
 
-for(const phase of ['waiting','failed']){
-  test('awaited numbered merge remains visible to the next whole edit on an unchanged floor: '+phase,async()=>{
-    const h=await open({publishWrites:true}),moved=h.remove(4),opts=number(2);
-    if(phase==='failed'){h.snapshots.shift().reject(Error('snapshot failed'));await moved;}
-    const edited=h.api.insertOrAssignVariables({first:1},opts);
-    while(h.reads.length)h.reads.shift().ok();
-    await edited;const next=h.api.getVariables(opts);
-    assert.equal(next.owner,'A');assert.equal(next.first,1);
-    await h.api.replaceVariables({...next,second:2},opts);
-    assert.equal(h.db.get('A').first,1);assert.equal(h.db.get('A').second,2);
-    if(phase==='waiting'){await h.answer();await moved;}
-  });
-  test('a numbered merge never publishes the new floor into the old button: '+phase,async()=>{
-    const h=await open({publishWrites:true}),moved=h.remove(1),opts=number(2);
-    if(phase==='failed'){h.snapshots.shift().reject(Error('snapshot failed'));await moved;}
-    const edited=h.api.insertOrAssignVariables({onlyB:1},opts);
-    while(h.reads.length)h.reads.shift().ok();await edited;
-    assert.equal(h.db.get('B').owner,'B');assert.equal(h.db.get('B').onlyB,1);
-    const owned=h.current.getCurrentMvuData();assert.equal(owned.owner,'A');assert.equal(owned.onlyB,undefined);
-    if(phase==='waiting'){await h.answer();await moved;}
-  });
-}
-
 test('an updater already running on a settled latest message keeps the original behavior',async()=>{
   const h=await open(),gate=deferred();
   const edit=h.api.updateVariablesWith(async v=>{await gate.promise;v.old=1;return v;},number('latest'));
@@ -213,17 +190,67 @@ test('an updater already running on a settled latest message keeps the original 
 test('an updater started during a reload reads once and cannot overwrite a later native change',async()=>{
   const h=await open(),moved=h.remove(1),gate=deferred();let count=0;
   const edit=h.api.updateVariablesWith(async v=>{count++;await gate.promise;return {...v,old:1};},number(2));
-  const observed=assert.rejects(edit);while(h.reads.length)h.reads.shift().ok();await turn();
+  const observed=assert.rejects(edit);await h.answer();
   await h.api.replaceVariables({owner:'B',fresh:1},number(2));gate.resolve();
   await observed;assert.equal(count,1);assert.equal(h.db.get('B').fresh,1);await h.answer();await moved;
 });
 
-test('a relative edit is also visible to the actual physical owner, without entering its neighbour',async()=>{
-  const h=await open({publishWrites:true}),moved=h.remove(4); // the new -2 is A; the old -2 was B
-  const edit=h.api.insertOrAssignVariables({first:1},number(-2));while(h.reads.length)h.reads.shift().ok();await edit;
-  const own=h.current.getCurrentMvuData();assert.equal(own.owner,'A');assert.equal(own.first,1);
-  assert.equal(h.api.getVariables(number(3)).first,undefined);
-  await h.current.replaceCurrentMvuData({...own,second:2});
+for(const id of [2,-2]){
+ const structure='remove';
+ for(const start of ['waiting','failed'])for(const finish of ['ok','snapshot-fails','lookup-fails']){
+  test('fixed binding '+[structure,id,start,finish].join('/'),async()=>{
+   const h=await open({publishWrites:true}),moved=h[structure]();
+   if(start==='failed'){h.snapshots.shift().reject(Error('initial fail'));await moved;}
+   const before=h.calls.length, path=structure==='remove'?['R','A','B','T']:['R','X','H','A','B','T'];
+   const expected=path.at(id==='latest'?-1:id);
+   const o=number(id);let invoked=0;
+   const op=h.api.updateVariablesWith(v=>{invoked++;assert.equal(v.owner,expected);return {...v,marked:true};},o);
+   const outcome=Promise.allSettled([op]);o.message_id=0;
+   assert.equal(h.reads.length,1);assert.equal(h.snapshots.length,1);assert.equal(invoked,0);
+   assert.equal(h.calls.slice(before).filter(c=>c[0]==='snapshot').length,start==='failed'?1:0);
+   if(finish==='lookup-fails')h.reads.shift().no();else h.reads.shift().ok();
+   await turn();assert.equal(invoked,0);
+   if(finish==='snapshot-fails'){h.snapshots.shift().reject(Error('failed'));}else await h.answer();
+   const [result]=await outcome;await moved;
+   assert.equal(invoked,finish==='ok'?1:0);assert.equal(result.status,finish==='ok'?'fulfilled':'rejected');
+   assert.equal(h.calls.slice(before).filter(c=>c[0]==='replaceVariables').length,finish==='ok'?1:0);
+   assert.equal(h.snapshots.length,0);
+   if(finish==='ok')assert.equal(h.db.get(expected).marked,true);
+  });
+ }
+}
+test('a second edit shares the single user retry; a failed retry needs another explicit attempt',async()=>{
+ const h=await open(),m=h.remove();h.snapshots.shift().reject(Error('first'));await m;
+ const a=h.api.insertVariables({a:1},number(1)),b=h.api.insertVariables({b:1},number(2)),both=Promise.allSettled([a,b]);
+ assert.equal(h.snapshots.length,1);while(h.reads.length)h.reads.shift().ok();h.snapshots.shift().reject(Error('second'));
+ assert.deepEqual((await both).map(r=>r.status),['rejected','rejected']);assert.equal(h.snapshots.length,0);
+ assert.equal(h.calls.filter(c=>c[0]==='replaceVariables').length,0);
+ const retry=h.api.insertVariables({again:1},number(1));assert.equal(h.snapshots.length,1);await h.answer();await retry;
+ assert.equal(h.db.get('A').again,1);
+});
+test('a move after native binds the original number rejects without calling the updater',async()=>{
+ const h=await open(),one=h.remove(1);let count=0;
+ const op=h.api.updateVariablesWith(v=>{count++;return {...v,wrong:1};},number(2)),checked=assert.rejects(op);
+ const two=h.remove(1);await h.answer();await checked;await Promise.all([one,two]);assert.equal(count,0);
+ assert.equal(h.calls.filter(x=>x[0]==='replaceVariables').length,0);
+});
+
+test('the confirmed whole edit on the other floor survives the recovery and the next read',async()=>{
+  const h=await open({publishWrites:true}),moved=h.remove(1);
+  await h.api.replaceVariables({owner:'B',forB:9},number(2));
+  const edit=h.api.insertOrAssignVariables({forA:1},number(1));
+  while(h.reads.length)h.reads.shift().ok();await turn();
+  assert.equal(h.db.get('A').forA,undefined);
+  await h.answer();await edit;await moved;
+  const owned=h.current.getCurrentMvuData(),b=h.api.getVariables(number(2));
+  assert.equal(owned.owner,'A');assert.equal(owned.forA,1);
+  assert.equal(b.owner,'B');assert.equal(b.forB,9);assert.equal(b.forA,undefined);
+  await h.api.replaceVariables({...b,second:2},number(2));
+  assert.equal(h.db.get('B').forB,9);
+});
+test('an awaited merge after unrelated removal is visible to the next ordinary whole edit',async()=>{
+  const h=await open({publishWrites:true}),moved=h.remove(4),opts=number(2);
+  const first=h.api.insertVariables({first:1},opts);await h.answer();await first;
+  await h.api.replaceVariables({...h.api.getVariables(opts),second:2},opts);await moved;
   assert.equal(h.db.get('A').first,1);assert.equal(h.db.get('A').second,2);
-  await h.answer();await moved;
 });
