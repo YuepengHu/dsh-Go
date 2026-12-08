@@ -5,11 +5,14 @@ import 'dart:typed_data';
 
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_riverpod/misc.dart' show ProviderException;
 import 'package:path_provider/path_provider.dart';
 
 import '../../state/easter_egg_state.dart';
 import '../../state/workshop_account_state.dart';
 import '../../whale_island/whale_island_client.dart';
+import '../companion_roster.dart' show currentSocialRosterOwner;
+import 'companion_social_roster.dart';
 import '../companion_float.dart' show companionPackNameProvider;
 import '../companion_state.dart' show companionNameProvider, companionPersonaProvider;
 import 'social_card_codec.dart';
@@ -41,7 +44,10 @@ class RealCompanionSocialController extends CompanionSocialController {
   late SocialStore _db;
   SignedSocialCard? _own;
   Future<void>? _opening, _syncing;
+  String? _rosterKey;
+  int get _rosterEpoch => ref.read(socialRosterChangeProvider);
   Future<void> _tail = Future.value();
+  Future<void> _hosting = Future.value();
   CompanionSocialState? _saved;
   int _revision = -1;
   (int, int, int, int)? _day;
@@ -56,6 +62,13 @@ class RealCompanionSocialController extends CompanionSocialController {
   CompanionSocialState build() {
     final listener = AppLifecycleListener(onResume: _backgroundSync);
     ref.onDispose(listener.dispose);
+    ref.listen(socialRosterChangeProvider, (_, _) {
+      // Invalidate work captured by the previous companion immediately. The
+      // hosting queue serializes this withdrawal with an earlier in-flight PUT.
+      _outing = null;
+      unawaited(_local(_applyHosting).catchError((Object _) {}));
+      unawaited(_ordered(_draftRosterIfNeeded).catchError((Object _) {}));
+    });
     scheduleMicrotask(_backgroundSync);
     return const CompanionSocialState();
   }
@@ -74,9 +87,14 @@ class RealCompanionSocialController extends CompanionSocialController {
     _checkLive();
     _db = await ref.read(socialStoreProvider.future);
     _checkLive();
+    _db.bindIdentity(_self.fishId);
+    await _reconcileRoster();
+    final epoch = _rosterEpoch;
     final wire = _db.ownWire;
     if (wire != null) {
-      _own = await _client.codec.verify(wire);
+      final verified = await _client.codec.verify(wire);
+      _checkLive(epoch);
+      _own = verified;
       if (_own!.signingKey != _self.signingKey || _own!.publicKey != _self.publicKey) {
         throw const SocialException(SocialFailure.offline);
       }
@@ -85,27 +103,45 @@ class RealCompanionSocialController extends CompanionSocialController {
     _render();
   }
 
-  void _checkLive() {
+  Future<void> _reconcileRoster() async {
+    final epoch = _rosterEpoch;
+    final key = await currentSocialRosterOwner();
+    _checkLive(epoch);
+    _rosterKey = key;
+    if (_db.reconcileRoster(key)) {
+      _own = null;
+      _outing = null;
+      _homecoming = null;
+      _visitFailure = null;
+      _render();
+    }
+  }
+
+  void _checkLive([int? epoch]) {
     if (!ref.mounted) throw const SocialException(SocialFailure.offline);
+    if (epoch != null && epoch != _rosterEpoch) throw const SocialException(SocialFailure.inviteInvalid);
   }
 
   Future<T> _ordered<T>(Future<T> Function() action) {
-    final next = _tail.then((_) async {
-      _checkLive();
-      try {
-        await _ready();
-        _checkLive();
-        return await action();
-      } on SocialException {
-        rethrow;
-      } on FormatException {
-        throw const SocialException(SocialFailure.inviteInvalid);
-      } on Exception {
-        throw const SocialException(SocialFailure.offline);
-      }
-    });
+    final next = _tail.then((_) => _local(action));
     _tail = next.then<void>((_) {}, onError: (Object _) {});
     return next;
+  }
+
+  Future<T> _local<T>(Future<T> Function() action) async {
+    _checkLive();
+    try {
+      await _ready();
+      _checkLive();
+      await _reconcileRoster();
+      return await action();
+    } on SocialException {
+      rethrow;
+    } on FormatException {
+      throw const SocialException(SocialFailure.inviteInvalid);
+    } on Exception {
+      throw const SocialException(SocialFailure.offline);
+    }
   }
 
   void _render() {
@@ -128,23 +164,46 @@ class RealCompanionSocialController extends CompanionSocialController {
       homecoming: _homecoming, visitFailure: _visitFailure);
   }
 
+  T _model<T>(Provider<T> provider) {
+    try {
+      return ref.read(provider);
+    } on ProviderException catch (error) {
+      if (error.exception is! UnimplementedError) rethrow;
+      throw const SocialException(SocialFailure.noModel);
+    } on UnimplementedError {
+      throw const SocialException(SocialFailure.noModel);
+    }
+  }
+
   SignedSocialCard _published() => _own ?? (throw const SocialException(SocialFailure.inviteInvalid));
 
   @override
-  Future<void> draftCard() => _ordered(() async {
+  Future<void> draftCard() => _ordered(_draft);
+
+  Future<void> _draftRosterIfNeeded() async {
+    if (_rosterKey != null && _db.needsRosterDraft) await _draft();
+  }
+
+  Future<void> _draft() async {
+    if (_rosterKey == null && _db.rosterGeneration > 0) throw const SocialException(SocialFailure.inviteInvalid);
+    final epoch = _rosterEpoch;
     _drafting = true;
     _render();
     try {
-      await ref.read(companionPersonaProvider.notifier).ready;
-      _checkLive();
+      await Future.wait([
+        ref.read(companionNameProvider.notifier).ready,
+        ref.read(companionPersonaProvider.notifier).ready,
+        ref.read(workshopAccountProvider.notifier).ready,
+      ]);
+      _checkLive(epoch);
       final name = ref.read(companionNameProvider) ?? await ref.read(companionPackNameProvider.future) ?? '';
-      _checkLive();
+      _checkLive(epoch);
       final alias = ref.read(workshopAccountProvider).login;
       final base = SocialCard(fishId: _self.fishId, fishName: socialPublicText(name),
           ownerAlias: socialPublicText(alias ?? ''), githubLogin: alias);
       final persona = socialPublicText(ref.read(companionPersonaProvider).custom);
-      final card = await ref.read(drafter).draft(base: base, persona: persona, variant: _db.nextDraftVariant());
-      _checkLive();
+      final card = await _model(drafter).draft(base: base, persona: persona, variant: _db.nextDraftVariant());
+      _checkLive(epoch);
       _db.saveDraft(SocialCard(fishId: base.fishId, fishName: socialPublicText(name.isEmpty ? card.fishName : name),
         ownerAlias: socialPublicText(card.ownerAlias), githubLogin: alias, publicPersona: socialPublicText(card.publicPersona),
         tags: card.tags.map(socialPublicText).toList(), greetingLine: socialPublicText(card.greetingLine)));
@@ -154,34 +213,41 @@ class RealCompanionSocialController extends CompanionSocialController {
       _drafting = false;
       _render();
     }
-  });
+  }
 
   @override
   Future<void> publishCard(SocialCard card) => _ordered(() async {
+    final epoch = _rosterEpoch;
+    final generation = _db.rosterGeneration;
+    if ((_rosterKey == null && generation > 0) || (card.localDraftGeneration ?? 0) != generation) {
+      throw const SocialException(SocialFailure.inviteInvalid);
+    }
     requirePublicText(socialCardText(card));
+    await Future.wait([ref.read(workshopAccountProvider.notifier).ready, ref.read(easterEggProvider.notifier).ready]);
+    _checkLive(epoch);
     final account = ref.read(workshopAccountProvider);
     final record = ref.read(easterEggProvider).stargazer;
     Map<String, dynamic>? island;
     if (account.credential != null && record != null && record.hasClaimedIsland &&
         account.id == record.githubId && card.githubLogin == account.login) {
       final claim = await ref.read(whaleIslandClientProvider).claim(account.credential!.token);
-      _checkLive();
+      _checkLive(epoch);
       if (claim.githubId == record.githubId && claim.workerSignature != null &&
           identical(account.credential, ref.read(workshopAccountProvider).credential)) {
         requirePublicText([claim.handle]);
         island = claim.toJson();
       }
     }
-    final stamp = max(_now.millisecondsSinceEpoch, (_own?.updatedAtMs ?? -1) + 1);
+    final stamp = max(_now.millisecondsSinceEpoch, (_db.lastPublishedAtMs ?? -1) + 1);
     final signed = await _client.codec.sign(card, _self, updatedAtMs: stamp, whaleIsland: island);
-    _checkLive();
+    _checkLive(epoch);
     final updates = <String, Uint8List>{};
     if (!state.hidden) {
       for (final peer in state.neighbors) {
         final wire = _db.neighborWire(peer.card.fishId);
         if (wire == null) continue;
         final to = await _client.codec.verify(wire);
-        _checkLive();
+        _checkLive(epoch);
         updates[peer.card.fishId] = sealSocialMail(self: _self, from: signed, to: to,
             kind: 'card', at: stamp, body: const {});
       }
@@ -194,10 +260,17 @@ class RealCompanionSocialController extends CompanionSocialController {
     await _drainOutbox();
   });
 
-  Future<void> _applyHosting() async {
+  Future<void> _applyHosting() {
+    final next = _hosting.then((_) => _writeHosting());
+    _hosting = next.catchError((Object _) {});
+    return next;
+  }
+
+  Future<void> _writeHosting() async {
+    _checkLive();
     final rev = _db.pendingHosting;
     if (rev == null) return;
-    if (state.hidden) {
+    if (state.hidden || _own == null) {
       try {
         await _client.deleteCard(_self);
       } on SocialClientException catch (e) {
@@ -212,9 +285,12 @@ class RealCompanionSocialController extends CompanionSocialController {
 
   @override
   Future<SocialInvite> createInvite() => _ordered(() async {
+    final epoch = _rosterEpoch;
     _published();
     if (state.hidden) throw const SocialException(SocialFailure.neighborGone);
     await _applyHosting();
+    _checkLive(epoch);
+    if (state.hidden) throw const SocialException(SocialFailure.neighborGone);
     final code = SocialInviteCode.create(_self);
     final until = _now.add(SocialStore.inviteLifetime);
     _db.issueInvite(code.token, until);
@@ -223,6 +299,7 @@ class RealCompanionSocialController extends CompanionSocialController {
 
   @override
   Future<SocialNeighbor> acceptInvite(String text) => _ordered(() async {
+    final epoch = _rosterEpoch;
     final code = SocialInviteCode.fromText(text);
     if (code == null) throw const SocialException(SocialFailure.inviteInvalid);
     if (code.fishId == _self.fishId) throw const SocialException(SocialFailure.ownInvite);
@@ -231,7 +308,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     if (_db.neighborWire(code.fishId) != null) throw const SocialException(SocialFailure.alreadyNeighbors);
     final from = _published();
     final to = await _client.getCard(code.fishId);
-    _checkLive();
+    _checkLive(epoch);
     if (to == null) throw const SocialException(SocialFailure.neighborGone);
     if (to.signingKey != code.signingKey || to.publicKey != code.publicKey) {
       throw const SocialException(SocialFailure.inviteInvalid);
@@ -242,7 +319,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     final id = _db.stagePair(to.card, to.json, now, frame, token: code.token);
     final pending = _db.pendingMail().firstWhere((entry) => entry.id == id);
     await _client.postMail(pending.fishId, pending.frame);
-    _checkLive();
+    _checkLive(epoch);
     _db.mailSent(id);
     _render();
     return _neighbor(code.fishId);
@@ -261,6 +338,12 @@ class RealCompanionSocialController extends CompanionSocialController {
     } on SocialException catch (e) {
       pending = e;
     }
+    // A missing local model does not delay fetching and acknowledging mail.
+    try {
+      await _draftRosterIfNeeded();
+    } on SocialException catch (e) {
+      pending ??= e;
+    }
     final first = await _drainOutbox();
     pending ??= first;
     final frames = await _client.fetchMail(_self);
@@ -275,8 +358,7 @@ class RealCompanionSocialController extends CompanionSocialController {
         continue;
       }
       _checkLive();
-      await _receive(mail);
-      ack.add(item.id);
+      if (await _receive(mail)) ack.add(item.id);
     }
     _render();
     await _client.ackMail(_self, ack);
@@ -291,14 +373,16 @@ class RealCompanionSocialController extends CompanionSocialController {
 
   Future<SocialException?> _drainOutbox() async {
     SocialException? first;
+    final delayed = <String>{};
     for (final item in _db.pendingMail()) {
       _checkLive();
-      if (_db.isBlocked(item.fishId)) continue;
+      if (delayed.contains(item.fishId) || !_db.hasPendingMail(item.id)) continue;
       try {
         await _client.postMail(item.fishId, item.frame);
         _checkLive();
         _db.mailSent(item.id);
       } on SocialException catch (e) {
+        delayed.add(item.fishId);
         first ??= e;
       }
     }
@@ -306,20 +390,25 @@ class RealCompanionSocialController extends CompanionSocialController {
     return first;
   }
 
-  Future<void> _receive(SocialMail mail) async {
+  Future<bool> _receive(SocialMail mail) async {
     final from = mail.from;
     final id = from.card.fishId;
     final self = _own;
-    if (self == null || id == _self.fishId || _db.isBlocked(id)) return;
+    if (id == _self.fishId || _db.isBlocked(id)) return true;
     if (mail.kind == 'pair') {
+      // Old invitations are revoked on a character switch.
+      if (self == null) return true;
       final reply = sealSocialMail(self: _self, from: self, to: from, kind: 'pair_ok',
           at: _now.millisecondsSinceEpoch, body: const {});
       _db.redeemInvite(mail.body['token']! as String, from.card, from.json, _now, reply);
-      return;
+      return true;
     }
-    if (_db.neighborWire(id) == null) return;
+    if (_db.neighborWire(id) == null) return true;
     _db.updateNeighbor(from.card, from.json);
-    if (mail.kind != 'postcard') return;
+    if (mail.kind != 'postcard') return true;
+    // Leave this frame on the relay during a change of host. The next
+    // confirmed host card supplies the local journal's host projection.
+    if (self == null) return false;
     final body = mail.body;
     final lines = body['transcript']! as List;
     _db.receivePostcard(VisitPostcard(id: body['id']! as String, kind: PostcardKind.received,
@@ -328,6 +417,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       hostGift: body['hostGift']! as String, transcript: [
         for (final line in lines) VisitLine(VisitSpeaker.values.byName(line['speaker'] as String), line['text'] as String),
       ]));
+    return true;
   }
 
   @override
@@ -335,6 +425,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       _ordered(() => _depart(fishId, gift, note));
 
   Future<void> _depart(String fishId, VisitGift gift, String? note) async {
+    final epoch = _rosterEpoch;
     _render();
     if (_outing != null) throw const SocialException(SocialFailure.outingUnderway);
     final peer = _neighbor(fishId);
@@ -343,18 +434,15 @@ class RealCompanionSocialController extends CompanionSocialController {
     if (note != null) requirePublicText([note]);
     final from = _published();
     final hosted = await _client.getCard(fishId);
-    _checkLive();
+    _checkLive(epoch);
     if (hosted == null) throw const SocialException(SocialFailure.neighborGone);
     _db.updateNeighbor(hosted.card, hosted.json);
-    final cached = await _client.codec.verify(_db.neighborWire(fishId));
-    _checkLive();
+    final wire = _db.neighborWire(fishId);
+    if (wire == null) throw const SocialException(SocialFailure.neighborGone);
+    final cached = await _client.codec.verify(wire);
+    _checkLive(epoch);
     _render();
-    final VisitRunner visitor;
-    try {
-      visitor = ref.read(runner);
-    } on UnimplementedError {
-      throw const SocialException(SocialFailure.noModel);
-    }
+    final visitor = _model(runner);
     final trip = SocialOuting(neighbor: _neighbor(fishId), gift: gift, startedAt: _now);
     _outing = trip;
     _homecoming = null;
@@ -408,13 +496,15 @@ class RealCompanionSocialController extends CompanionSocialController {
       VisitPace.weekly => 7, VisitPace.custom => pace.customDays,
     };
     if (days < 1) return;
-    final last = _db.lastVisitAt;
+    final last = _db.autoVisitAnchor(_now);
     // Compare civil dates without counting 23/25-hour DST days as partial days.
     DateTime date(DateTime t) { final d = t.toLocal(); return DateTime.utc(d.year, d.month, d.day); }
     if (last != null && date(_now).difference(date(last)).inDays < days) return;
     final peers = state.neighbors.where((p) => pace.perNeighborDailyCap == null ||
         p.visitsToday < pace.perNeighborDailyCap!).toList()
-      ..sort((a,b) => (a.lastVisitAt ?? a.pairedAt).compareTo(b.lastVisitAt ?? b.pairedAt));
+      ..sort((a,b) => a.lastVisitAt == null
+          ? (b.lastVisitAt == null ? a.pairedAt.compareTo(b.pairedAt) : -1)
+          : b.lastVisitAt == null ? 1 : a.lastVisitAt!.compareTo(b.lastVisitAt!));
     for (final peer in peers) {
       try {
         await _depart(peer.card.fishId, VisitGift.values[Random.secure().nextInt(VisitGift.values.length)], null);
@@ -449,17 +539,17 @@ class RealCompanionSocialController extends CompanionSocialController {
   });
 
   @override
-  Future<void> setSharePulse(bool on) => _ordered(() async { _db.setSharePulse(on); _render(); });
+  Future<void> setSharePulse(bool on) => _local(() async { _db.setSharePulse(on); _render(); });
 
   @override
-  Future<void> setHidden(bool on) => _ordered(() async {
+  Future<void> setHidden(bool on) => _local(() async {
     _db.setHidden(on);
     _render();
     await _applyHosting();
   });
 
   @override
-  Future<void> removeNeighbor(String fishId, {bool block = false}) => _ordered(() async {
+  Future<void> removeNeighbor(String fishId, {bool block = false}) => _local(() async {
     _db.removeNeighbor(fishId, block: block);
     if (_outing?.neighbor.card.fishId == fishId) _outing = null;
     _render();

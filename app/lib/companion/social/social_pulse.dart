@@ -26,7 +26,10 @@ Stream<OceanPulse?> watchSocialPulse(Ref ref, {required bool enabled}) {
     final epoch = ++generation;
     timer?.cancel();
     bool current() => active && listening && foreground() && epoch == generation;
-    if (!current()) return;
+    if (!current()) {
+      if (active && listening && !foreground()) output.add(null);
+      return;
+    }
     var delay = const Duration(minutes: 3);
     try {
       final db = await store;

@@ -735,9 +735,12 @@ const _nameKey = 'companion_name';
 
 /// The name the person gave her; null for the pack's own.
 class CompanionNameSetting extends Notifier<String?> {
+  Future<void>? _loading;
+  Future<void> get ready => _loading ?? Future<void>.value();
+
   @override
   String? build() {
-    unawaited(_load());
+    _loading = _load();
     return null;
   }
 

@@ -15,9 +15,24 @@ const _identityPrefix = 'companion_identity_v1:';
 
 /// Whose name and persona the settings hold right now.
 const _ownerKey = 'companion_identity_owner';
+const _handoffKey = 'companion_identity_handoff_v1';
 
 /// One handoff at a time: a second switch waits for the first to finish.
 Future<bool> _queue = Future.value(false);
+
+/// Read a settled durable owner, including on restart after a handoff.
+Future<String?> currentSocialRosterOwner() async {
+  await _queue;
+  final prefs = await SharedPreferences.getInstance();
+  final owner = prefs.getString(_ownerKey);
+  if (owner == null) return null;
+  final handoff = prefs.getString(_handoffKey);
+  // A legacy installation has only the owner key. After an interrupted
+  // handoff the active pack's arrival completes or supersedes the intent.
+  if (handoff == null) return jsonEncode([0, owner]);
+  final entry = jsonDecode(handoff);
+  return entry is List && entry.length == 2 && entry[1] == owner ? handoff : null;
+}
 
 /// Makes the name and persona settings [key]'s: whoever they belonged to
 /// keeps hers for when she's back, and [key] gets what she had (none yet:

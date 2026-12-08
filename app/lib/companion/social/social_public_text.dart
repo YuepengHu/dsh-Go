@@ -5,7 +5,7 @@ import 'social_types.dart';
 final _email = RegExp(r'[\w.+%-]+@[\w.-]+\.[a-zA-Z]{2,}');
 final _phone = RegExp(r'(?<![\dA-Za-z])(?:\+?[1-9][\d ().-]{5,}\d)(?![\dA-Za-z])');
 final _file = RegExp(
-  r'''(?:file://[^\s"'<>]+|(?:^|(?<=[\s(:=「，。]))(?:[A-Za-z]:[\\/]|\\\\|~?/|\.\.?/)[^\s<>"'，。]+|/(?:Users|home|storage|data|sdcard|private|var|tmp|root|mnt)/[^\s"'<>，。]+)''',
+  r'''(?:file://[^\s"'<>]+|(?<![A-Za-z0-9_.:~/\\])(?:[A-Za-z]:[\\/]|\\\\|~?/|\.\.?/)[^\s<>"'，。]+|/(?:Users|home|storage|data|sdcard|private|var|tmp|root|mnt)/[^\s"'<>，。]+)''',
 );
 
 String socialPublicText(String text) => redactPaths(redactDiagnostics(text)
