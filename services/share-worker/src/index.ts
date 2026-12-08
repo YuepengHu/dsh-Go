@@ -34,6 +34,9 @@ import { beta, isBetaPath } from './beta';
 export { BetaGuard } from './beta-guard';
 import { accessMode, download, isDownloadPath } from './download';
 export { StatsSalt } from './stats';
+import { fishMailbox } from './blind-mailbox';
+export { BlindMailbox } from './blind-mailbox';
+export { FishMailQuota } from './fish-mail-quota';
 import { usage } from './usage';
 import { usageV4 } from './usage-v4';
 import { githubStars } from './github';
@@ -58,6 +61,7 @@ async function route(request: Request, env: Env, ctx: Ctx): Promise<Response> {
 
   if (isWorkshopPath(path)) return workshop(request, env, ctx);
   if (path.startsWith('/api/')) {
+    if (path.startsWith('/api/fish/v1/')) return fishMailbox(request, env);
     if (path === '/api/usage/v1') return usage(request, env);
     if (path === '/api/usage/v4') return usageV4(request, env);
     if (path === '/api/github/stars') return githubStars(request, env, ctx);
