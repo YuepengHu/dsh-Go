@@ -112,7 +112,8 @@ function page(mixed = false) {
   }
   function finishExternal(){assert.equal(loads.length,1);loads.shift()();}
   function parkRow(id){w.document.body.appendChild(w.document.getElementById('chat').children[id]);}
-  return {pending,journal,draw,answer,cache,initial,reject,redraw:id=>w.renderOneMessage(id),finishExternal,parkRow};
+  function nestRow(from,to){const rows=w.document.getElementById('chat').children;rows[to].appendChild(rows[from]);}
+  return {pending,journal,draw,answer,cache,initial,reject,redraw:id=>w.renderOneMessage(id),finishExternal,parkRow,nestRow};
 }
 
 test('a newly drawn sibling waits for its selected data and starts once',async()=>{
@@ -225,4 +226,12 @@ test('a sibling parked before an earlier external tag finishes cannot hold the q
   assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['slow','H'],['last','T']]);
   p.answer('A',2);await tick();
   assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['slow','H'],['last','T']]);
+});
+
+test('a whole row nested under another host row has retired from the transcript',async()=>{
+  const p=page(true);await p.initial();p.draw('B','retired','first','last');await tick();
+  p.nestRow(1,2);p.draw('A',null,'first','last');await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['last','T']]);
+  p.answer('A',2);await tick();
+  assert.deepEqual(JSON.parse(JSON.stringify(p.journal)),[['first','H'],['last','T']]);
 });
