@@ -14,7 +14,7 @@ void main() {
         'café/thé',
         'e\u0301/a',
         'お茶/水',
-        for (final separator in ['；', '？', '！', '、', ' ']) '热茶/冷茶${separator}晴天/雨天',
+        for (final separator in ['；', '？', '！', '、', ' ']) '热茶/冷茶$separator晴天/雨天',
         'tea/coffee',
         '2026/12/09',
         'https://example.org/a',
