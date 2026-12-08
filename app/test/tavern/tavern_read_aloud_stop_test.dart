@@ -16,6 +16,14 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../support/test_fonts.dart';
 
 class _Speech extends ReadAloudController {
+  final toggled = <String>[];
+
+  @override
+  Future<void> toggle(String messageId, String markdown, {void Function(Object error)? onError}) async {
+    toggled.add(messageId);
+    playing(state.id == messageId ? null : messageId);
+  }
+
   @override
   ReadAloudState build() => const ReadAloudState();
 
@@ -33,7 +41,9 @@ class _Speech extends ReadAloudController {
 }
 
 class _Display extends PreviewTavern {
-  final gate = Completer<void>();
+  _Display() : super(tick: Duration.zero);
+
+  final gates = <Completer<void>>[];
   final called = <String?>[];
   bool hold = false;
 
@@ -49,6 +59,8 @@ class _Display extends PreviewTavern {
   }) async {
     if (hold) {
       called.add(nodeId);
+      final gate = Completer<void>();
+      gates.add(gate);
       await gate.future;
     }
     return super.displayText(
@@ -68,10 +80,31 @@ enum _Choice {
   finishBeforeTap('a displayed stop action does not restart a line that finished'),
   changeBeforeTap('a displayed stop action leaves a different playing line alone'),
   begin('starting an idle tavern line still requests its current display text'),
-  dismiss('dismissing the tavern read-aloud menu keeps the current line playing');
+  dismiss('dismissing the tavern read-aloud menu keeps the current line playing'),
+  samePending('stopping a line cancels its second start waiting for display text'),
+  otherPending('stopping a line preserves a different start waiting for display text');
 
   const _Choice(this.description);
   final String description;
+}
+
+Finder get _action => find.byKey(const ValueKey('tavern-menu-readAloud'));
+
+Future<void> _openMenu(WidgetTester tester, String text, {required bool stop}) async {
+  final line = find.textContaining(text, findRichText: true).last;
+  unawaited(Scrollable.ensureVisible(tester.element(line), alignment: 0.5));
+  await tester.pumpAndSettle();
+  await tester.longPress(line);
+  await tester.pumpAndSettle();
+  expect(
+    find.descendant(of: _action, matching: find.byIcon(stop ? AppIcons.stop : AppIcons.readAloud)),
+    findsOneWidget,
+  );
+}
+
+Future<void> _select(WidgetTester tester) async {
+  await tester.tap(_action);
+  await tester.pumpAndSettle();
 }
 
 void main() {
@@ -79,8 +112,14 @@ void main() {
     testWidgets(choice.description, (tester) async {
       SharedPreferences.setMockInitialValues({'tavern.layout': 'bubble'});
       final tavern = _Display();
-      final chat = (await tester.runAsync(() => tavern.createChat('sample-innkeeper')))!;
-      final message = (await tester.runAsync(() => tavern.path(chat)))!.first;
+      final twoStarts = choice == _Choice.samePending || choice == _Choice.otherPending;
+      final chat = (await tester.runAsync(() async {
+        final id = await tavern.createChat('sample-innkeeper');
+        if (twoStarts) await tavern.send(id, '外面怎么了？').drain<void>();
+        return id;
+      }))!;
+      final path = (await tester.runAsync(() => tavern.path(chat)))!;
+      final message = path.first;
       final readId = 'tavern:${message.nodeId}';
       const otherId = 'tavern:a-different-physical-message';
       final container = ProviderContainer(overrides: [
@@ -88,7 +127,7 @@ void main() {
         readAloudProvider.overrideWith(_Speech.new),
       ]);
       final speech = container.read(readAloudProvider.notifier) as _Speech;
-      if (choice != _Choice.begin) speech.playing(readId);
+      if (!twoStarts && choice != _Choice.begin) speech.playing(readId);
       tester.view.physicalSize = const Size(390, 844) * 2;
       tester.view.devicePixelRatio = 2;
       addTearDown(tester.view.reset);
@@ -104,15 +143,38 @@ void main() {
           ),
         ));
         await tester.pumpAndSettle();
-        final messageText = find.textContaining('冷雨', findRichText: true).last;
-        await tester.longPress(messageText);
-        await tester.pumpAndSettle();
-        final row = find.byKey(const ValueKey('tavern-menu-readAloud'));
-        final wasReading = choice != _Choice.begin;
-        expect(
-          find.descendant(of: row, matching: find.byIcon(wasReading ? AppIcons.stop : AppIcons.readAloud)),
-          findsOneWidget,
-        );
+        if (twoStarts) {
+          final same = choice == _Choice.samePending;
+          final second = same ? message : path.last;
+          final secondId = 'tavern:${second.nodeId}';
+          expect(message.nodeId, isNot(path.last.nodeId));
+
+          await _openMenu(tester, '冷雨', stop: false);
+          tavern.hold = true;
+          await _select(tester);
+          expect(tavern.called, [message.nodeId]);
+          await _openMenu(tester, same ? '冷雨' : '地下室', stop: false);
+          tavern.gates.first.complete();
+          await tester.pumpAndSettle();
+          expect(speech.toggled, [readId]);
+          expect(container.read(readAloudProvider).id, readId);
+
+          // The sheet still offers Start because it was opened before A began playing.
+          await _select(tester);
+          expect(tavern.called, [message.nodeId, second.nodeId]);
+          await _openMenu(tester, '冷雨', stop: true);
+          await _select(tester);
+          expect(tavern.called, [message.nodeId, second.nodeId]);
+          expect(container.read(readAloudProvider).id, isNull);
+
+          tavern.gates.last.complete();
+          await tester.pumpAndSettle();
+          expect(speech.toggled, same ? [readId] : [readId, secondId]);
+          expect(container.read(readAloudProvider).id, same ? isNull : secondId);
+          return;
+        }
+
+        await _openMenu(tester, '冷雨', stop: choice != _Choice.begin);
         if (choice == _Choice.finishBeforeTap) speech.playing(null);
         if (choice == _Choice.changeBeforeTap) speech.playing(otherId);
         await tester.pump();
@@ -120,10 +182,10 @@ void main() {
         if (choice == _Choice.dismiss) {
           await tester.binding.handlePopRoute();
         } else {
-          await tester.tap(row);
+          await tester.tap(_action);
         }
         await tester.pumpAndSettle();
-        expect(tavern.gate.isCompleted, isFalse);
+        expect(tavern.gates.every((gate) => !gate.isCompleted), isTrue);
         expect(tavern.called, choice == _Choice.begin ? [message.nodeId] : isEmpty);
         final expected = switch (choice) {
           _Choice.changeBeforeTap => otherId,
@@ -136,7 +198,9 @@ void main() {
         // boundary without contacting a speech backend.
         await tester.pumpWidget(const SizedBox.shrink());
         await tester.pump();
-        tavern.gate.complete();
+        for (final gate in tavern.gates) {
+          if (!gate.isCompleted) gate.complete();
+        }
         await tester.pump();
         container.dispose();
       }
