@@ -26,7 +26,7 @@ const _js = r'''
     res=r;
     presetDelivered(was,r.preset);
     if(card&&r.characterData&&r.characterData.data)card=r.characterData.data;
-    if(r.regex)regexes=regexBuckets(r.regex);
+    if(r.regex)regexes=regexBuckets(r.regex,r.preset);
     if((r.presetLibrary||{}).version!==before)storedPresets={};
   }
   function chatIdNow(){return ctx&&ctx.chatId||SillyTavern.getCurrentChatId()||null;}
@@ -246,8 +246,9 @@ const _js = r'''
     if(rule.source!=='preset')out.scope=rule.source;
     return out;
   }
-  function regexBuckets(view){
-    var b={global:[],preset:[],character:[],chat:[]};
+  function regexBuckets(view,preset){
+    // The preset revision belongs to this list, including while a change listener runs.
+    var b={global:[],preset:[],character:[],chat:[],presetVersion:(preset&&preset.version)||null};
     (view.rules||[]).forEach(function(r){if(b[r.source])b[r.source].push(helperRegex(r));});
     return b;
   }
@@ -275,8 +276,9 @@ const _js = r'''
     if(type==='preset')return {kind:'preset',preset:{kind:'current'}};
     throw new TypeError('type is global, character or preset');
   }
-  function writeRegexes(target,list){
+  function writeRegexes(target,list,expectedVersion){
     return call('readTavernRegexesForWrite',{target:target}).then(function(s){
+      if(expectedVersion!==undefined&&s.version!==expectedVersion)throw refused('revisionConflict','The preset changed while its regexes were being updated.');
       var byId={};s.items.forEach(function(i){if(i.raw&&i.raw.id!=null)byId[i.raw.id]=i;});
       return call('replaceTavernRegexes',{target:target,expectedVersion:s.version,items:list.map(function(h){
         var old=byId[h.id];return {engineId:old?old.engineId:undefined,raw:rawRegex(h,old&&old.raw)};
@@ -306,8 +308,12 @@ const _js = r'''
   });}
   function updateTavernRegexesWith(updater,o){return attempt(function(){
     var type=(o&&(o.type||o.scope))||'global';
-    var now=getTavernRegexes({type:type});
-    return Promise.resolve(updater(now)).then(function(n){n=n===undefined?now:n;return replaceTavernRegexes(n,o).then(function(){return n;});});
+    var now=getTavernRegexes({type:type}),version=type==='preset'&&regexes.presetVersion;
+    return Promise.resolve(updater(now)).then(function(n){
+      n=n===undefined?now:n;
+      var write=type==='preset'?writeRegexes(regexTarget(type),[].concat(n||[]),version):replaceTavernRegexes(n,{type:type});
+      return write.then(function(){return n;});
+    });
   });}
   share('replaceTavernRegexes',watched(replaceTavernRegexes));share('updateTavernRegexesWith',watched(updateTavernRegexesWith));
 
