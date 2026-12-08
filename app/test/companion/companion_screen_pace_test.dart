@@ -455,6 +455,10 @@ void main() {
       ('quoted value after an example', '举例，页面显示“加载完成”，发送按钮现在可以点击了。', true),
       ('reported speech explicitly ends', '她说，“稍等，状态刚变化”，保存按钮现在可以点击了。', false),
       ('a quoted condition has no force outside the notice', '提示写着“如果失败，稍后再试”，保存按钮现在可以点击了。', false),
+      ('a confirmation questions the claim', '保存按钮现在可以点击了，是不是？', true),
+      ('an alternative questions the claim', '保存按钮现在可以点击了，还是得先登录？', true),
+      ('an independent question follows the claim', '保存按钮现在可以点击了，图片呢？', false),
+      ('escaped quotes inside reported speech', r'她说："提示里写着\"稍后，保存按钮现在可以点击了，再等\"就好。"', true),
       ('question about a named control', '发送按钮现在可以点击了？', true),
     ])
       (description, sentence, sentence.replaceFirst('可以', '不可以'), repeats),
