@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'social_generation.dart';
 import 'social_models.dart';
+import 'visit_gift_ideas.dart';
 
 /// The initiating phone writes both parts. Each call starts with an empty history.
 class DiplomaticRunner implements VisitRunner {
@@ -27,10 +28,17 @@ class DiplomaticRunner implements VisitRunner {
       VisitGift.shell => 'a softly glowing shell',
       VisitGift.none => 'empty-handed; the visitor brings no gift',
     };
-    final local = _data({
+    final local = {
       'guest': _card(guest),
       'giftDirection': direction,
       if (note != null && note.trim().isNotEmpty) 'note': socialInput(note),
+    };
+    final scene = _data({
+      ...local,
+      if (gift == VisitGift.none)
+        'possibleReturnGiftNames': visitGiftIdeas(gift, english: english)
+      else
+        'possibleGuestGiftNames': visitGiftIdeas(gift, english: english),
     });
     final peer = _card(host);
     final system = '$_houseRules\n$languageRule';
@@ -40,10 +48,11 @@ class DiplomaticRunner implements VisitRunner {
           system: '''$system
 Write one visit as 1–4 pairs of spoken lines. Guest knocks first; host answers that particular remark.
 Let the next pair pick up an object or sound from the previous one. Stop when they have something to take home.
+The possible names are optional inspiration; choose a different name if it suits these fish better.
 Name the chosen gift and a small return gift (draw it from the host's card). An empty-handed guest brings nothing.
 Each turn is one short spoken line, at most 120 characters. No speaker labels, stage directions or line breaks.
 Return only {"rounds":[{"guest":"…","host":"…"}]}.''',
-          input: '$local\n${_envelope({'host': peer})}',
+          input: '$scene\n${_envelope({'host': peer})}',
           maxTokens: 1800,
         ),
       );
@@ -71,7 +80,7 @@ On the postcard left for the host's owner: 2–3 sentences about a moment at the
 Let the two notes notice different things. Use ordinary sentence endings, one complete sentence per array item.
 Extract short gift names from the visit; guestGift is "" when the visitor came empty-handed.
 Return only {"reportForGuestOwner":["…","…","…"],"reportForHostOwner":["…","…"],"guestGift":"…","hostGift":"…"}.''',
-          input: '$local\n${_envelope({'host': peer, 'rounds': exchanges})}',
+          input: '${_data(local)}\n${_envelope({'host': peer, 'rounds': exchanges})}',
           maxTokens: 1000,
         ),
       );
