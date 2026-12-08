@@ -11,6 +11,7 @@ void main() {
     final h = await generationFixture(allowModel: false);
     h.bridge.attachHost(ScriptHost());
     await h.engine.setSettings({
+      'macroEngine': null, // ScriptFixture initially selects modern explicitly.
       'globalRegexScripts': [_rule('/{{getvar::code}}/g', 'Y', extra: {'substituteRegex': 2})],
     });
     final character = await h.card('Decimal display');
