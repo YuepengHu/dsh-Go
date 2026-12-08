@@ -3,10 +3,12 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'package:dsh_app/companion/social/diplomatic_runner.dart' show visitText;
 import 'package:dsh_app/companion/social/social_generation.dart';
 import 'package:dsh_app/companion/social/social_models.dart';
 
 Future<({VisitOutcome whole, VisitOutcome turns})> compareVisitWriting({
+  required VisitGift gift,
   required Future<VisitOutcome> Function(SocialModel) visit,
   required SocialModel ask,
   required void Function(String) phase,
@@ -52,21 +54,14 @@ Future<({VisitOutcome whole, VisitOutcome turns})> compareVisitWriting({
       final parsed = result['rounds'];
       if (parsed is! List || parsed.length != 1) throw const FormatException('Expected one pair');
       final pair = parsed.single;
-      if (pair is! Map || pair['guest'] is! String || pair['host'] is! String) {
-        throw const FormatException('Expected guest and host text');
-      }
-      if (turn == 1) {
-        for (final key in ['guestGift', 'hostGift']) {
-          final name = result[key];
-          if (name is! String || (key == 'hostGift' && name.trim().isEmpty)) {
-            throw const FormatException('Expected gift names with the first pair');
-          }
-          gifts[key] = socialClip(socialOutput(name).trim(), 40);
-        }
-      }
+      if (pair is! Map) throw const FormatException('Expected guest and host text');
       rounds.add({
-        for (final speaker in ['guest', 'host']) speaker: socialClip(socialOutput(pair[speaker] as String).trim(), 120),
+        for (final speaker in ['guest', 'host']) speaker: visitText(pair[speaker], 120),
       });
+      if (turn == 1) {
+        gifts['guestGift'] = gift == VisitGift.none ? '' : visitText(result['guestGift'], 40);
+        gifts['hostGift'] = visitText(result['hostGift'], 40);
+      }
     }
     return jsonEncode({...gifts, 'rounds': rounds});
   });

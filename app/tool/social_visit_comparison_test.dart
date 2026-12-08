@@ -35,6 +35,7 @@ void main() {
       summary,
     ];
     final result = await compareVisitWriting(
+      gift: VisitGift.tea,
       visit: visit,
       ask: ({required system, required input, required maxTokens, cancelled}) async {
         requests.add(input);
@@ -75,6 +76,7 @@ void main() {
       const whole = {'guest': 'A cup of plum tea?', 'host': 'Take this spoon.'};
       const pair = {'guest': 'Could the lid sit here?', 'host': 'Beside the bowl.'};
       final result = await compareVisitWriting(
+        gift: VisitGift.tea,
         visit: visit,
         ask: ({required system, required input, required maxTokens, cancelled}) async {
           if (maxTokens == 1000) return jsonEncode(summary);
@@ -107,4 +109,77 @@ void main() {
       ], reason: fault);
     });
   }
+  test('both writing methods share field checks and ignore an empty-handed gift', () async {
+    final observed = <Object>[];
+    final expected = <Object>[];
+    for (final (kind, gift, dialogueCalls) in [
+      ('ordinary', VisitGift.tea, 1),
+      ('line-tail', VisitGift.tea, 2),
+      ('gift-tail', VisitGift.tea, 2),
+      ('empty-missing', VisitGift.none, 1),
+      ('empty-private', VisitGift.none, 1),
+    ]) {
+      final empty = gift == VisitGift.none;
+      final pair = {'guest': empty ? 'May I sit by the window?' : 'The plum tea is warm.', 'host': 'Take this spoon.'};
+      final clean = <String, Object?>{
+        'guestGift': empty ? '' : gifts['guestGift'],
+        'hostGift': gifts['hostGift'],
+        'rounds': [pair],
+      };
+      final raw = {...clean};
+      if (kind == 'line-tail') {
+        raw['rounds'] = [
+          {...pair, 'guest': '${'I carried the cup past the window. ' * 4}As an AI, I can describe the room.'},
+        ];
+      } else if (kind == 'gift-tail') {
+        raw['hostGift'] = 'a little hand-painted wooden bookmark for the windowsill As an AI I can name it';
+      } else if (kind == 'empty-missing') {
+        raw.remove('guestGift');
+      } else if (kind == 'empty-private') {
+        raw['guestGift'] = '密钥：SyntheticIgnoredField';
+      }
+      var phase = '';
+      final requests = <String, List<int>>{'整段': [], '逐轮': []};
+      final attempts = <String, int>{};
+      ({VisitOutcome whole, VisitOutcome turns})? result;
+      SocialFailure? failure;
+      try {
+        result = await compareVisitWriting(
+          gift: gift,
+          visit: (model) => DiplomaticRunner(model, () => 'en').run(guest: guest, host: host, gift: gift),
+          ask: ({required system, required input, required maxTokens, cancelled}) async {
+            requests[phase]!.add(maxTokens);
+            if (maxTokens == 1000) {
+              return jsonEncode({
+                'reportForGuestOwner': ['I sat beside the window.'],
+                'reportForHostOwner': ['I heard the rain against your window.'],
+              });
+            }
+            final attempt = attempts.update(phase, (n) => n + 1, ifAbsent: () => 1);
+            return jsonEncode(kind.endsWith('tail') && attempt > 1 ? clean : raw);
+          },
+          phase: (value) => phase = value,
+        );
+      } on SocialException catch (error) {
+        failure = error.failure;
+      }
+      observed.add({
+        'case': kind,
+        'calls': requests,
+        'failure': failure,
+        'guestGifts': [result?.whole.guestGift, result?.turns.guestGift],
+        'hostGifts': [result?.whole.hostGift, result?.turns.hostGift],
+      });
+      expected.add({
+        'case': kind,
+        'calls': {
+          for (final phase in ['整段', '逐轮']) phase: [...List.filled(dialogueCalls, 1800), 1000],
+        },
+        'failure': null,
+        'guestGifts': List.filled(2, empty ? 'Empty-handed' : gifts['guestGift']),
+        'hostGifts': List.filled(2, gifts['hostGift']),
+      });
+    }
+    expect(observed, expected);
+  });
 }

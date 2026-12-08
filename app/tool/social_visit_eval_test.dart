@@ -148,14 +148,20 @@ void main() {
                 '${draft.tags.join(' · ')}\n${draft.greetingLine}',
           );
           phase = '串门';
+          final gift = VisitGift.values.byName(row['gift'] as String);
           Future<VisitOutcome> run(SocialModel model) => DiplomaticRunner(model, () => locale).run(
             guest: draft,
             host: _card(row['host'] as Map<String, dynamic>),
-            gift: VisitGift.values.byName(row['gift'] as String),
+            gift: gift,
             note: row['note'] as String?,
           );
           if (compare) {
-            final pair = await compareVisitWriting(visit: run, ask: measured, phase: (name) => phase = name);
+            final pair = await compareVisitWriting(
+              gift: gift,
+              visit: run,
+              ask: measured,
+              phase: (name) => phase = name,
+            );
             final samples = [(name: '整段', visit: pair.whole), (name: '逐轮', visit: pair.turns)]
               ..shuffle(Random.secure());
             for (final (label, sample) in [('A', samples.first), ('B', samples.last)]) {
