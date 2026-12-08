@@ -29,7 +29,7 @@ function identity() {
     const payload = { ...unsigned, ...extra };
     return { ...payload, signature: sign(null, Buffer.from(canonicalJson(payload)), privateKey).toString('base64url') };
   };
-  return { id, path, signed, card: cardWith(), cardWith };
+  return { id, path, signed, card: cardWith(), cardWith, signText: (s: string) => sign(null, Buffer.from(s), privateKey).toString('base64url') };
 }
 
 class Storage extends SqliteDoStorage {
@@ -184,6 +184,32 @@ describe('fish cards and blind mail', () => {
     }
     await expectError(await call(fish.signed('PUT', 'card', Uint8Array.of(34, 0xc3, 0x28, 34))), 400, 'bad_request');
     await expectError(await call(fish.signed('PUT', 'card', '"'.padEnd(7 * 8192 + 3, 'x'))), 413, 'too_large');
+  });
+
+  it('publishes and reads deeply nested signed values within the canonical card budget', async () => {
+    const { fish, call } = setup();
+    const { signature: _discard, ...fields } = fish.card;
+    // The signed bytes are constructed from literal JSON fragments independently of canonicalJson.
+    const make = (extension: string, signature?: string) => {
+      const parts = Object.fromEntries(Object.entries(fields).map(([k, v]) => [k, JSON.stringify(v)]));
+      parts.extension = extension;
+      if (signature) parts.signature = JSON.stringify(signature);
+      return '{' + Object.keys(parts).sort().map(k => JSON.stringify(k) + ':' + parts[k]).join(',') + '}';
+    };
+    const arrays = '['.repeat(3800) + 'null' + ']'.repeat(3800);
+    const mixed = '[{"A":'.repeat(520) + 'true' + ',"z":0}]'.repeat(520);
+    for (const nested of [arrays, mixed]) {
+      const signature = fish.signText(make(nested));
+      const canonical = make(nested, signature);
+      expect(Buffer.byteLength(canonical)).toBeLessThanOrEqual(8192);
+      // Each mixed object arrives with z before A.
+      const wireValue = nested === mixed ? '[{"z":0,"A":'.repeat(520) + 'true' + '}]'.repeat(520) : nested;
+      const result = await call(fish.signed('PUT', 'card', make(wireValue, signature)));
+      expect(result.status).toBe(204);
+      expect(await (await call(new Request(ORIGIN + fish.path('card')))).text()).toBe(canonical);
+    }
+    const invalid = make('['.repeat(3800) + '0.5' + ']'.repeat(3800), fish.signText('invalid value'));
+    await expectError(await call(fish.signed('PUT', 'card', invalid)), 400, 'bad_request');
   });
 
   it('rejects missing or stale proof before requesting any PUT body bytes', async () => {
