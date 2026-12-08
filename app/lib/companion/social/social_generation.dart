@@ -135,8 +135,8 @@ String socialClip(String text, int limit) {
 
 Map<String, dynamic> socialJson(String text) {
   final trimmed = text.trim();
-  final fenced = RegExp(r'^```(?:json)?\s*\n([\s\S]*?)\n```$', caseSensitive: false).firstMatch(trimmed);
-  final value = jsonDecode(fenced?.group(1) ?? trimmed);
+  final fenced = RegExp(r'^```(?:json)?\s*\n([\s\S]*?)\n[ \t]*```$', caseSensitive: false).firstMatch(trimmed);
+  final value = jsonDecode(fenced?.group(1)?.trim() ?? trimmed);
   if (value is! Map<String, dynamic>) throw const FormatException('Expected an object');
   return value;
 }
