@@ -43,7 +43,9 @@ function setup(height = 720) {
   const extent = () => chat.children.reduce((sum, e) => sum + (e.dataset.node === 'history' ? 4000 : rowHeight), 0);
   let rowHeight = 48;
   const w = {
-    innerHeight: height, scrollY: 4000 - height, setTimeout, clearTimeout,
+    innerHeight: height, _y: 4000 - height, setTimeout, clearTimeout,
+    get scrollY() { return this._y = Math.max(0, Math.min(this._y, extent() - this.innerHeight)); },
+    set scrollY(value) { this._y = value; },
     document: {
       body: {get scrollHeight() { return extent(); }},
       getElementById(id) { return id === 'chat' ? chat : null; },
@@ -114,7 +116,10 @@ for (const clearFirst of [false, true]) {
     p.fire('scroll');
     const y = p.w.scrollY;
     p.resize(720);
-    if (clearFirst) p.w.dsh.stream('', null);
+    if (clearFirst) {
+      p.w.dsh.stream('', null);
+      assert.equal(p.w.scrollY, y - 8); // Removing the draft clamps past the new end.
+    }
     p.commit();
     assert.equal(p.w.scrollY, y);
     assert.equal(p.gap(), 40);
@@ -178,6 +183,33 @@ test('a later resize retains an explicit return to the bottom after a silent siz
   p.fire('scroll');
   p.resize(350);
   assert.equal(p.gap(), 0);
+});
+
+for (const action of ['chunk', 'commit']) {
+  test('a layout change can precede its resize event and the next ' + action, () => {
+    const p = setup(410);
+    p.w.scrollY -= 350;
+    p.fire('scroll');
+    const y = p.w.scrollY;
+    p.resize(720, false);
+    if (action === 'chunk') p.w.dsh.stream('speaker', '<p>Short reply continues</p>');
+    else p.commit();
+    p.fire('resize');
+    assert.equal(p.w.scrollY, y);
+  });
+}
+
+test('a reader can move after the draft is removed and before its committed row arrives', () => {
+  const p = setup(410);
+  p.w.scrollY -= 350;
+  p.fire('scroll');
+  p.resize(720);
+  p.w.dsh.stream('', null);
+  p.w.scrollY -= 23;
+  p.fire('scroll');
+  const y = p.w.scrollY;
+  p.commit();
+  assert.equal(p.w.scrollY, y);
 });
 
 test('width-only or visual-only changes and a closed reply do not steer the viewport', () => {
