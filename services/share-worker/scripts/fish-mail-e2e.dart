@@ -2,6 +2,8 @@
 //   dart pub get
 //   dart --packages=.dart_tool/package_config.json ../../services/share-worker/scripts/fish-mail-e2e.dart [origin]
 // Retry an incomplete cleanup with the same command and --cleanup <recovery.json>.
+// Cleanup checks current state; let earlier unconfirmed writes finish before
+// relying on that snapshot to discard the recovery credentials.
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -222,6 +224,7 @@ class _Mailbox {
   final Uri origin;
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
   int lastTime = 0;
+  int unconfirmedWrites = 0;
 
   Future<dynamic> request(
     String method,
@@ -231,6 +234,10 @@ class _Mailbox {
     List<int> body = const [],
     int expected = 204,
   }) async {
+    final createsData =
+        (method == 'PUT' && action == 'card') ||
+        (method == 'POST' && action == 'mail');
+    if (createsData) unconfirmedWrites++;
     final uri = origin.resolve('/api/fish/v1/$fishId/$action');
     final req = await client.openUrl(method, uri);
     req.followRedirects = false;
@@ -258,6 +265,7 @@ class _Mailbox {
       req.add(body);
     }
     final res = await req.close().timeout(const Duration(seconds: 20));
+    if (createsData && res.statusCode == 204) unconfirmedWrites--;
     final text = await res
         .transform(utf8.decoder)
         .join()
@@ -412,6 +420,12 @@ Future<void> _finishCleanup(
     identities.map((identity) => api.cleanup(identity.id, identity.signing)),
   );
   final failures = results.expand((result) => result).toList();
+  if (api.unconfirmedWrites != 0) {
+    failures.add(
+      'a business write did not return 204. It may complete after this cleanup. '
+      'Keep the recovery file until that write has finished.',
+    );
+  }
   if (failures.isEmpty) {
     try {
       await recovery.delete();
@@ -440,7 +454,7 @@ Future<void> main(List<String> args) async {
       api.client.close(force: true);
     }
     if (exitCode == 0) {
-      stdout.writeln('ok - 原身份的邮箱已清空，名片均返回 404，恢复文件已删除');
+      stdout.writeln('ok - 原身份当前可见的邮箱已清空，名片均返回 404，恢复文件已删除');
     }
     return;
   }

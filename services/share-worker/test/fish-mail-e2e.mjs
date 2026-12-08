@@ -176,6 +176,8 @@ async function exercise(t, failure) {
       'cleanup must attempt both created identities');
   assert.equal(new Set(state.requests.filter(r => r.method === 'GET' && r.action === 'mail').map(r => r.fishId)).size, 2,
       'cleanup must inspect both temporary inboxes');
+  assert.equal((await state.recoveryFiles()).length, failure === 'lost-put-response' ? 1 : 0,
+      'only unconfirmed business writes keep credentials after successful cleanup');
   return result;
 }
 
