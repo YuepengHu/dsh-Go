@@ -8,6 +8,7 @@ import 'dart:async';
 import 'package:dsh_tavern/dsh_tavern.dart';
 import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderObject, RenderSliverMultiBoxAdaptor;
 import 'package:flutter/scheduler.dart' show SchedulerBinding;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -585,6 +586,16 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
   String? _jumpTarget;
   final _jumpKey = GlobalKey();
 
+  // The native transcript's laid-out children, including its small cache beyond the viewport.
+  RenderSliverMultiBoxAdaptor? _transcriptSliver(RenderObject? root) {
+    if (root is RenderSliverMultiBoxAdaptor) return root;
+    RenderSliverMultiBoxAdaptor? found;
+    root?.visitChildren((child) {
+      found ??= _transcriptSliver(child);
+    });
+    return found;
+  }
+
   /// Goes to [nodeId] in the story, already on the current path: loads back
   /// a page at a time until it is in the transcript, then scrolls back until
   /// it is built and brings it to the middle. Gives up quietly after a while.
@@ -599,6 +610,8 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     }
     if (!mounted || !loaded()) return;
     setState(() => _jumpTarget = nodeId);
+    RenderSliverMultiBoxAdaptor? sliver;
+    double? newer, older;
     for (var i = 0; i < 60; i++) {
       await WidgetsBinding.instance.endOfFrame;
       if (!mounted) return;
@@ -608,12 +621,39 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
       }
       if (!_transcript.hasClients) continue;
       final position = _transcript.position;
-      if (position.pixels >= position.maxScrollExtent) {
-        // At the top of what is loaded: the row is built by now or never.
+      sliver = sliver?.attached == true ? sliver : _transcriptSliver(position.context.storageContext.findRenderObject());
+      final list = sliver;
+      if (list == null) continue;
+      final first = list.firstChild;
+      final last = list.lastChild;
+      final keys = _lastRows;
+      if (first == null || last == null || keys == null) continue;
+      final chronological = keys.indexOf(nodeId);
+      if (chronological < 0) continue;
+      final target = keys.length - 1 - chronological; // This list is reversed.
+      final pixels = position.pixels;
+      final double edge;
+      if (target < list.indexOf(first)) {
+        older = pixels;
+        edge = newer ?? position.minScrollExtent;
+      } else if (target > list.indexOf(last)) {
+        newer = pixels;
+        edge = older ?? position.maxScrollExtent;
+      } else {
+        continue;
+      }
+      // Give a neighbouring row the usual short nudge before narrowing a long interval.
+      final delta = edge - pixels;
+      final step = position.viewportDimension * 0.8;
+      final next = i == 0
+          ? pixels + delta.clamp(-step, step)
+          : delta.abs() <= position.viewportDimension ? edge : (edge + pixels) / 2;
+      final offset = next.clamp(position.minScrollExtent, position.maxScrollExtent);
+      if (offset == pixels) {
         if (i > 2) break;
         continue;
       }
-      _transcript.jumpTo((position.pixels + position.viewportDimension * 0.8).clamp(0, position.maxScrollExtent));
+      _transcript.jumpTo(offset);
     }
     // The mark fades after a moment.
     await Future<void>.delayed(const Duration(milliseconds: 1600));
