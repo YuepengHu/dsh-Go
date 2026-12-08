@@ -4,6 +4,7 @@
 // Retry an incomplete cleanup with the same command and --cleanup <recovery.json>.
 // Cleanup checks current state; let earlier unconfirmed writes finish before
 // relying on that snapshot to discard the recovery credentials.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -264,12 +265,23 @@ class _Mailbox {
           : ContentType.json;
       req.add(body);
     }
-    final res = await req.close().timeout(const Duration(seconds: 20));
+    HttpClientResponse res;
+    try {
+      res = await req.close().timeout(const Duration(seconds: 20));
+    } on TimeoutException catch (error, stack) {
+      req.abort(error, stack);
+      rethrow;
+    }
     if (createsData && res.statusCode == 204) unconfirmedWrites--;
-    final text = await res
-        .transform(utf8.decoder)
-        .join()
-        .timeout(const Duration(seconds: 20));
+    final output = StringBuffer();
+    final subscription = res.transform(utf8.decoder).listen(output.write);
+    try {
+      await subscription.asFuture<void>().timeout(const Duration(seconds: 20));
+    } finally {
+      // The response is already available, so request.abort no longer applies.
+      await subscription.cancel();
+    }
+    final text = output.toString();
     _check(
       res.statusCode == expected,
       '$method $action expected $expected, got ${res.statusCode}',

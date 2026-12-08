@@ -18,6 +18,8 @@ async function fixture(t, failure) {
   const cards = new Map(), mail = new Map(), requests = [];
   const temporary = await mkdtemp(join(tmpdir(), 'dsh-fish-test-'));
   const savedBeforePut = [];
+  const late = {}, timers = [];
+  let lateSocket, lateReply;
   async function recoveryFiles() {
     const paths = [];
     for (const entry of await readdir(temporary, { withFileTypes: true })) {
@@ -29,6 +31,14 @@ async function fixture(t, failure) {
     return paths;
   }
   let injected = false, pendingCommit;
+  function holdResponse(response, reply) {
+    injected = true;
+    late.startedAt = performance.now();
+    lateSocket = response.socket;
+    lateSocket.once('close', () => { late.closedAt = performance.now(); });
+    response.on('error', error => { late.responseError = error.code; });
+    lateReply = reply;
+  }
   const server = createServer(async (request, response) => {
     const path = new URL(request.url, 'http://localhost').pathname;
     const match = /^\/api\/fish\/v1\/([a-f0-9]{20})\/(card|mail|mail\/ack)$/.exec(path);
@@ -89,6 +99,10 @@ async function fixture(t, failure) {
           return;
         }
         commit();
+        if (failure === 'late-headers' && !injected) {
+          holdResponse(response, () => reply(204));
+          return;
+        }
         if (failure === 'lost-put-response' && !injected) {
           injected = true;
           response.destroy();
@@ -104,11 +118,30 @@ async function fixture(t, failure) {
         cards.delete(fishId);
         reply(204);
       } else {
+        if (failure === 'late-body' && !injected && cards.has(fishId)) {
+          const card = JSON.stringify(cards.get(fishId));
+          holdResponse(response, () => response.end(card.slice(1)));
+          response.writeHead(200, { 'Content-Type': 'application/json' });
+          response.write('{');
+          // A mid-body chunk must not reset the original 20-second total budget.
+          timers.push(setTimeout(() => response.write(' '), 10000));
+          return;
+        }
         reply(cards.has(fishId) ? 200 : 404, cards.get(fishId) ?? { error: 'not_found' });
       }
       return;
     }
 
+    if (lateReply && late.cleanupAt === undefined && method === 'GET' && action === 'mail') {
+      late.cleanupAt = performance.now();
+      // Keep cleanup active while the old response attempts to complete.
+      timers.push(setTimeout(() => {
+        late.replyAt = performance.now();
+        late.closedBeforeReply = lateSocket.destroyed;
+        lateReply();
+      }, 500));
+      await new Promise(resolve => timers.push(setTimeout(resolve, 2000)));
+    }
     const frames = mail.get(fishId) ?? [];
     if (method === 'POST' && action === 'mail') {
       if (failure === 'late-mail' && !injected) {
@@ -136,6 +169,7 @@ async function fixture(t, failure) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + server.address().port;
   t.after(async () => {
+    for (const timer of timers) clearTimeout(timer);
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));
     await rm(temporary, { recursive: true, force: true });
@@ -144,7 +178,9 @@ async function fixture(t, failure) {
     let stdout = '', stderr = '';
     const child = spawn(process.env.TEST_DART ?? 'dart', ['--packages=' + packages, script, ...args], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      signal: AbortSignal.timeout(30000),
+      // These two cases exercise the real production 20-second timeout, plus
+      // Dart startup and the cleanup observation window. Other cases keep 30s.
+      signal: AbortSignal.timeout(failure?.startsWith('late-') ? 45000 : 30000),
       env: { ...process.env, TMPDIR: temporary, TMP: temporary, TEMP: temporary },
     });
     child.stdout.on('data', data => { stdout += data; });
@@ -156,7 +192,7 @@ async function fixture(t, failure) {
     return { code, stdout, stderr };
   }
   return {
-    cards, mail, requests, temporary, origin, savedBeforePut, recoveryFiles, run,
+    cards, mail, requests, temporary, origin, savedBeforePut, recoveryFiles, run, late,
     get injected() { return injected; },
     commitPending() { assert(pendingCommit); pendingCommit(); pendingCommit = undefined; },
     restore() { failure = null; },
@@ -189,6 +225,27 @@ test('cleans delivered mail when the business-stage inbox read fails', async t =
   const result = await exercise(t, 'read-after-send');
   assert.match(result.stderr, /GET mail expected 200, got 503/);
 });
+
+for (const phase of ['headers', 'body']) {
+  test(`cancels timed-out response ${phase} before a late reply and completes cleanup`, async t => {
+    const state = await fixture(t, 'late-' + phase);
+    const result = await state.run();
+    assert(state.injected, result.stderr);
+    assert.notEqual(result.code, 0);
+    assert.match(result.stderr, /TimeoutException/);
+    const elapsed = state.late.cleanupAt - state.late.startedAt;
+    assert(elapsed >= 19000 && elapsed < 23000, `retain the 20-second total budget: ${elapsed}ms`);
+    assert.equal(state.late.closedBeforeReply, true, 'the timed-out TCP connection must close during cleanup');
+    assert(state.late.closedAt <= state.late.replyAt, 'close before the deliberately late response');
+    assert.equal(state.cards.size, 0, 'cleanup must still remove the accepted card');
+    assert.equal(state.frameCount(), 0);
+    assert.equal(new Set(state.requests.filter(request => request.method === 'DELETE')
+      .map(request => request.fishId)).size, 2, 'cancel only the expired request, leaving both cleanup paths usable');
+    t.diagnostic(JSON.stringify({ phase, cleanupMs: Math.round(elapsed),
+      connectionClosedMs: Math.round(state.late.closedAt - state.late.startedAt),
+      lateReplyMs: Math.round(state.late.replyAt - state.late.startedAt) }));
+  });
+}
 
 for (const failure of ['late-put', 'late-mail']) {
   test(`retains original credentials when ${failure} commits after the first cleanup`, async t => {
