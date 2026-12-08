@@ -13,7 +13,7 @@ export class FishMailQuota {
 
   constructor(private readonly state: DurableObjectState) {}
 
-  private window(): { live: Delivery[]; now: number } {
+  private window(): { live: Delivery[]; now: number; pruned: boolean } {
     const deliveries = this.state.storage.kv.get<Delivery[]>('deliveries') ?? [];
     // Stored order is admission order. Older objects may contain raw clock
     // readings from before a correction; never age a later admission first.
@@ -23,20 +23,21 @@ export class FishMailQuota {
       last = d.at;
     }
     const now = Math.max(this.now(), last);
-    return { live: deliveries.filter(d => d.at > now - HOUR), now };
+    const live = deliveries.filter(d => d.at > now - HOUR);
+    return { live, now, pruned: live.length < deliveries.length };
   }
 
   // The Worker calls this only after accepting a non-empty, bounded frame.
   async fetch(request: Request): Promise<Response> {
     const bytes = Number(await request.text());
-    const { live, now } = this.window();
-    if (live.length >= MAX_POSTS || live.reduce((sum, d) => sum + d.bytes, bytes) > MAX_BYTES) {
-      return json(429, { error: 'rate_limited' });
+    const { live, now, pruned } = this.window();
+    const allowed = live.length < MAX_POSTS && live.reduce((sum, d) => sum + d.bytes, bytes) <= MAX_BYTES;
+    if (allowed) live.push({ at: now, bytes });
+    if (allowed || pruned) {
+      this.state.storage.kv.put('deliveries', live);
+      if (pruned || live.length === 1) await this.state.storage.setAlarm(live[0]!.at + HOUR);
     }
-    live.push({ at: now, bytes });
-    this.state.storage.kv.put('deliveries', live);
-    if (live.length === 1) await this.state.storage.setAlarm(now + HOUR);
-    return new Response(null, { status: 204 });
+    return allowed ? new Response(null, { status: 204 }) : json(429, { error: 'rate_limited' });
   }
 
   async alarm(): Promise<void> {
