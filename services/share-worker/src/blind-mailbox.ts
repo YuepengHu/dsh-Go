@@ -105,6 +105,7 @@ export class BlindMailbox {
   now = () => Date.now();
   private initialized = false;
   private frameBytes?: number;
+  private scheduledAlarm?: number;
 
   constructor(private readonly state: DurableObjectState) {}
 
@@ -158,16 +159,22 @@ export class BlindMailbox {
       'SELECT MIN(deadline) AS next FROM (SELECT MIN(at) + ? AS deadline FROM frames UNION ALL SELECT MIN(until) FROM seen)', WEEK,
     ).one();
     if (next !== null) {
-      await this.state.storage.setAlarm(next);
+      if (next !== this.scheduledAlarm) {
+        await this.state.storage.setAlarm(next);
+        this.scheduledAlarm = next;
+      }
     } else if (this.state.storage.kv.get('card') === undefined) {
       // Dropping individual rows leaves billable SQLite metadata behind.
       this.initialized = false;
       this.frameBytes = undefined;
+      this.scheduledAlarm = undefined;
       await this.state.storage.deleteAll();
     }
   }
 
   async alarm(): Promise<void> {
+    // Delivery consumes the persisted alarm, even if the clock moved backward.
+    this.scheduledAlarm = undefined;
     this.schema();
     this.transaction(() => this.expire(this.now()));
     await this.schedule();
