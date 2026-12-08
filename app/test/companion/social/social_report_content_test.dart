@@ -33,13 +33,24 @@ Matcher _failure(SocialFailure failure) => throwsA(isA<SocialException>().having
 void main() {
   for (final field in [_home, _postcard]) {
     test('$field cannot count a sentence with only punctuation, space or invisible text', () async {
-      for (final empty in ['\u200b。', '“！”', '「\u200d　」。', '\u3164.', '……！', '‼。']) {
+      for (final empty in ['\u200b。', '“！”', '「\u200d　」。', '\u3164.', '\u2800。', '……！', '‼。']) {
         await expectLater(_visit(field, empty), _failure(SocialFailure.noModel));
       }
     });
 
     test('$field accepts quoted words, numbers and emoji without changing the dialogue pause', () async {
-      for (final sentence in ['「风来了！」', '“Oui!”', '“ريح!”', '３。', '👨‍👩‍👧‍👦。', '#️⃣。', '‼️。']) {
+      for (final sentence in [
+        '「风来了！」',
+        '“Oui!”',
+        '“ريح!”',
+        '３。',
+        '👨‍👩‍👧‍👦。',
+        '#️⃣。',
+        '‼️。',
+        '\u2801。',
+        '\u280b。',
+        '\u2801\u2800\u280b。',
+      ]) {
         final result = await _visit(field, sentence);
         final report = field == _home ? result.reportForGuestOwner : result.reportForHostOwner;
         expect(report, endsWith(sentence));
