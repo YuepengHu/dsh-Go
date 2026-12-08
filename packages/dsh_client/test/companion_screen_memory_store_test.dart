@@ -785,6 +785,64 @@ void main() {
     expect(store.requests().singleWhere((row) => row['id'] == next)['raw_usage'], usage);
   });
 
+  for (final variant in ['no originals', 'pending', 'empty damaged index', 'pending damaged index', 'invalid receipt']) {
+    test('usage recovery after a damaged write only holds chat for an earlier original ($variant)', () {
+      final older = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+          inputTokens: 4, outputTokens: 3)!;
+      store.markRequestUncertain(older);
+      const usage = {'terminal': 'complete', 'input_tokens': 4};
+      expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: older, provider: 'local',
+          model: 'model', usage: usage, observedSentAtMs: now), isTrue);
+      final pendingOriginal = variant.startsWith('pending');
+      final path = '${store.databasePath}.screen-usage.sqlite';
+      if (variant != 'no originals') {
+        deferScreen('screen::earlier');
+        final side = sqlite3.open(path);
+        if (variant == 'empty damaged index') side.execute('DELETE FROM shown_screen_lines');
+        if (variant == 'invalid receipt') side.execute("UPDATE shown_screen_lines SET checksum='invalid'");
+        side.close();
+      }
+      if (variant.endsWith('damaged index')) {
+        const index = 'sqlite_autoindex_shown_screen_lines_1';
+        damageUsagePage(path, index);
+        final probe = sqlite3.open(path, mode: OpenMode.readOnly);
+        try {
+          expect(probe.select('SELECT source_id FROM shown_screen_lines NOT INDEXED'), hasLength(pendingOriginal ? 1 : 0));
+          expect(() => probe.select('SELECT source_id FROM shown_screen_lines INDEXED BY $index WHERE archive_id=?',
+              [store.archiveId]), throwsA(isA<SqliteException>()
+              .having((e) => e.resultCode, 'damaged original index', SqlError.SQLITE_CORRUPT)));
+        } finally {
+          probe.close();
+        }
+      }
+      final next = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
+          inputTokens: 4, outputTokens: 3)!;
+      store.markRequestSent(next);
+      database.execute('CREATE TABLE storage_pressure(data BLOB)');
+      database.execute('CREATE TEMP TRIGGER full_usage BEFORE UPDATE OF raw_usage ON memory_requests '
+          'WHEN NEW.raw_usage IS NOT NULL BEGIN INSERT INTO storage_pressure VALUES(zeroblob(1048576)); END');
+      final pages = database.select('PRAGMA page_count').single.values.single as int;
+      database.execute('PRAGMA max_page_count=${pages + 16}');
+      damageUsagePage(path, 'receipts');
+      expect(store.deferScreenUsage(archiveId: store.archiveId, requestId: next, provider: 'local',
+          model: 'model', usage: usage), isFalse);
+      expect(store.requests().singleWhere((row) => row['id'] == older)['sent_at_ms'], isNull);
+      void submit() => say('user::next', '继续聊吧。', role: 'user');
+      if (pendingOriginal) {
+        expect(submit, throwsA(isA<SqliteException>()
+            .having((error) => error.resultCode, 'earlier original waits for usage', SqlError.SQLITE_FULL)));
+      } else {
+        submit();
+      }
+      database.execute('DROP TRIGGER full_usage');
+      if (pendingOriginal) submit();
+      store.close();
+      open();
+      expect(store.messages().map((row) => row['id']), [if (pendingOriginal) 'screen::earlier', 'user::next']);
+      expect(store.requests().singleWhere((row) => row['id'] == older)['sent_at_ms'], now);
+    });
+  }
+
   test('a hot shown write can retire a broken index after readable usage is replayed', () {
     final id = store.reserveRequest(category: 'chat', provider: 'local', model: 'model',
         inputTokens: 4, outputTokens: 3)!;
@@ -1727,15 +1785,43 @@ void main() {
     });
   }
 
+  test('a superseded source must not raise the timestamp of a surviving Host reply', () {
+    final old = say('user::old', '旧问题', role: 'user');
+    final current = say('user::live', '现在呢？', role: 'user');
+    store.editMessage(id: 'user::old', expectedSourceRev: 1, text: '改过的问题');
+    final rev = store.archive['control_revision']! as int;
+    void reply(MemoryRow question, String id, int time) {
+      expect(store.deferConfirmedHostReply(source: question, requestId: id, controlRevision: rev,
+        text: id, saidAt: DateTime.fromMillisecondsSinceEpoch(time, isUtc: true)), isTrue);
+    }
+    reply(old, 'superseded', now + 1000);
+    reply(current, 'earlier', now - 1000);
+    deferScreen('screen::later');
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    store.close();
+    final side = sqlite3.open(path);
+    for (final trigger in side.select("SELECT name FROM sqlite_schema WHERE type='trigger'")) {
+      side.execute('DROP TRIGGER ${trigger['name']}');
+    }
+    side.execute('DROP TABLE original_receipt_order');
+    final index = side.select("PRAGMA index_list('shown_screen_lines')").single['name'] as String;
+    side.close();
+    damageUsagePage(path, index);
+    open();
+    expect(store.messages().map((row) => row['id']), [
+      'user::old', 'user::live', 'reply:user::live:earlier', 'screen::later',
+    ]);
+  });
+
   for (final order in ['one legacy table', 'recorded across tables', 'unknown across tables',
-      'only invalid rows in the unreadable table']) {
+      'legacy with equal timestamps', 'only invalid rows in the unreadable table']) {
     test('an unreadable archive index preserves recoverable receipt order: $order', () {
       final question = say('user::before', '船到哪里了？', role: 'user');
       final archive = store.archiveId;
       final control = store.archive['control_revision']! as int;
       final path = '${store.databasePath}.screen-usage.sqlite';
       final invalidScreens = order == 'only invalid rows in the unreadable table';
-      final waiting = order == 'unknown across tables' || invalidScreens;
+      final tied = order == 'legacy with equal timestamps';
       final request = invalidScreens
           ? store.reserveRequest(category: 'chat', provider: 'local', model: 'model', inputTokens: 3, outputTokens: 3)!
           : null;
@@ -1743,13 +1829,15 @@ void main() {
       deferScreen('screen::first');
       if (order != 'one legacy table') {
         expect(store.deferConfirmedHostReply(source: question, requestId: 'host', controlRevision: control,
-            text: '船在码头。', saidAt: DateTime.fromMillisecondsSinceEpoch(now - 1, isUtc: true)), isTrue);
+            text: '船在码头。', saidAt: DateTime.fromMillisecondsSinceEpoch(tied ? now : now - 1, isUtc: true)), isTrue);
       }
       if (request != null) {
         expect(store.deferCompletedChatReply(source: question, requestId: request, controlRevision: control,
             text: '灯还亮着。', saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true), provider: 'local',
             model: 'model', usage: {'terminal': 'complete'}), isTrue);
       }
+      // Wall time can move backward between two inserts in the same table.
+      if (order == 'unknown across tables') now -= 2;
       deferScreen('screen::last');
       store.close();
       final journal = sqlite3.open(path);
@@ -1778,14 +1866,15 @@ void main() {
       open();
       final expected = [
         'user::before',
-        if (!waiting) ...[
+        if (order == 'unknown across tables' || invalidScreens) 'reply:user::before:host',
+        if (invalidScreens) 'reply:user::before:$request' else ...[
           'screen::first',
           if (order == 'recorded across tables') 'reply:user::before:host',
           'screen::last',
         ],
+        if (tied) 'reply:user::before:host',
       ];
       expect(store.messages().map((row) => row['id']), expected);
-      if (waiting) expect(File(path).existsSync(), isTrue);
       store.close();
       open();
       expect(store.messages().map((row) => row['id']), expected);
