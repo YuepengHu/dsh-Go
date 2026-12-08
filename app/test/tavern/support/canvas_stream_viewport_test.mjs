@@ -313,3 +313,33 @@ for (const movement of ['clamp only', 'read earlier', 'return to bottom']) {
     else assert.equal(p.w.scrollY, movement === 'clamp only' ? reading : clamped - 23);
   });
 }
+
+for (const movement of ['layout only', 'read earlier', 'return to bottom']) {
+  for (const rebounds of [false, true]) {
+    test('a second clamp before commit: ' + movement + ', viewport rebounds = ' + rebounds, () => {
+      const p = setup(410);
+      p.w.scrollY -= 350;
+      p.fire('scroll');
+      const reading = p.w.scrollY;
+      p.resize(720);
+      p.w.dsh.stream('', null);
+      assert.equal(p.w.scrollY, 3280);
+      p.resize(740); // Only resize is delivered for the new clamp.
+      assert.equal(p.w.scrollY, 3260);
+      if (rebounds) p.resize(720);
+      const clamped = p.w.scrollY;
+      if (movement !== 'layout only') {
+        p.w.scrollY -= 23;
+        p.fire('scroll');
+        if (movement === 'return to bottom') {
+          p.w.scrollY += p.gap();
+          p.fire('scroll');
+        }
+      }
+      p.commit();
+      if (movement === 'return to bottom') assert.equal(p.gap(), 0);
+      else assert.equal(p.w.scrollY, movement === 'layout only' ? reading : clamped - 23);
+      assert.equal(p.listeners(), 0);
+    });
+  }
+}
