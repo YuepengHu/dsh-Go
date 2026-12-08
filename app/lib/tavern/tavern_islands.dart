@@ -65,12 +65,20 @@ final _eventAttribute = RegExp(r'^on[a-z]+$');
 bool _islandUsesZod(String html, String scripts) {
   if (_wantsZod.hasMatch(scripts)) return true;
   final encoded = html.contains('&') && _encodedIslandHandler.hasMatch(html);
-  if (!encoded && !_islandZ.allMatches(scripts).any((m) => _needsFactory(scripts, m))) return false;
+  final inScripts = scripts.contains('z') && _islandNames.allMatches(scripts).any((m) => _needsFactory(scripts, m));
+  if (!inScripts && !encoded && !(html.contains('z') && _unquotedZHandler.hasMatch(html))) return false;
 
-  var used = false, owned = false;
+  var used = false, owned = false, literalKey = false, indirectGlobal = false;
   void inspect(String code) {
-    for (final name in _islandZ.allMatches(code)) {
-      if (_needsFactory(code, name)) {
+    if (_indirectGlobal.hasMatch(code)) indirectGlobal = true;
+    final parts = _islandZ.allMatches(code);
+    final ambiguous = (code.contains('`') || code.contains('/')) &&
+        parts.any((m) => m[0] == '`' || m[0] == '/');
+    final mentions = ambiguous ? _islandNames.allMatches(code) : parts;
+    for (final name in mentions) {
+      if (name[1] == null) {
+        if (name[0] == "'z'" || name[0] == '"z"' || name[0] == '`z`') literalKey = true;
+      } else if (_needsFactory(code, name)) {
         used = true;
       } else {
         owned = true;
@@ -92,14 +100,23 @@ bool _islandUsesZod(String html, String scripts) {
       }
     }
   }
-  return used && !owned;
+  return used && !owned && !(literalKey && indirectGlobal);
 }
 
 // An optional member of an explicit global can be a test for an absent library.
 // A call on the parenthesized result still needs the factory to exist.
 bool _needsFactory(String code, Match name) {
+  if (name[1] == null) return false;
   final call = _schemaCall.matchAsPrefix(code, name.end);
-  return call != null && (name[0] == 'z' || call[1]!.isNotEmpty || _optionalFactory.matchAsPrefix(code, name.end) == null);
+  if (call == null) return false;
+  if (name[1] == 'z' || _optionalFactory.matchAsPrefix(code, name.end) == null) return true;
+  // A helper invoked with an optional value can provide its own fallback.
+  // Count only parentheses opened as groups around the actual global.
+  final after = call[2]!.isNotEmpty ? call[2] : _requiredResult.matchAsPrefix(code, call.end)?[1];
+  if (after == null) return false;
+  final before = _leadingGroups.firstMatch(code.substring(0, name.start));
+  return before != null &&
+      _parens.allMatches(before[1]!).length >= _parens.allMatches(call[1]!).length + _parens.allMatches(after).length;
 }
 
 /// The page's code: its script elements and its inline handlers (onclick=…).
@@ -120,18 +137,33 @@ final _wantsZod = RegExp(
 // Extend the old hints only for calls to common factories from the bundled Zod.
 const _schemaFactory = r'(?:any|array|bigint|boolean|date|discriminatedUnion|enum|intersection|literal|map|never|null|number|object|record|set|string|tuple|undefined|union|unknown)';
 final _schemaCall = RegExp(
-  r'\s*\)*\s*(?:\??\.\s*'
+  r'\s*((?:\)\s*)*)(?:\??\.\s*'
   '$_schemaFactory|'
   r'''(?:\?\.\s*)?\[\s*["']'''
   '$_schemaFactory'
-  r'''["']\s*\])\s*(\)*)\s*\(''',
+  r'''["']\s*\])\s*((?:\)\s*)*)\(''',
 );
-final _optionalFactory = RegExp(r'\s*\)*\s*\?\.');
-// A separate mention can declare, initialize, or test for the page's own z.
+final _optionalFactory = RegExp(r'\s*(?:\)\s*)*\?\.');
+// A literal key matters when the page looks up a global by name. Plain
+// strings and comments are not bindings. A possible RegExp or interpolated
+// template uses the conservative scan to avoid hiding an actual declaration.
+const _islandNamePattern =
+    r'''(?<![\p{ID_Continue}$.\u200C\u200D])((?:window|globalThis|self)\s*(?:\?\.\s*z(?![\p{ID_Continue}$\u200C\u200D\\])|(?:\?\.\s*)?\[\s*(?:"z"|'z')\s*\])|z(?![\p{ID_Continue}$\u200C\u200D\\]|\s*:))''';
+final _islandNames = RegExp(_islandNamePattern, unicode: true);
 final _islandZ = RegExp(
-  r'''(?<![\p{ID_Continue}$.\u200C\u200D])(?:(?:window|globalThis|self)\s*(?:\?\.\s*z(?![\p{ID_Continue}$\u200C\u200D\\])|(?:\?\.\s*)?\[\s*(?:"z"|'z')\s*\])|z(?![\p{ID_Continue}$\u200C\u200D\\]|\s*:))''',
+  r'''//[^\r\n]*|/\*[\s\S]*?(?:\*/|$)|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|'''
+  r'''/|`(?:\\[\s\S]|[^`\\$]|\$(?!\{))*`|`|'''
+  '$_islandNamePattern',
   unicode: true,
 );
+final _indirectGlobal = RegExp(
+  r'\b(?:window|globalThis|self)\s*(?:(?:\?\.\s*)?\[\s*[A-Za-z_$]|[,)]|\.\s*hasOwnProperty\s*\()|'
+  r'\bin\s+(?:window|globalThis|self)\b|=\s*(?:window|globalThis|self)\s*(?:[,;)\r\n]|$)',
+);
+final _unquotedZHandler = RegExp(r'''\son[a-z]+\s*=\s*(?!["'])[^\s>]*z''', caseSensitive: false);
+final _requiredResult = RegExp(r'\s*\)\s*((?:\)\s*)+)(?:\.\s*[A-Za-z_$]|\[|\()');
+final _leadingGroups = RegExp(r'(?:^|[=(:,;!?{\[]|(?<![\w$.])return\b)\s*((?:\(\s*)+)$');
+final _parens = RegExp(r'[()]');
 final _wantsYaml = RegExp('\\bYAML\\b|$_module');
 
 /// A page's colours as CSS variables (`--dsh-<name>`), and the scheme its form
