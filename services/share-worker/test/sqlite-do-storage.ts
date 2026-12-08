@@ -11,7 +11,7 @@ export class SqliteDoStorage {
     exec: <T extends Record<string, SqlStorageValue>>(query: string, ...bindings: SqlStorageValue[]) => {
       const stmt = this.db.prepare(query);
       const trimmed = query.trimStart().toUpperCase();
-      const rows = trimmed.startsWith('SELECT')
+      const rows = trimmed.startsWith('SELECT') || trimmed.includes(' RETURNING ')
         ? (stmt.all(...bindings) as T[])
         : (stmt.run(...bindings), [] as T[]);
       let index = 0;

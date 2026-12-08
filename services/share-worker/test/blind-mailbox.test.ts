@@ -45,7 +45,10 @@ class Storage extends SqliteDoStorage {
     delete: (k: string) => this.db.prepare('DELETE FROM kv WHERE k=?').run(k),
   };
   async setAlarm(at: number) { this.alarm = at; }
-  async deleteAll() { this.db.exec('DELETE FROM kv'); }
+  async deleteAll() {
+    this.db.exec('DELETE FROM kv; DROP TABLE IF EXISTS frames; DROP TABLE IF EXISTS seen');
+    this.alarm = null;
+  }
 }
 
 function namespace<T extends BlindMailbox | FishMailQuota>(Type: new(s: DurableObjectState) => T) {
@@ -214,6 +217,76 @@ describe('fish cards and blind mail', () => {
     vi.setSystemTime(START + 2 * WEEK);
     await box.object.alarm();
     expect((await (await get()).json()).frames).toEqual([]);
+  });
+
+  it('backfills an existing queue across restart, late expiry, repeated acks and a storage rollback', async () => {
+    const { fish, boxes, post, call, get } = setup();
+    const bytes = new Uint8Array(8192);
+    // Build an old-format data set with live and soon-to-expire rows, no cached total.
+    await post(bytes);
+    vi.setSystemTime(START + 60_000);
+    for (let i = 0; i < 7; i++) await post(bytes);
+    const { storage } = boxes.entry(fish.id);
+    boxes.restart(fish.id);
+    await expectError(await post(Uint8Array.of(1)), 413, 'mailbox_full');
+    vi.setSystemTime(START + WEEK);
+    await boxes.entry(fish.id).object.alarm();
+    const { frames } = await (await get()).json();
+    expect(frames).toHaveLength(7);
+    const ack = () => call(fish.signed('POST', 'mail/ack', JSON.stringify({ ids: [frames[0].id, frames[0].id] })));
+    // Fail the SQL commit after applying the mutation: its tentative total must roll back too.
+    const transaction = storage.transactionSync.bind(storage);
+    vi.spyOn(storage, 'transactionSync').mockImplementationOnce(apply => transaction(() => {
+      apply();
+      throw new Error('storage failure');
+    }));
+    expect((await ack()).status).toBe(503);
+    expect((await ack()).status).toBe(204);
+    vi.setSystemTime(START + WEEK + 1);
+    expect((await ack()).status).toBe(204);
+    expect((await post(bytes)).status).toBe(204);
+    expect((await post(bytes)).status).toBe(204);
+    await expectError(await post(Uint8Array.of(1)), 413, 'mailbox_full');
+  });
+
+  it('recounts prior-version inserts and deletes after a rollback and redeployment', async () => {
+    const { fish, boxes, post } = setup();
+    const bytes = new Uint8Array(8192);
+    for (let i = 0; i < 7; i++) await post(bytes);
+    const { db } = boxes.entry(fish.id).storage;
+    // The prior version operates on frame rows while the current code is off-line.
+    db.prepare('INSERT INTO frames VALUES (?, ?, ?, ?)').run('old-id', START, Buffer.from(bytes).toString('base64url'), bytes.length);
+    boxes.restart(fish.id);
+    await expectError(await post(Uint8Array.of(1)), 413, 'mailbox_full');
+    db.prepare('DELETE FROM frames WHERE id = ?').run('old-id');
+    boxes.restart(fish.id);
+    expect((await post(bytes)).status).toBe(204);
+    await expectError(await post(Uint8Array.of(1)), 413, 'mailbox_full');
+  });
+
+  it('reclaims an idle hidden mailbox, preserves a remaining card or replay marker, and accepts a new delivery', async () => {
+    const { fish, boxes, get, post, call } = setup();
+    await call(fish.signed('PUT', 'card', JSON.stringify(fish.card)));
+    const box = boxes.entry(fish.id);
+    vi.setSystemTime(START + FIVE_MIN + 1);
+    await box.object.alarm();
+    const read = () => call(new Request(ORIGIN + fish.path('card')));
+    expect(await (await read()).json()).toEqual(fish.card);
+
+    const deletedAt = Date.now();
+    const hide = () => call(fish.signed('DELETE', 'card', undefined, deletedAt));
+    expect((await hide()).status).toBe(204);
+    vi.setSystemTime(deletedAt + FIVE_MIN);
+    await box.object.alarm();
+    await expectError(await hide(), 401, 'bad_signature');
+
+    vi.setSystemTime(deletedAt + FIVE_MIN + 1);
+    await box.object.alarm();
+    expect(box.storage.db.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name <> 'kv'").all()).toEqual([]);
+    expect(box.storage.alarm).toBe(null);
+    expect((await read()).status).toBe(404);
+    expect((await post(Uint8Array.of(7))).status).toBe(204);
+    expect((await (await get()).json()).frames).toEqual([{ id: expect.any(String), at: Date.now(), body: 'Bw' }]);
   });
 
   it('enforces both per-minute admission and a rolling per-client byte quota shared by all recipients', async () => {

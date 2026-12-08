@@ -94,6 +94,7 @@ export async function fishMailbox(request: Request, env: Env): Promise<Response>
 export class BlindMailbox {
   now = () => Date.now();
   private initialized = false;
+  private frameBytes?: number;
 
   constructor(private readonly state: DurableObjectState) {}
 
@@ -107,9 +108,34 @@ export class BlindMailbox {
     this.initialized = true;
   }
 
+  // Rebuild from SQLite on each cold start, including after a rollback to a
+  // version that knows only the frame rows. Warm admissions need no tally I/O.
+  private usedBytes(): number {
+    return this.frameBytes ??= this.state.storage.sql
+      .exec<{ used: number }>('SELECT COALESCE(SUM(bytes),0) AS used FROM frames').one().used;
+  }
+
+  private transaction<T>(apply: () => T): T {
+    try { return this.state.storage.transactionSync(apply); }
+    catch (error) {
+      // A failed SQL commit must also discard any tentative in-memory total.
+      this.frameBytes = undefined;
+      throw error;
+    }
+  }
+
+  private removeFrames(where: string, value: string | number): void {
+    const { sql } = this.state.storage;
+    let freed = 0;
+    for (const { bytes } of sql.exec<{ bytes: number }>('DELETE FROM frames WHERE ' + where + ' RETURNING bytes', value)) {
+      freed += bytes;
+    }
+    if (this.frameBytes !== undefined) this.frameBytes -= freed;
+  }
+
   private expire(now: number): void {
     const sql = this.state.storage.sql;
-    sql.exec('DELETE FROM frames WHERE at <= ?', now - WEEK);
+    this.removeFrames('at <= ?', now - WEEK);
     sql.exec('DELETE FROM seen WHERE until <= ?', now);
   }
 
@@ -117,12 +143,19 @@ export class BlindMailbox {
     const { next } = this.state.storage.sql.exec<{ next: number | null }>(
       'SELECT MIN(deadline) AS next FROM (SELECT MIN(at) + ? AS deadline FROM frames UNION ALL SELECT MIN(until) FROM seen)', WEEK,
     ).one();
-    if (next !== null) await this.state.storage.setAlarm(next);
+    if (next !== null) {
+      await this.state.storage.setAlarm(next);
+    } else if (this.state.storage.kv.get('card') === undefined) {
+      // Dropping individual rows leaves billable SQLite metadata behind.
+      this.initialized = false;
+      this.frameBytes = undefined;
+      await this.state.storage.deleteAll();
+    }
   }
 
   async alarm(): Promise<void> {
     this.schema();
-    this.expire(this.now());
+    this.transaction(() => this.expire(this.now()));
     await this.schedule();
   }
 
@@ -140,14 +173,15 @@ export class BlindMailbox {
     const data = method === 'PUT' || action === '/mail/ack' ? await request.text() : '';
     this.schema();
     const now = this.now();
-    const result = storage.transactionSync(() => {
+    const result = this.transaction(() => {
       this.expire(now);
       const sql = storage.sql;
       if (body) {
-        const { used } = sql.exec<{ used: number }>('SELECT COALESCE(SUM(bytes),0) AS used FROM frames').one();
+        const used = this.usedBytes();
         if (used + body.length > MAILBOX_LIMIT) return error(413, 'mailbox_full');
         const encoded = btoa(String.fromCharCode(...body)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
         sql.exec('INSERT INTO frames VALUES (?, ?, ?, ?)', crypto.randomUUID(), now, encoded, body.length);
+        this.frameBytes = used + body.length;
         return done();
       }
 
@@ -164,7 +198,7 @@ export class BlindMailbox {
         const ids = JSON.parse(data) as string[];
         // Keep each SQLite bound value well below its 2 MiB limit.
         for (let offset = 0; offset < ids.length; offset += 500) {
-          sql.exec('DELETE FROM frames WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify(ids.slice(offset, offset + 500)));
+          this.removeFrames('id IN (SELECT value FROM json_each(?))', JSON.stringify(ids.slice(offset, offset + 500)));
         }
       } else {
         const frames = sql.exec('SELECT id, at, body FROM frames ORDER BY at, rowid').toArray();
