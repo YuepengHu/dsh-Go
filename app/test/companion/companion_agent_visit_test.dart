@@ -2515,7 +2515,7 @@ void main() {
   for (final (pressure, sourceChange) in [
     ('usage', 'keep'), ('reply', 'keep'), ('both', 'keep'),
     ('both', 'correct'), ('both', 'delete'), ('both and journal', 'keep'),
-    ('both and journal', 'recover both'), ('both and journal', 'recover journal'),
+    ('both and journal', 'recover both'), ('both and journal', 'recover journal'), ('both and journal', 'recover archive'),
   ]) {
     test('a displayed chat reopens after the archive fills ($pressure, $sourceChange)', () async {
       final room = Directory.systemTemp.createTempSync('full-displayed-chat-');
@@ -2524,6 +2524,7 @@ void main() {
       const question = '是鲸吗？';
       const reply = '我看见灰鲸从水面露出尾巴。';
       final nextTurn = sourceChange == 'recover both';
+      final archiveOnly = sourceChange == 'recover archive';
       Database? lockedJournal;
       addTearDown(() => lockedJournal?.close());
       late _Visit visit;
@@ -2560,10 +2561,23 @@ void main() {
       if (sourceChange == 'correct') visit.memory.store.editMessage(id: id, expectedSourceRev: rev, text: '其实是海鸥。');
       if (sourceChange == 'delete') visit.memory.store.deleteMessage(id: id, expectedSourceRev: rev);
       if (sourceChange.startsWith('recover ')) {
-        lockedJournal?.close();
-        lockedJournal = null;
-        if (nextTurn) visit.database.execute('PRAGMA max_page_count=20000');
+        if (!archiveOnly) {
+          lockedJournal?.close();
+          lockedJournal = null;
+        }
+        if (nextTurn || archiveOnly) visit.database.execute('PRAGMA max_page_count=20000');
+        if (archiveOnly) {
+          visit.database.execute('DROP TRIGGER full_usage');
+          visit.database.execute('DROP TRIGGER full_reply');
+        }
         await visit.attachment.openMemory();
+        if (archiveOnly) {
+          visit.memory.retryChatWrites();
+          final settled = visit.memory.store.requests().single;
+          expect([settled['id'], settled['sent_at_ms'], settled['terminal'], settled['input_uncached'], settled['output_tokens']],
+              [sent['id'], sent['sent_at_ms'], 'complete', 12, 8]);
+          expect(settled['raw_usage'], isNotNull);
+        }
         if (nextTurn) {
           await visit.attachment.submit('换个话题。');
           expect(visible, contains('我听到了。'));
@@ -2587,6 +2601,13 @@ void main() {
             expect(messages.map((row) => row['text']), [question]);
           } else {
             expect([receipt['terminal'], receipt['input_uncached'], receipt['output_tokens']], ['complete', 12, 8]);
+            if (archiveOnly) {
+              // The usage can settle without taking a sequence number through the locked journal.
+              expect(messages.first['text'], question);
+              expect(messages.skip(1).map((row) => [row['id'], row['text']]),
+                  anyOf(isEmpty, equals([['reply:$id:${sent['id']}', reply]])));
+              continue;
+            }
             expect(messages.map((row) => row['text']), [
               if (sourceChange == 'keep' || sourceChange.startsWith('recover ')) ...[question, reply],
               if (sourceChange == 'correct') '其实是海鸥。', if (nextTurn) ...['换个话题。', '我听到了。'],
