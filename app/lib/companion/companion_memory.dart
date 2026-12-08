@@ -98,7 +98,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   static final _pendingChatOwners = <Object, CompanionMemoryOwner>{};
   late final Object _chatArchive = store.databasePath.isEmpty ? this : (store.databasePath, store.archiveId);
   final _chatWrites = <void Function()>[];
-  final _queuedReplyJournals = <void Function(), bool Function()>{};
+  final _queuedReplyJournals = <void Function(), bool Function(bool full)>{};
   final _unwrittenChatReplies = <String, bool Function()>{};
   Future<void>? _chatWriteRetry;
   bool _flushingChatWrites = false;
@@ -422,7 +422,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   }
 
   /// A completed chat still owns its local writes after the window leaves.
-  void finishChatWrite(void Function() write, {void Function()? onQueued, bool Function()? journalReply}) {
+  void finishChatWrite(void Function() write, {void Function()? onQueued, bool Function(bool full)? journalReply}) {
     final writer = _pendingChatOwners[_chatArchive] ?? this;
     // Older queued writes are reported and skipped, but the caller still sees
     // its own write fail on this first attempt, as before the queue existed.
@@ -453,17 +453,38 @@ class CompanionMemoryOwner extends ChangeNotifier {
     if (failure case (final error, final stack)) Error.throwWithStackTrace(error, stack);
   }
 
-  bool journalChatReply(String requestId, bool Function() persist) {
+  bool journalChatReply(String requestId, bool Function() persist, {Map<String, Object?>? fullUsage}) {
     final saved = persist();
     if (saved) {
       _unwrittenChatReplies.remove(requestId);
-    } else if (store.databasePath.isNotEmpty) {
-      _unwrittenChatReplies[requestId] = persist;
+    } else if (fullUsage != null && store.databasePath.isNotEmpty) {
+      // BUSY writes already have a FIFO retry. A full archive releases that write.
+      var needsUsage = true;
+      _unwrittenChatReplies[requestId] = () {
+        if (persist()) return true;
+        if (needsUsage) {
+          // The archive can recover before the journal. Billing takes no message sequence.
+          try {
+            store.recordUsage(requestId, fullUsage);
+            store.finishRequest(requestId, terminal: fullUsage['terminal']! as String);
+            needsUsage = false;
+          } on SqliteException catch (error) {
+            if (!_chatWriteBusy(error) && error.resultCode != SqlError.SQLITE_FULL &&
+                error.resultCode != SqlError.SQLITE_READONLY) {
+              rethrow;
+            }
+          } on DshRemoteException catch (error) {
+            if (error.code != 'companion/conflict') rethrow;
+            return true;
+          }
+        }
+        return false;
+      };
     }
     return saved;
   }
 
-  // Failed receipt writes stay outside the FIFO used by new turns. Retrying the journal never waits on its lock.
+  // A full archive must not keep later inputs waiting in the write queue.
   void _retryUnwrittenChatReplies() => _unwrittenChatReplies.removeWhere((_, persist) => persist());
 
   void retryChatWrites() {
@@ -499,11 +520,11 @@ class CompanionMemoryOwner extends ChangeNotifier {
             _chatWrites.insert(0, write);
             // Another blocked item can precede a completed reply. Give every
             // undelivered receipt its own chance without changing archive FIFO.
-            _queuedReplyJournals.removeWhere((_, journal) => journal());
+            _queuedReplyJournals.removeWhere((_, journal) => journal(false));
             rethrow;
           }
           // The complete reply and its usage may still fit in the separate receipt journal.
-          if (error.resultCode == SqlError.SQLITE_FULL) _queuedReplyJournals[write]?.call();
+          if (error.resultCode == SqlError.SQLITE_FULL) _queuedReplyJournals[write]?.call(true);
           // SQLite exception messages can include the user's words in bound parameters.
           debugPrint('Companion could not finish a queued chat write (SqliteException ${error.extendedResultCode}).');
         } on DshRemoteException {
