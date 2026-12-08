@@ -25,8 +25,11 @@ function identity() {
   const unsigned = { schema: 'dsh.fish.card.v2', fishId: id, signingKey,
     publicKey: generateKeyPairSync('x25519').publicKey.export({ format: 'jwk' }).x!, fishName: '汐🐟',
     ownerAlias: '', publicPersona: '远游', greetingLine: '你好', tags: [], whaleIsland: null, updatedAtMs: START };
-  const card = { ...unsigned, signature: sign(null, Buffer.from(canonicalJson(unsigned)), privateKey).toString('base64url') };
-  return { id, path, signed, card };
+  const cardWith = (extra: Record<string, unknown> = {}) => {
+    const payload = { ...unsigned, ...extra };
+    return { ...payload, signature: sign(null, Buffer.from(canonicalJson(payload)), privateKey).toString('base64url') };
+  };
+  return { id, path, signed, card: cardWith(), cardWith };
 }
 
 class Storage extends SqliteDoStorage {
@@ -108,6 +111,57 @@ describe('fish cards and blind mail', () => {
     expect((await (await get()).json()).frames[0].body).toBe('AP8');
   });
 
+  it('limits the full canonical card and authenticates the original body in each spelling', async () => {
+    const { fish, call } = setup();
+    const sign = (s: string) => fish.signed('PUT', 'card', s);
+    const baseSize = Buffer.byteLength(canonicalJson(fish.cardWith({ extension: '' })));
+    for (const size of [8191, 8192, 8193]) {
+      const card = fish.cardWith({ extension: 'x'.repeat(size - baseSize) });
+      const canonical = canonicalJson(card);
+      expect(Buffer.byteLength(canonical)).toBe(size);
+      const pretty = JSON.stringify(card, null, 2);
+      const escaped = canonical.replace(/x/g, '\\u0078');
+      for (const raw of [canonical, pretty, escaped]) {
+        const res = await call(sign(raw));
+        if (size <= 8192) expect(res.status).toBe(204);
+        else await expectError(res, 413, 'too_large');
+      }
+      const wrong = sign(canonical);
+      await expectError(await call(new Request(wrong.url, { method: 'PUT', headers: wrong.headers, body: pretty })), 401, 'bad_signature');
+    }
+  });
+
+  it('retains quoted whitespace, escape state and UTF-8 across body chunks, and rejects invalid JSON tokens', async () => {
+    const { fish, call } = setup();
+    const card = fish.cardWith({ greetingLine: '两  个 🐳 " \\ 好' });
+    const text = ' \n\r\t'.repeat(3000) + JSON.stringify(card);
+    const signed = fish.signed('PUT', 'card', text);
+    const bytes = Buffer.from(text);
+    const stream = new ReadableStream({ start(controller) {
+      controller.enqueue(bytes.subarray(0, 11995));
+      for (const byte of bytes.subarray(11995)) controller.enqueue(Uint8Array.of(byte));
+      controller.close();
+    } });
+    const r = await call(new Request(signed.url, { method: 'PUT', headers: signed.headers, body: stream, duplex: 'half' }));
+    expect(r.status).toBe(204);
+    expect(await (await call(new Request(ORIGIN + fish.path('card')))).json()).toEqual(card);
+    for (const raw of ['{"x":1 2}', '{"x":t rue}', '{"x":\u000btrue}', '{"x":\u00a0true}', '{"x":"raw\tcontrol"}',
+      '{"x":"unfinished}', '\ufeff{}', '{"x":0.5}', '{"x":9007199254740992}']) {
+      await expectError(await call(fish.signed('PUT', 'card', raw)), 400, 'bad_request');
+    }
+  });
+
+  it('rejects missing or stale proof before requesting any PUT body bytes', async () => {
+    const { fish, call } = setup();
+    for (const [headers, error] of [[{}, 'bad_signature'], [fish.signed('PUT', 'card', '', START - FIVE_MIN - 1).headers, 'stale_request']] as const) {
+      let reads = 0;
+      const stream = new ReadableStream({ pull(controller) { reads++; controller.close(); } }, { highWaterMark: 0 });
+      const req = new Request(ORIGIN + fish.path('card'), { method: 'PUT', body: stream, duplex: 'half', headers });
+      await expectError(await call(req), 401, error);
+      expect(reads).toBe(0);
+    }
+  });
+
   it('binds the signed method, path, clock and exact body bytes before using the mailbox', async () => {
     const { fish, call, boxes } = setup();
     await expectError(await call(new Request(ORIGIN + fish.path('mail'))), 401, 'bad_signature');
@@ -146,7 +200,7 @@ describe('fish cards and blind mail', () => {
     const { fish, post, call, get } = setup();
     const bytes = new Uint8Array(8192).fill(255);
     await expectError(await post(new Uint8Array(8193)), 413, 'too_large');
-    await expectError(await call(fish.signed('PUT', 'card', ' '.repeat(8193))), 413, 'too_large');
+    await expectError(await call(fish.signed('PUT', 'card', ' '.repeat(8193))), 400, 'bad_request');
     await expectError(await post(new Uint8Array()), 400, 'bad_request');
     const attempts = await Promise.all(Array.from({ length: 9 }, () => post(bytes)));
     expect(attempts.filter(r => r.status === 204)).toHaveLength(8);
