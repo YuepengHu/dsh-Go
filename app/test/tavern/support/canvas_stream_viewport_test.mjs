@@ -249,6 +249,7 @@ test('width-only or visual-only changes and a closed reply do not steer the view
   const after = p.scrolls();
   p.fire('resize');
   assert.equal(p.scrolls(), after);
+  p.commit();
   assert.equal(p.listeners(), 0);
 });
 
@@ -410,3 +411,31 @@ for (const readEarlier of [false, true]) {
     assert.equal(p.listeners(), 0);
   });
 }
+
+test('a follower can choose an earlier line while the final row is still pending', () => {
+  const p = setup();
+  p.resize(410, false);
+  p.w.dsh.stream('', null);
+  p.w.scrollY -= 2;
+  p.fire('scroll');
+  const chosen = p.w.scrollY;
+  p.resize(720);
+  assert.equal(p.w.scrollY, 3280);
+  p.commit();
+  assert.equal(p.w.scrollY, chosen);
+});
+
+test('a larger viewport clamps a second active draft without changing the original choice', () => {
+  const p = setup(410);
+  p.w.scrollY = 3288;
+  p.fire('scroll');
+  p.resize(720);
+  p.w.dsh.stream('', null);
+  p.w.dsh.stream('second member', '<p>Next speaker</p>');
+  p.resize(790);
+  assert.equal(p.w.scrollY, 3258);
+  p.w.dsh.stream('', null);
+  p.resize(720);
+  p.commit();
+  assert.equal(p.w.scrollY, 3288);
+});
