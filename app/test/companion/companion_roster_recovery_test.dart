@@ -57,9 +57,17 @@ void main() {
           await platform.setValue('String', 'flutter.${entry.key}', entry.value);
         }
         late WidgetRef ref;
+        late ProviderContainer container;
         Future<void> open() async {
+          container = ProviderContainer();
+          await tester.runAsync(() async {
+            await SharedPreferences.getInstance();
+            container.read(companionNameProvider);
+            await container.read(companionPersonaProvider.notifier).ready;
+          });
           await tester.pumpWidget(
-            ProviderScope(
+            UncontrolledProviderScope(
+              container: container,
               child: Consumer(
                 builder: (context, value, _) {
                   ref = value;
@@ -68,16 +76,16 @@ void main() {
               ),
             ),
           );
-          ref.read(companionNameProvider);
-          await ref.read(companionPersonaProvider.notifier).ready;
-          await tester.pump();
         }
 
         Future<void> reopen() async {
           await tester.pumpWidget(const SizedBox.shrink());
+          container.dispose();
           SharedPreferences.resetStatic();
           await open();
         }
+
+        addTearDown(() => container.dispose());
 
         Future<bool> adopt(String key) async => (await tester.runAsync(() => companionAdoptIdentity(ref, key)))!;
 
