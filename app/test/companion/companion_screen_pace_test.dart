@@ -486,8 +486,8 @@ void main() {
     ('有人误报客队进了两球，主队以', '31:20分'),
     for (final reported in ['有人误报', '据说'])
       for (final digits in ['31:2十分', '31:20分'])
-        for (final update in ['${reported}后来共进', '但${reported}后来共进', '但${reported}客队后来共进'])
-          ('客队进了两球，${update}二十球，主队以', digits),
+        for (final update in ['$reported后来共进', '但$reported后来共进', '但$reported客队后来共进'])
+          ('客队进了两球，$update二十球，主队以', digits),
     ('广播称客队进了两球，主队以', '31:20分'),
     ('解说员转述客队进了二十球，主队以', '31:2十分'),
     ('聊天里写着客队进了两球，主队以', '31:20分'),
