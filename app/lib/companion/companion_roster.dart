@@ -16,6 +16,10 @@ const _identityPrefix = 'companion_identity_v1:';
 /// Whose name and persona the settings hold right now.
 const _ownerKey = 'companion_identity_owner';
 
+// While this marker names the active owner, her per-character backup is
+// authoritative. The two active settings may have been only partly written.
+const _switchFromKey = 'companion_identity_switch_from_v1';
+
 /// One handoff at a time: a second switch waits for the first to finish.
 Future<bool> _queue = Future.value(false);
 
@@ -36,8 +40,52 @@ Future<bool> _safely(Future<bool> Function() step) async {
   try {
     return await step();
   } on Object {
+    // SharedPreferences updates its Dart cache before reporting a refused
+    // native write. Later arrivals must read the acknowledged owner and marker.
+    try {
+      await (await SharedPreferences.getInstance()).reload();
+    } on Object {
+      // The next arrival will try again.
+    }
     return false;
   }
+}
+
+typedef _CharacterIdentity = ({String? name, String custom});
+
+_CharacterIdentity _savedIdentity(SharedPreferences prefs, String key) {
+  Map<Object?, Object?>? saved;
+  try {
+    final decoded = jsonDecode(prefs.getString('$_identityPrefix$key') ?? 'null');
+    if (decoded is Map) saved = decoded;
+  } on FormatException {
+    // An unreadable character backup falls back to her pack defaults.
+  }
+  return (name: saved?['name'] as String?, custom: saved?['custom'] as String? ?? '');
+}
+
+Future<void> _confirmed(Future<bool> write) async {
+  if (!await write) throw StateError('Companion identity was not saved');
+}
+
+Future<void> _restoreIdentity(WidgetRef ref, SharedPreferences prefs, String owner) async {
+  final original = _savedIdentity(prefs, owner);
+  final personas = ref.read(companionPersonaProvider.notifier);
+  final callMe = ref.read(companionPersonaProvider).callMe;
+  try {
+    await ref.read(companionNameProvider.notifier).set(original.name, requireSaved: true);
+  } finally {
+    // Both live fields belong to the original character, including when
+    // storage remains unavailable. Keep the marker until both writes succeed.
+    await personas.set(CompanionPersonaSettings(custom: original.custom, callMe: callMe), requireSaved: true);
+  }
+}
+
+Future<void> _recoverSwitch(WidgetRef ref, SharedPreferences prefs) async {
+  final from = prefs.getString(_switchFromKey);
+  if (from == null) return;
+  if (prefs.getString(_ownerKey) == from) await _restoreIdentity(ref, prefs, from);
+  await _confirmed(prefs.remove(_switchFromKey));
 }
 
 Future<bool> _adopt(WidgetRef ref, String key) async {
@@ -45,27 +93,39 @@ Future<bool> _adopt(WidgetRef ref, String key) async {
   final personas = ref.read(companionPersonaProvider.notifier);
   await personas.ready;
   final prefs = await SharedPreferences.getInstance();
+  await _recoverSwitch(ref, prefs);
   final owner = prefs.getString(_ownerKey);
   if (owner == key) return false;
   if (owner == null) {
-    await prefs.setString(_ownerKey, key);
+    await _confirmed(prefs.setString(_ownerKey, key));
     return false;
   }
   final persona = ref.read(companionPersonaProvider);
-  await prefs.setString(
-    '$_identityPrefix$owner',
-    jsonEncode({'name': ref.read(companionNameProvider), 'custom': persona.custom}),
+  final target = _savedIdentity(prefs, key);
+  await _confirmed(
+    prefs.setString(
+      '$_identityPrefix$owner',
+      jsonEncode({'name': ref.read(companionNameProvider), 'custom': persona.custom}),
+    ),
   );
-  Map<Object?, Object?>? saved;
+  await _confirmed(prefs.setString(_switchFromKey, owner));
   try {
-    final decoded = jsonDecode(prefs.getString('$_identityPrefix$key') ?? 'null');
-    if (decoded is Map) saved = decoded;
-  } on FormatException {
-    // Unreadable: she starts as her pack has her.
+    await names.set(target.name, requireSaved: true);
+    await personas.set(CompanionPersonaSettings(custom: target.custom, callMe: persona.callMe), requireSaved: true);
+    await _confirmed(prefs.setString(_ownerKey, key));
+  } catch (_) {
+    try {
+      // Some platforms update their own process cache even on a negative disk
+      // receipt. Reaffirm the source owner before releasing the checkpoint.
+      await _confirmed(prefs.setString(_ownerKey, owner));
+    } finally {
+      await _restoreIdentity(ref, prefs, owner);
+    }
+    await _confirmed(prefs.remove(_switchFromKey));
+    rethrow;
   }
-  await names.set(saved?['name'] as String?);
-  await personas.set(CompanionPersonaSettings(custom: saved?['custom'] as String? ?? '', callMe: persona.callMe));
-  await prefs.setString(_ownerKey, key);
+  // The new owner is committed. A leftover marker names the old owner and
+  // can be discarded on the next arrival.
   return true;
 }
 
@@ -76,6 +136,8 @@ Future<void> companionForgetIdentity(WidgetRef ref, String key) =>
 
 Future<bool> _forget(WidgetRef ref, String key) async {
   final prefs = await SharedPreferences.getInstance();
+  await ref.read(companionPersonaProvider.notifier).ready;
+  await _recoverSwitch(ref, prefs);
   await prefs.remove('$_identityPrefix$key');
   if (prefs.getString(_ownerKey) != key) return false;
   await prefs.remove(_ownerKey);
