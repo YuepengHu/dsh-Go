@@ -22,17 +22,19 @@ final _email = RegExp(
   r"[\p{L}\p{M}\p{N}_.!#$%&'*+/=?^`{|}~-]+@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+",
   unicode: true,
 );
-final _urlMarker = RegExp(r'://|www\.', caseSensitive: false);
-final _url = RegExp(r'''(?:[a-z][\w+.-]*://|\bwww\.)[^\s<>"'，。！？；、]+''', caseSensitive: false);
+final _urlMarker = RegExp(r'://|www[.．｡]', caseSensitive: false);
+final _url = RegExp(r'''(?:[a-z][\w+.-]*://|\bwww[.．｡])[^\s<>"'，。！？；、]+''', caseSensitive: false);
 // A host and slash together distinguish a written web link from notes.md.
+// Domains can use fullwidth and halfwidth dots as label separators.
 const _domainLabel = r'[\p{L}\p{N}](?:[\p{L}\p{M}\p{N}-]{0,61}[\p{L}\p{M}\p{N}])?';
 final _hostPath = RegExp(
-  r'(?<![\p{L}\p{M}\p{N}_.@-])'
-  '(?:$_domainLabel\\.)+'
+  r'(?<![\p{L}\p{M}\p{N}_.@．｡-])'
+  '(?:$_domainLabel[.．｡])+'
   r'''(?:[\p{L}][\p{L}\p{M}]{1,62}|xn--[a-z\d-]{2,59})(?::[0-9]{1,5})?/[^\s<>"'，。！？；、]*''',
   unicode: true,
   caseSensitive: false,
 );
+final _hostDot = RegExp(r'[.．｡]');
 final _trailingPunctuation = RegExp(r'[.,!?:;)\]}）】》」』]+$');
 final _phone = RegExp(r'(?<![a-z\d])(?:\+?\d[ ().-]*){6,14}\d(?![a-z\d])', caseSensitive: false);
 final _path = RegExp(
@@ -54,7 +56,7 @@ String _maskContacts(String text) {
   if (cleaned.contains('@')) cleaned = cleaned.replaceAll(_email, redactionMark);
   if (_urlMarker.hasMatch(cleaned)) cleaned = cleaned.replaceAllMapped(_url, _maskWithPunctuation);
   // A host/path link needs a dot before a slash. A local filename may end in .txt.
-  final dot = cleaned.indexOf('.');
+  final dot = cleaned.indexOf(_hostDot);
   if (dot >= 0 && cleaned.indexOf('/', dot + 1) >= 0) {
     cleaned = cleaned.replaceAllMapped(_hostPath, _maskWithPunctuation);
   }
