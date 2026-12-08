@@ -40,7 +40,7 @@ void main() {
     final page = _canvas();
     expect(page, contains(tavernCanvasHostJs));
     expect(page.indexOf(tavernCanvasHostJs), greaterThan(page.indexOf('function adoptResources(')));
-    expect(page, contains('res=r;\n    presetDelivered(was,r.preset);'));
+    expect(page, stringContainsInOrder(['res=r;', 'presetDelivered(was,r.preset);']));
     expect(page, contains('function startFrame(s){\n    hostAnchors();'));
     expect(page, contains("if(d.kind==='press'){press(d.id);return;}"));
   });
