@@ -28,7 +28,8 @@ void main() {
       final runner = DiplomaticRunner(({required system, required input, required maxTokens, cancelled}) async {
         final n = ++calls;
         try {
-          if (n < stage) return '{"rounds":[{"guest":"A warm cup?","host":"Come in."}]}';
+          if (n < stage)
+            return '{"guestGift":"mint tea","hostGift":"spoon","rounds":[{"guest":"A warm cup?","host":"Come in."}]}';
           waiting.complete();
           await cancelled!;
           await drain.future;
@@ -58,7 +59,7 @@ void main() {
     final runner = DiplomaticRunner(({required system, required input, required maxTokens, cancelled}) async {
       calls++;
       cancel.complete();
-      return '{"rounds":[{"guest":"Tea?","host":"Thanks."}]}';
+      return '{"guestGift":"mint tea","hostGift":"spoon","rounds":[{"guest":"Tea?","host":"Thanks."}]}';
     }, () => 'en');
     await expectLater(
       runner.run(guest: _guest, host: _host, gift: VisitGift.tea, cancel: cancel),

@@ -65,9 +65,10 @@ class DiplomaticRunner implements VisitRunner {
 Write one visit as 1–4 pairs of spoken lines. Guest knocks first; host answers that particular remark.
 Let the next pair pick up an object or sound from the previous one. Stop when they have something to take home.
 The possible names are optional inspiration; choose a different name if it suits these fish better.
-Name the chosen gift and a small return gift (draw it from the host's card). An empty-handed guest brings nothing.
+Choose short names for the guest's gift and the host's return gift (draw the latter from the host's card).
+These are the gifts exchanged in the scene. Let the fish refer to them naturally. For empty hands use guestGift: "".
 Each turn is one short spoken line, at most 120 characters. No speaker labels, stage directions or line breaks.
-Return only {"rounds":[{"guest":"…","host":"…"}]}.''',
+Return only {"guestGift":"…","hostGift":"…","rounds":[{"guest":"…","host":"…"}]}.''',
           input: '$scene\n${_envelope({'host': peer})}',
           maxTokens: 1800,
         ),
@@ -85,36 +86,36 @@ Return only {"rounds":[{"guest":"…","host":"…"}]}.''',
         exchanges.add({'guest': visitor, 'host': neighbor});
       }
 
+      if (gift == VisitGift.none && dialogue['guestGift'] != '') throw const FormatException();
+      final sent = gift == VisitGift.none ? '' : _line(dialogue['guestGift'], 40);
+      final hostGift = _line(dialogue['hostGift'], 40);
       // Even a line spoken by the guest can echo the host's card.
       final record = socialJson(
         await ask(
           system: '''$system
-From this visit write two separate notes, both in the visiting fish's first person.
+The quoted scene already fixes guestGift and hostGift. Keep those exact names.
+Write two separate notes in the visiting fish's first person; the visitor came to the host's house.
 At home: 3–4 sentences. Recall a particular sight or sound; name the gifts exactly as in the two short labels.
 For an empty-handed visit recall arriving without a parcel and name only the return gift.
 On the postcard left for the host's owner: 2–3 sentences about a moment at their home, as the visitor would write it.
 Let the two notes notice different things. Use ordinary sentence endings, one complete sentence per array item.
-Extract short gift names from the visit; guestGift is "" when the visitor came empty-handed.
-Return only {"reportForGuestOwner":["…","…","…"],"reportForHostOwner":["…","…"],"guestGift":"…","hostGift":"…"}.''',
-          input: '${_data(local)}\n${_envelope({'host': peer, 'rounds': exchanges})}',
+Return only {"reportForGuestOwner":["…","…","…"],"reportForHostOwner":["…","…"]}.''',
+          input:
+              '${_data(local)}\n${_envelope({'host': peer, 'rounds': exchanges, 'guestGift': sent, 'hostGift': hostGift})}',
           maxTokens: 1000,
         ),
       );
-      if (gift == VisitGift.none && record['guestGift'] != '') throw const FormatException();
-      final guestGift = gift == VisitGift.none ? (english ? 'Empty-handed' : '空手') : _line(record['guestGift'], 40);
-      final hostGift = _line(record['hostGift'], 40);
       final home = _report(record['reportForGuestOwner'], 3, 4, english);
       final postcard = _report(record['reportForHostOwner'], 2, 3, english);
       final homeText = home.toLowerCase();
-      if (!homeText.contains(hostGift.toLowerCase()) ||
-          (gift != VisitGift.none && !homeText.contains(guestGift.toLowerCase()))) {
+      if (!homeText.contains(hostGift.toLowerCase()) || (sent.isNotEmpty && !homeText.contains(sent.toLowerCase()))) {
         throw const FormatException();
       }
       checkCancellation();
       return VisitOutcome(
         reportForGuestOwner: home,
         reportForHostOwner: postcard,
-        guestGift: guestGift,
+        guestGift: sent.isEmpty ? (english ? 'Empty-handed' : '空手') : sent,
         hostGift: hostGift,
         transcript: List.unmodifiable(lines),
       );

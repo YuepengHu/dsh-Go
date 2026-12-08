@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 const _guest = SocialCard(fishId: 'g', fishName: '苇子', ownerAlias: '米米');
 const _host = SocialCard(fishId: 'h', fishName: 'Pip', ownerAlias: 'June', publicPersona: 'Mends old kites.');
 const _first = {
+  'guestGift': '松针茶',
+  'hostGift': '线轴书签',
   'rounds': [
     {'guest': '我带了一罐松针茶。', 'host': '搁在窗边吧，那儿能接住最后一点太阳。'},
     {'guest': '你把旧风筝的线轴当杯垫了？', 'host': '还剩一段，给你做枚线轴书签。'},
@@ -16,8 +18,6 @@ const _first = {
 const _last = {
   'reportForGuestOwner': ['我把松针茶搁在他晒线的窗台上。', '他送我的线轴书签还缠着一小圈风筝线。', '我回来就夹在上回没读完的那页了。'],
   'reportForHostOwner': ['我走时那罐茶还在晒太阳。', '要是下午起风，记得给线轴压块石头。'],
-  'guestGift': '松针茶',
-  'hostGift': '线轴书签',
 };
 
 SocialModel _script(List<Object> replies, List<String> inputs) =>
@@ -35,7 +35,7 @@ void main() {
     ).run(guest: _guest, host: _host, gift: VisitGift.tea);
     expect(inputs, hasLength(2));
     expect(visit.transcript.map((line) => (line.speaker, line.text)), [
-      for (final round in _first['rounds']!) ...[
+      for (final round in _first['rounds'] as List<Map<String, String>>) ...[
         (VisitSpeaker.guest, round['guest']),
         (VisitSpeaker.host, round['host']),
       ],
@@ -53,7 +53,7 @@ void main() {
     final inputs = <String>[];
     final runner = DiplomaticRunner(
       _script([
-        {'rounds': List.filled(4, pair)},
+        {..._first, 'rounds': List.filled(4, pair)},
         _last,
       ], inputs),
       () => 'zh',
@@ -85,7 +85,7 @@ void main() {
       final inputs = <String>[];
       final runner = DiplomaticRunner(
         _script([
-          {'rounds': rows},
+          {..._first, 'rounds': rows},
         ], inputs),
         () => 'zh',
       );
@@ -125,6 +125,51 @@ void main() {
     }
   });
 
+  test('dialogue can use a pronoun while the exchange retains its original labels', () async {
+    final inputs = <String>[];
+    final runner = DiplomaticRunner(
+      _script([
+        {
+          ..._first,
+          'rounds': [
+            {'guest': '这包是松针烘的。', 'host': '拿去，夹在上次那一页。'},
+          ],
+        },
+        {..._last, 'guestGift': '橘皮茶', 'hostGift': '小陶铃'},
+      ], inputs),
+      () => 'zh',
+    );
+    final visit = await runner.run(guest: _guest, host: _host, gift: VisitGift.tea);
+    expect(visit.guestGift, '松针茶');
+    expect(visit.hostGift, '线轴书签');
+    expect(visit.transcript.last.text, '拿去，夹在上次那一页。');
+    expect(inputs.last, contains('松针茶'));
+    expect(inputs.last, contains('线轴书签'));
+  });
+
+  test('the homecoming cannot replace the souvenirs already exchanged', () async {
+    for (final (sent, received) in [('橘皮茶', '线轴书签'), ('松针茶', '小陶铃')]) {
+      final inputs = <String>[];
+      final runner = DiplomaticRunner(
+        _script([
+          _first,
+          {
+            ..._last,
+            'guestGift': sent,
+            'hostGift': received,
+            'reportForGuestOwner': ['我把$sent搁到窗沿。', '我收到了$received。', '回家时已经起风了。'],
+          },
+        ], inputs),
+        () => 'zh',
+      );
+      await expectLater(
+        runner.run(guest: _guest, host: _host, gift: VisitGift.tea),
+        throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.noModel)),
+      );
+      expect(inputs, hasLength(2));
+    }
+  });
+
   test('the final redaction pass cannot turn a full report into a partial one', () async {
     final inputs = <String>[];
     final runner = DiplomaticRunner(
@@ -149,6 +194,8 @@ void main() {
     final runner = DiplomaticRunner(
       _script([
         {
+          'guestGift': '',
+          'hostGift': 'kite spool',
           'rounds': [
             {'guest': 'Only me today.', 'host': 'Take this kite spool for the walk home.'},
           ],
@@ -160,8 +207,6 @@ void main() {
             'It rattles in my pocket.',
           ],
           'reportForHostOwner': ['I left a little sand on the step.', 'I can bring a brush tomorrow.'],
-          'guestGift': '',
-          'hostGift': 'kite spool',
         },
       ], inputs),
       () => 'en',
