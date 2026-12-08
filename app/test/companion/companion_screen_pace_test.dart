@@ -473,7 +473,7 @@ void main() {
         ('联系人若琳已上线，', false), ('若琳已上线，', false), ('若干条提示已出现，', false),
         ('主要是网络不稳，', false), ('倘若网络断开，请稍等。', false),
       ])
-        ('a condition before a control: $lead', '${lead}保存按钮现在可以点击了，页面继续显示原来的订单详情。', repeats),
+        ('a condition before a control: $lead', '$lead保存按钮现在可以点击了，页面继续显示原来的订单详情。', repeats),
       ('example of a named control', '比如，发送按钮现在可以点击了。', true),
       ('curly single-quoted report', '她说：‘再等等呀，保存按钮现在可以点击了，那就点吧！’', true),
       ('straight single-quoted report', "她说：'再等等呀，保存按钮现在可以点击了，那就点吧！'", true),
