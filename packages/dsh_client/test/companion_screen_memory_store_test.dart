@@ -1842,6 +1842,98 @@ void main() {
     ]);
   });
 
+  test('a damaged legacy reply copy cannot stop a later live callback before an earlier screen', () {
+    final q = say('user::q', '灯在哪里？', role: 'user');
+    final rev = store.archive['control_revision'] as int;
+    final req = store.reserveRequest(category: 'chat', provider: 'local', model: 'm', inputTokens: 1, outputTokens: 1)!;
+    store.markRequestSent(req);
+    now += 10;
+    deferScreen('screen::earlier');
+    now += 10;
+    final at = DateTime.fromMillisecondsSinceEpoch(now, isUtc: true);
+    expect(
+      store.deferCompletedChatReply(
+        source: q,
+        requestId: req,
+        controlRevision: rev,
+        text: '岸边。',
+        saidAt: at,
+        provider: 'local',
+        model: 'm',
+        usage: {'terminal': 'complete'},
+      ),
+      isTrue,
+    );
+    expect(
+      store.deferConfirmedHostReply(source: q, requestId: req, controlRevision: rev, text: '岸边。', saidAt: at),
+      isTrue,
+    );
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    final side = sqlite3.open(path);
+    side.execute("UPDATE completed_chat_replies SET checksum='bad'");
+    for (final row in side.select("SELECT name FROM sqlite_schema WHERE type='trigger'")) {
+      side.execute("DROP TRIGGER ${row['name']}");
+    }
+    side.execute('DROP TABLE original_receipt_order');
+    expect(side.select('PRAGMA integrity_check').single.values.single, 'ok');
+    side.close();
+    final reply = 'reply:user::q:$req';
+    say(reply, '岸边。', offset: 0);
+    store.close();
+    open();
+    expect(store.messages().map((r) => r['id']), ['user::q', 'screen::earlier', reply]);
+  });
+
+  test('a damaged legacy reply for another request cannot skip an earlier screen and Host reply', () {
+    final first = say('user::one', '灯在哪里？', role: 'user');
+    final second = say('user::two', '船呢？', role: 'user');
+    final rev = store.archive['control_revision'] as int;
+    final start = now;
+    now = start + 10;
+    deferScreen('screen::earlier');
+    now = start + 15;
+    expect(
+      store.deferConfirmedHostReply(
+        source: first,
+        requestId: 'one',
+        controlRevision: rev,
+        text: '蓝灯。',
+        saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+      ),
+      isTrue,
+    );
+    now = start + 20;
+    expect(
+      store.deferConfirmedHostReply(
+        source: second,
+        requestId: 'two',
+        controlRevision: rev,
+        text: '有帆。',
+        saidAt: DateTime.fromMillisecondsSinceEpoch(now, isUtc: true),
+      ),
+      isTrue,
+    );
+    final path = '${store.databasePath}.screen-usage.sqlite';
+    final side = sqlite3.open(path);
+    side.execute("UPDATE confirmed_host_replies SET checksum='bad' WHERE request_id='two'");
+    for (final row in side.select("SELECT name FROM sqlite_schema WHERE type='trigger'")) {
+      side.execute("DROP TRIGGER ${row['name']}");
+    }
+    side.execute('DROP TABLE original_receipt_order');
+    expect(side.select('PRAGMA integrity_check').single.values.single, 'ok');
+    side.close();
+    say('reply:user::two:two', '有帆。', offset: 0);
+    store.close();
+    open();
+    expect(store.messages().map((r) => r['id']), [
+      'user::one',
+      'user::two',
+      'screen::earlier',
+      'reply:user::one:one',
+      'reply:user::two:two',
+    ]);
+  });
+
   for (final order in ['one legacy table', 'recorded across tables', 'unknown across tables',
       'legacy with equal timestamps', 'only invalid rows in the unreadable table']) {
     test('an unreadable archive index preserves recoverable receipt order: $order', () {
