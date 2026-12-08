@@ -239,8 +239,14 @@ void main() {
     });
   }
 
-  for (final prefix in ['', '请', '请帮我', '现实里']) {
-    testWidgets('editing a registered alarm asks for its target date before saving the amendment ($prefix)', (tester) async {
+  for (final (prefix, wording) in [
+    ('', '带钥匙'),
+    ('请', '带钥匙'),
+    ('请帮我', '带钥匙'),
+    ('现实里', '带钥匙'),
+    ('', '取书；带上借书证'),
+  ]) {
+    testWidgets('editing a registered alarm asks for its target date before saving the amendment ($prefix, $wording)', (tester) async {
       final task = (await submit(await source('original', _raw))).task;
       registered(task);
       final id = task['task_id']! as String;
@@ -271,6 +277,7 @@ void main() {
       expect(store.task(id), containsPair('epoch_ms', task['epoch_ms']));
       const next = 1773162000000;
       resolution = {'kind': 'unique', 'moments': [{'epochMs': next, 'offsetSeconds': -25200}]};
+      await tester.enterText(find.byType(TextFormField).first, wording);
       await tester.enterText(find.byType(TextFormField).at(1), '${prefix}2026-03-10 10:00');
       await tester.tap(find.text(l10n.commonSave));
       await tester.pumpAndSettle();
@@ -278,7 +285,8 @@ void main() {
       expect(store.task(id), containsPair('task_rev', 2));
       expect(store.task(id), containsPair('epoch_ms', next));
       expect(store.messages(), hasLength(2));
-    expect(store.messages().last['text'], '${prefix}2026-03-10 10:00提醒我带钥匙');
+      expect(store.task(id), containsPair('reminder_text', wording));
+      expect(store.messages().last['text'], '${prefix}2026-03-10 10:00提醒我$wording');
       await tester.pumpWidget(const SizedBox());
     });
   }
