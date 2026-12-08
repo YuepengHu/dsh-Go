@@ -89,8 +89,9 @@ Future<bool> _adopt(WidgetRef ref, String key) async {
   } on FormatException {
     // Unreadable: she starts as her pack has her.
   }
-  await names.set(saved?['name'] as String?);
-  await personas.set(CompanionPersonaSettings(custom: saved?['custom'] as String? ?? '', callMe: persona.callMe));
+  if (!await names.setWithResult(saved?['name'] as String?)) return false;
+  final nextPersona = CompanionPersonaSettings(custom: saved?['custom'] as String? ?? '', callMe: persona.callMe);
+  if (!await personas.setWithResult(nextPersona)) return false;
   final committed = restoringOwner ? await _beginHandoff(prefs, key) : await prefs.setString(_ownerKey, key);
   if (!committed) return false;
   changes.changed();
@@ -109,8 +110,9 @@ Future<bool> _forget(WidgetRef ref, String key) async {
   if (prefs.getString(_ownerKey) != key) return false;
   if (!await _beginHandoff(prefs, null)) return false;
   final persona = ref.read(companionPersonaProvider);
-  await ref.read(companionNameProvider.notifier).set(null);
-  await ref.read(companionPersonaProvider.notifier).set(CompanionPersonaSettings(callMe: persona.callMe));
+  if (!await ref.read(companionNameProvider.notifier).setWithResult(null)) return false;
+  final nextPersona = CompanionPersonaSettings(callMe: persona.callMe);
+  if (!await ref.read(companionPersonaProvider.notifier).setWithResult(nextPersona)) return false;
   if (!await prefs.remove(_ownerKey)) return false;
   changes.changed();
   return true;
