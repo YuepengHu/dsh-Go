@@ -56,12 +56,14 @@ typedef _CharacterIdentity = ({String? name, String custom});
 _CharacterIdentity _savedIdentity(SharedPreferences prefs, String key) {
   Map<Object?, Object?>? saved;
   try {
-    final decoded = jsonDecode(prefs.getString('$_identityPrefix$key') ?? 'null');
+    final raw = prefs.get('$_identityPrefix$key');
+    final decoded = raw is String ? jsonDecode(raw) : null;
     if (decoded is Map) saved = decoded;
   } on FormatException {
     // An unreadable character backup falls back to her pack defaults.
   }
-  return (name: saved?['name'] as String?, custom: saved?['custom'] as String? ?? '');
+  final name = saved?['name'], custom = saved?['custom'];
+  return (name: name is String ? name : null, custom: custom is String ? custom : '');
 }
 
 typedef CompanionIdentityReader = ({String? name, CompanionPersonaSettings persona}) Function(String? sourceKey);
@@ -75,14 +77,63 @@ Future<CompanionIdentityReader> companionIdentityReader(Ref ref) async {
   final prefs = await SharedPreferences.getInstance();
   return (sourceKey) {
     final active = ref.read(companionPersonaProvider);
-    final owner = prefs.getString(_ownerKey);
-    if (sourceKey != null && owner != null && (sourceKey != owner || prefs.getString(_switchFromKey) == owner)) {
+    final owner = prefs.get(_ownerKey);
+    if (sourceKey != null && owner is String && _usesRoleBackup(prefs, sourceKey, owner)) {
       final saved = _savedIdentity(prefs, sourceKey);
       return (name: saved.name, persona: CompanionPersonaSettings(custom: saved.custom, callMe: active.callMe));
     }
     // The first installed character inherits the existing settings.
     return (name: ref.read(companionNameProvider), persona: active);
   };
+}
+
+bool _usesRoleBackup(SharedPreferences prefs, String key, String? owner) =>
+    owner != null && (key != owner || prefs.get(_switchFromKey) == owner);
+
+/// The room and the settings route resolve a role through the same live reader.
+final companionIdentityReaderProvider = FutureProvider<CompanionIdentityReader>(companionIdentityReader);
+
+/// Bound to the role whose settings were opened, including any write still
+/// pending when the user returns to the room or changes to another pack.
+class CompanionIdentityEditor {
+  CompanionIdentityEditor._(this._container, this._key, this._read, this._prefs);
+
+  final ProviderContainer _container;
+  final String? _key;
+  final CompanionIdentityReader _read;
+  final SharedPreferences _prefs;
+
+  static Future<CompanionIdentityEditor> open(ProviderContainer container, String? key) async {
+    final read = await container.read(companionIdentityReaderProvider.future);
+    final prefs = await SharedPreferences.getInstance();
+    await _queue;
+    return CompanionIdentityEditor._(container, key, read, prefs);
+  }
+
+  ({String? name, CompanionPersonaSettings persona}) get value => _read(_key);
+
+  Future<bool> save(String? name, CompanionPersonaSettings settings) =>
+      _queue = _queue.then((_) => _safely(() => _save(name, settings)));
+
+  Future<bool> _save(String? name, CompanionPersonaSettings settings) async {
+    final owner = _prefs.getString(_ownerKey);
+    final key = _key;
+    final personas = _container.read(companionPersonaProvider.notifier);
+    if (key != null && _usesRoleBackup(_prefs, key, owner)) {
+      await _confirmed(_prefs.setString('$_identityPrefix$key', jsonEncode({'name': name, 'custom': settings.custom})));
+      final active = _container.read(companionPersonaProvider);
+      if (active.callMe != settings.callMe) {
+        await personas.set(
+          CompanionPersonaSettings(custom: active.custom, callMe: settings.callMe),
+          requireSaved: true,
+        );
+      }
+    } else {
+      await _container.read(companionNameProvider.notifier).set(name, requireSaved: true);
+      await personas.set(settings, requireSaved: true);
+    }
+    return true;
+  }
 }
 
 Future<void> _confirmed(Future<bool> write) async {

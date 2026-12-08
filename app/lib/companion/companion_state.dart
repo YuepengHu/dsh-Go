@@ -871,10 +871,15 @@ final companionPersonaProvider = NotifierProvider<CompanionPersonaController, Co
 
 /// Set when the person renamed her elsewhere (她的设定): the room reacts once.
 class CompanionRenamed extends Notifier<String?> {
+  String? sourceKey;
+
   @override
   String? build() => null;
 
-  void set(String? name) => state = name;
+  void set(String? name, {String? sourceKey}) {
+    this.sourceKey = sourceKey;
+    state = name;
+  }
 }
 
 final companionRenamedProvider = NotifierProvider<CompanionRenamed, String?>(CompanionRenamed.new);
