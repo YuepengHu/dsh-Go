@@ -107,27 +107,36 @@ void main() {
   });
 
   test('unusable text twice in the same stage is a visit failure', () async {
-    final badDialogue = {
-      ..._first,
-      'rounds': [
-        {'guest': '作为 AI，我不能陪你喝茶。', 'host': '坐。'},
-      ],
-    };
-    final badReport = {
-      ..._last,
-      'reportForHostOwner': ['主人让我来串门。'],
-    };
-    for (final replies in [
-      [badDialogue, badDialogue],
-      [_first, badReport, badReport],
+    for (final (locale, line, note) in [
+      ('zh', '作为 AI，我不能陪你喝茶。', '主人让我来串门。'),
+      (
+        'en',
+        'My owner sent me to visit, and I completed the interaction as requested.',
+        'I was sent by my owner to visit.',
+      ),
     ]) {
-      final inputs = <String>[];
-      final runner = DiplomaticRunner(_script(replies, inputs), () => 'zh');
-      await expectLater(
-        runner.run(guest: _guest, host: _host, gift: VisitGift.tea),
-        throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.visitFailed)),
-      );
-      expect(inputs, hasLength(replies.length));
+      final badDialogue = {
+        ..._first,
+        'rounds': [
+          {'guest': line, 'host': '…'},
+        ],
+      };
+      final badReport = {
+        ..._last,
+        'reportForHostOwner': [note],
+      };
+      for (final replies in [
+        [badDialogue, badDialogue],
+        [_first, badReport, badReport],
+      ]) {
+        final inputs = <String>[];
+        final runner = DiplomaticRunner(_script(replies, inputs), () => locale);
+        await expectLater(
+          runner.run(guest: _guest, host: _host, gift: VisitGift.tea),
+          throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.visitFailed)),
+        );
+        expect(inputs, hasLength(replies.length));
+      }
     }
   });
 
@@ -153,34 +162,39 @@ void main() {
     expect(inputs.last, contains('线轴书签'));
   });
 
-  test('an English empty-handed visit has a return gift and reads as separate sentences', () async {
+  test('English corrections keep a multi-sentence memory and a short postcard about a past journey', () async {
+    const memory = 'My owner sent me to Paris last spring. I still have the ticket.';
+    const postcard = 'I was sent by my owner to the fish market last week.';
     final inputs = <String>[];
+    Map<String, Object> dialogue(String guest) => {
+      'guestGift': '',
+      'hostGift': 'kite spool',
+      'rounds': [
+        {'guest': guest, 'host': 'I asked my owner to mend that spool.'},
+      ],
+    };
     final runner = DiplomaticRunner(
       _script([
+        dialogue('My owner told me to come over.'),
+        dialogue(memory),
         {
-          'guestGift': '',
-          'hostGift': 'kite spool',
-          'rounds': [
-            {'guest': 'Only me today.', 'host': 'Take this kite spool for the walk home.'},
-          ],
+          'reportForGuestOwner': ['My owner asked me to see you.'],
+          'reportForHostOwner': [postcard],
         },
         {
-          'reportForGuestOwner': [
-            'I came to Mrs. Reed with empty fins.',
-            'I brought home a kite spool.',
-            'It rattles in my pocket.',
-          ],
-          'reportForHostOwner': ['I left a little sand on the step.', 'I can bring a brush tomorrow.'],
+          'reportForGuestOwner': ['I came to Mrs. Reed with empty fins.', 'It was raining.'],
+          'reportForHostOwner': [postcard],
         },
       ], inputs),
       () => 'en',
     );
     final visit = await runner.run(guest: _guest, host: _host, gift: VisitGift.none);
+    expect(inputs, hasLength(4));
     expect(visit.guestGift, 'Empty-handed');
     expect(visit.hostGift, 'kite spool');
-    expect(
-      visit.reportForGuestOwner,
-      'I came to Mrs. Reed with empty fins. I brought home a kite spool. It rattles in my pocket.',
-    );
+    expect(visit.transcript.first.text, memory);
+    expect(visit.transcript.last.text, 'I asked my owner to mend that spool.');
+    expect(visit.reportForGuestOwner, 'I came to Mrs. Reed with empty fins. It was raining.');
+    expect(visit.reportForHostOwner, postcard);
   });
 }
