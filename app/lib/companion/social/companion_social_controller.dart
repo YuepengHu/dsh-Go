@@ -21,6 +21,7 @@ import 'social_identity.dart';
 import 'social_invite_code.dart';
 import 'social_mail.dart';
 import 'social_public_text.dart';
+import 'social_room_sync.dart';
 import 'social_store.dart';
 import 'social_types.dart';
 
@@ -62,6 +63,7 @@ class RealCompanionSocialController extends CompanionSocialController {
 
   @override
   CompanionSocialState build() {
+    syncWhenRoomReopens(ref, _backgroundSync);
     final listener = AppLifecycleListener(onResume: _backgroundSync);
     ref.onDispose(listener.dispose);
     ref.listen(socialRosterChangeProvider, (_, _) {
