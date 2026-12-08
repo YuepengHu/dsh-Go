@@ -9,7 +9,7 @@ import { metaFor, pet } from './workshop-fixtures';
 
 it('completes review and withdrawal with local native R2 checksum/CAS/Range', async () => {
   const bundle = await build({ entryPoints: [fileURLToPath(new URL('../src/index.ts', import.meta.url))], bundle: true, write: false,
-    format: 'esm', platform: 'browser', target: 'es2022', external: ['node:zlib', 'cloudflare:workers'] });
+    format: 'esm', platform: 'browser', target: 'es2022', external: ['node:crypto', 'node:zlib', 'cloudflare:workers'] });
   const calls: string[] = []; let redirectAccount = false;
   const runtime = new Miniflare(convertV4MiniflareOptions({ modules: true, compatibilityDate: '2026-10-01', compatibilityFlags: ['nodejs_compat'],
     script: bundle.outputFiles[0]!.text, r2Buckets: ['BUCKET', 'DL'], bindings: { ADMIN_KEY: 'synthetic-admin-key-0123456789abcdef' },

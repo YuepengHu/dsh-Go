@@ -1,20 +1,56 @@
 // Signed JSON is serialized directly: JSON.stringify on a sorted object would
 // reorder integer-like property names before emitting them.
+export const FISH_CARD_LIMIT = 8192;
 const utf8 = new TextEncoder();
 
 function object(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
-export function canonicalJson(value: unknown): string {
-  if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isSafeInteger(value)) {
-    return JSON.stringify(value);
+type JsonPart = string | { value: unknown } | { close: string; container: object };
+
+export function canonicalJson(root: unknown): string {
+  const output: string[] = [];
+  const pending: JsonPart[] = [{ value: root }];
+  const ancestors = new Set<object>();
+  while (pending.length) {
+    const part = pending.pop()!;
+    if (typeof part === 'string') {
+      output.push(part);
+    } else if ('close' in part) {
+      output.push(part.close);
+      ancestors.delete(part.container);
+    } else {
+      const value = part.value;
+      if (value === null || typeof value === 'string' || typeof value === 'boolean' || Number.isSafeInteger(value)) {
+        output.push(JSON.stringify(value));
+        continue;
+      }
+      if (!Array.isArray(value) && !object(value)) throw new TypeError('Expected JSON with safe integers');
+      if (ancestors.has(value)) throw new TypeError('Cyclic JSON value');
+      ancestors.add(value);
+
+      // Queue children in reverse so emission follows array order or sorted keys.
+      if (Array.isArray(value)) {
+        output.push('[');
+        pending.push({ close: ']', container: value });
+        for (let i = value.length - 1; i >= 0; i--) {
+          pending.push({ value: value[i] });
+          if (i > 0) pending.push(',');
+        }
+      } else {
+        output.push('{');
+        pending.push({ close: '}', container: value });
+        const keys = Object.keys(value).sort();
+        for (let i = keys.length - 1; i >= 0; i--) {
+          const key = keys[i]!;
+          pending.push({ value: value[key] }, ':', JSON.stringify(key));
+          if (i > 0) pending.push(',');
+        }
+      }
+    }
   }
-  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
-  if (object(value)) {
-    return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + canonicalJson(value[key])).join(',') + '}';
-  }
-  throw new TypeError('Expected JSON with safe integers');
+  return output.join('');
 }
 
 /** Decode only the unique unpadded base64url spelling of a fixed-width value. */
@@ -66,7 +102,7 @@ export async function verifyFishCard(value: unknown, fishId: string): Promise<bo
     throw error;
   }
   // The full card adds one comma, the signature key, and its quoted ASCII value.
-  if (utf8.encode(canonical).length + ',"signature":""'.length + (signature as string).length > 8192) return false;
+  if (utf8.encode(canonical).length + ',"signature":""'.length + (signature as string).length > FISH_CARD_LIMIT) return false;
   const key = await crypto.subtle.importKey('raw', rawKey, 'Ed25519', false, ['verify']);
   return crypto.subtle.verify('Ed25519', key, sig, utf8.encode(canonical));
 }

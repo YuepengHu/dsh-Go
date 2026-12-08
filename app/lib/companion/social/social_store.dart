@@ -97,6 +97,18 @@ class SocialStore {
   static const inviteLifetime = Duration(minutes: 30);
   static const pulseInterval = Duration(seconds: 180);
   final Database _db;
+  String? _draftJson;
+  SocialCard? _draft;
+
+  // The porch associates unconfirmed field edits with this snapshot object.
+  SocialCard? _snapshotDraft(String? json) {
+    if (_draftJson != json) {
+      final card = _optionalCard(json);
+      _draft = card?.copyWith(tags: List.unmodifiable(card.tags));
+      _draftJson = json;
+    }
+    return _draft;
+  }
 
   T _transaction<T>(T Function() work, {bool write = true}) {
     _db.execute(write ? 'BEGIN IMMEDIATE' : 'BEGIN');
@@ -124,7 +136,7 @@ class SocialStore {
     return CompanionSocialState(
       ready: true,
       card: _optionalCard(prefs['card'] as String?),
-      draft: _optionalCard(prefs['draft'] as String?),
+      draft: _snapshotDraft(prefs['draft'] as String?),
       neighbors: [
         for (final row in peers)
           SocialNeighbor(
@@ -236,7 +248,10 @@ class SocialStore {
   });
 
   void saveDraft(SocialCard card) => _transaction(() {
-    final draft = _cardJson(card)..['draftGeneration'] = card.localDraftGeneration ?? rosterGeneration;
+    final draft = _cardJson(card)
+      ..['draftGeneration'] = card.localDraftGeneration ?? rosterGeneration
+      // Equal model output is still a new draft for the owner's editor.
+      ..['draftVersion'] = revision + 1;
     _db.execute('UPDATE settings SET draft=?', [jsonEncode(draft)]);
     _db.execute('UPDATE roster SET needs_draft=0');
   });

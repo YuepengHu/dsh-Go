@@ -18,6 +18,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'social_visit_comparison.dart';
 
 const _fixtures = 'test/companion/social/fixtures/visit_cases.json';
+const _usageGuide =
+    '用量单位为 token，数值取自供应方回执。总输入由未缓存输入、读缓存（复用已有缓存的输入）和写缓存（新建缓存的输入）相加得到。'
+    '缺少有效回执的分量记为 ?，明确报告为零的分量记为 0。输出上限是请求预算。';
 
 // Capture the same normalized receipt the app would otherwise put in its usage ledger.
 class _EvalUsage extends UsageStatsController {
@@ -67,11 +70,11 @@ void main() {
       final compare = Platform.environment['SOCIAL_VISIT_COMPARE'] == '1';
       final reveal = File('${out.path.substring(0, out.path.length - 3)}-reveal.md');
       await out.parent.create(recursive: true);
-      if (compare) await reveal.writeAsString('# 逐组揭盲与模型用量\n');
+      if (compare) await reveal.writeAsString('# 逐组揭盲与模型用量\n\n$_usageGuide\n');
 
       await out.writeAsString(
         '# 伙伴串门试跑\n\n$start UTC · 模型 `$model` · ${cases.length} 组\n'
-        '\n每组使用夹具提供的本机语言。用量取自供应方回执，问号表示未报告。\n'
+        '\n每组使用夹具提供的本机语言。$_usageGuide\n'
         '\n请给每项记 0–2 分，依次表示缺失、部分做到、清楚做到。每组另记一句作依据。\n',
       );
       var failures = 0;
@@ -108,7 +111,7 @@ void main() {
             };
             usageLines.add(
               '$phase ${usageLines.length + 1} · ${clock.elapsedMilliseconds} ms · '
-              '上限 $maxTokens · 输入 ${count('inputTokens')} · 读缓存 ${count('cacheReadTokens')} · '
+              '输出上限 $maxTokens · 未缓存输入 ${count('inputTokens')} · 读缓存 ${count('cacheReadTokens')} · '
               '写缓存 ${count('cacheWriteTokens')} · 输出 ${count('outputTokens')} · '
               '${usage.incomplete ? '部分回执 · ' : ''}$state',
             );
