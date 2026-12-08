@@ -437,6 +437,12 @@ class TavernScriptSnapshot {
   final TavernJsonObject _resourceRefs;
   final TavernScriptCapabilities capabilities;
   TavernJsonObject get resourceRefs => _scriptObject(_resourceRefs);
+
+  /// The captured card's display name, without copying its other resources.
+  String? get characterName => switch (_resourceRefs['characterData']) {
+    {'characterId': final String id, 'data': {'name': final String name}} when id == context.characterId => name,
+    _ => null,
+  };
 }
 
 class TavernScriptDelta {

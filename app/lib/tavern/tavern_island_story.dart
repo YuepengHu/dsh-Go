@@ -32,6 +32,7 @@ final class TavernIslandStory {
     this.global = const {},
     this.character = const {},
     this.characterName = '',
+    this.cardName,
     this.characterId,
   });
 
@@ -47,8 +48,11 @@ final class TavernIslandStory {
   /// The global and the character's variables.
   final Map<String, Object?> global, character;
 
-  /// The chat's character (SillyTavern's name2), and its id; none for a group.
+  /// The last assistant's name as it appears in the saved chat.
   final String characterName;
+
+  /// The current card's display name, when the snapshot includes a card.
+  final String? cardName;
   final String? characterId;
 
   factory TavernIslandStory.of(TavernScriptSnapshot s) {
@@ -78,6 +82,7 @@ final class TavernIslandStory {
       global: scope(TavernVariableScope.global),
       character: scope(TavernVariableScope.character),
       characterName: characterName,
+      cardName: s.characterName,
       characterId: s.memberCharacterIds.length == 1 ? s.memberCharacterIds.single : null,
     );
   }
@@ -119,6 +124,7 @@ final class TavernIslandStory {
       'role': role,
       'name1': persona,
       'name2': characterName,
+      if (cardName != null && cardName != characterName) 'cardName': cardName,
       'characterId': characterId,
       'chatId': chatId,
       'floors': {

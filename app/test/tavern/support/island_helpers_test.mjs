@@ -49,7 +49,7 @@ test('the current card name can change while a saved message keeps its speaker',
   const { window, run } = island();
   const context = window.SillyTavern.getContext();
   const saved = window.getChatMessages(2)[0].name;
-  assert.equal(context.name2, saved);
+  assert.equal(context.name2, '沈小姐');
 
   run("dshStoryUpdate({...dshStory, cardName: '新卡名'})");
   assert.equal(context.name2, '新卡名');
@@ -58,7 +58,7 @@ test('the current card name can change while a saved message keeps its speaker',
 
   run("dshStoryUpdate({...dshStory, cardName: ''})");
   assert.equal(context.name2, undefined);
-  run('dshStoryUpdate(dshStory)');
+  run('const savedStory = {...dshStory}; delete savedStory.cardName; dshStoryUpdate(savedStory)');
   assert.equal(context.name2, saved);
 });
 
@@ -90,7 +90,7 @@ test("SillyTavern.getContext(): the chat as ST keeps it, the names, the characte
   assert.equal(ctx.chat[4].is_user, true);
   assert.equal(ctx.chat[1], undefined);
   assert.equal(ctx.name1, '阿青');
-  assert.equal(ctx.name2, '沈鹿笙');
+  assert.equal(ctx.name2, '沈小姐');
   assert.equal(ctx.characterId, 'char-1');
   assert.deepEqual(plain(ctx.chatMetadata.variables), { chat: 3 });
   assert.equal(ctx.variables.local.get('chat'), 3);

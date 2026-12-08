@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:dsh_app/tavern/tavern_canvas_calls.dart';
 import 'package:dsh_app/tavern/tavern_interact.dart';
+import 'package:dsh_app/tavern/tavern_island_story.dart';
 import 'package:dsh_app/tavern/tavern_script_host.dart';
 import 'package:dsh_tavern/dsh_tavern.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -46,6 +47,25 @@ void main() {
     }
     return null;
   }
+
+  test('islands read a renamed card without renaming its saved greeting', () async {
+    await tavern.updateCharacterFields(character, {'name': 'Innkeeper', 'nickname': 'Keeper'});
+    final direct = await tavern.createChat(character);
+    Future<void> checkName(String expected) async {
+      final context = await tavern.scripts.openContext(TavernScriptContextSpec(instanceId: 'islands', chatId: direct));
+      try {
+        final story = TavernIslandStory.of(await tavern.scripts.snapshot(context.id));
+        expect(story.cardName, expected);
+        expect(story.words[0]?.name, 'Keeper');
+      } finally {
+        await tavern.scripts.closeContext(context.id);
+      }
+    }
+
+    await checkName('Innkeeper');
+    await tavern.updateCharacterFields(character, {'name': 'New Innkeeper'});
+    await checkName('New Innkeeper');
+  });
 
   test("the engine's changes reach the page holding the context, in order, as JSON", () async {
     final pages = TavernScriptPages();

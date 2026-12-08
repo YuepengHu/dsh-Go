@@ -314,6 +314,7 @@ void main() {
       character: const {'c': 2},
       last: (floor: 4, data: const {'n': 1}),
       characterName: '沈鹿笙',
+      cardName: '沈小姐',
       characterId: 'char-1',
     );
     final document = tavernIslandDocument(
