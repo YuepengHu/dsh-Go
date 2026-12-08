@@ -6986,6 +6986,89 @@ void main() {
     expect(delivered, isFalse);
   });
 
+  for (final testCase in [
+    (name: 'unchanged clock', initialAge: 30000, shift: 0, keep: true),
+    (name: 'clock moved backwards across midnight', initialAge: 30000, shift: -86400000, keep: true),
+    (name: 'one millisecond left after a forward clock correction', initialAge: 604759999, shift: 86400000, keep: true),
+    (name: 'exactly seven days after a backwards correction', initialAge: 604760000, shift: -86400000, keep: false),
+    (name: 'over seven days after a backwards correction', initialAge: 604760001, shift: -86400000, keep: false),
+    (name: 'clear', initialAge: 30000, shift: -86400000, keep: false),
+    (name: 'lock', initialAge: 30000, shift: -86400000, keep: false),
+    (name: 'permission revoked', initialAge: 30000, shift: -86400000, keep: false),
+  ]) {
+    test('a notice classified across a clock correction respects the original lifetime: ${testCase.name}', () async {
+      const week = 7 * 86400000, transit = 40000;
+      final inbox = _NoticeInbox();
+      addTearDown(inbox.events.close);
+      final sent = Completer<void>(), resume = Completer<void>(), returned = Completer<void>();
+      var wall = _now, elapsed = 100000;
+      final posted = wall - testCase.initialAge;
+      inbox.post('a', 'b' * 64, DateTime.fromMillisecondsSinceEpoch(posted), '小石 · 请留意周五送到门房的包裹');
+      final directory = Directory.systemTemp.createTempSync('notice-model-clock-');
+      addTearDown(() => directory.deleteSync(recursive: true));
+      final path = '${directory.path}/memory.sqlite';
+      final visit = await _Visit.open(
+        [_noticeOutput(remember: true)],
+        notices: inbox,
+        memoryPath: path,
+        clock: () => CompanionInitiativeClock(wallMs: wall, monoMs: elapsed, offsetMinutes: 480),
+        beforeReply: (_) async {
+          sent.complete();
+          await resume.future;
+          returned.complete();
+        },
+      );
+      try {
+        await sent.future.timeout(const Duration(seconds: 5));
+        final siblingAt = _now - 2 * 86400000;
+        final sibling = visit.memory.store.rememberNotice(
+          eventId: '4' * 64, notificationKey: '5' * 64, packageName: 'calendar', appName: '日历',
+          text: '会前要核对新的地点。', observedAtMs: siblingAt,
+          expectedControlRevision: visit.memory.store.archive['control_revision']! as int,
+        )!;
+        elapsed += transit;
+        wall += transit + testCase.shift;
+        if (testCase.name == 'clear') visit.memory.clearNoticeMemories();
+        if (testCase.name == 'lock') inbox.lock();
+        if (testCase.name == 'permission revoked') {
+          inbox.granted = false;
+          inbox.consentEpoch++;
+          inbox.events.add(++inbox.epoch);
+        }
+        resume.complete();
+        await returned.future.timeout(const Duration(seconds: 5));
+        final cancelled = testCase.name == 'clear' || testCase.name == 'lock' || testCase.name == 'permission revoked';
+        if (!cancelled) await inbox.firstJudged.future.timeout(const Duration(seconds: 5));
+        await pumpEventQueue();
+        expect(visit.requests, hasLength(1));
+        expect(inbox.judged, cancelled ? 0 : 1);
+        final cold = CompanionMemoryStore(sqlite3.open(path), nowMilliseconds: () => wall);
+        try {
+          for (final store in [visit.memory.store, cold]) {
+            final rows = store.noticeMemories();
+            final summaries = rows.where((row) => row['id'] != sibling['id']).toList();
+            expect(summaries, hasLength(testCase.keep ? 1 : 0));
+            if (testCase.name == 'clear') expect(rows, isEmpty);
+            if (!testCase.keep) continue;
+            final row = summaries.single;
+            expect(row['text'], '周五有包裹要领。');
+            expect(row['source_at_ms'], posted);
+            expect((row['source']! as Map)['observed_at_ms'], posted);
+            expect(rows.first['id'], posted > siblingAt ? row['id'] : sibling['id']);
+            final expires = wall + week - testCase.initialAge - transit;
+            expect(row['expires_at_ms'], expires);
+            expect(isMemoryContextEligible(row, nowMs: expires - 1), isTrue);
+            expect(isMemoryContextEligible(row, nowMs: expires), isFalse);
+          }
+        } finally {
+          cold.close();
+        }
+      } finally {
+        if (!resume.isCompleted) resume.complete();
+      }
+    });
+  }
+
   test('notice visit remembers a 48-hour event and discards a model result after lock', () async {
     final inbox = _NoticeInbox();
     addTearDown(inbox.events.close);
