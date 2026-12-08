@@ -212,6 +212,18 @@ if (page.label !== 'unset') throw Error('coordinate label changed');
     expect(tavernIslandNeeds('zod', "<script>const axis='z'; window[axis] ??= {string:()=>3}; label=window['z'].string()</script>"), isFalse);
   });
 
+  test('optional factory arguments can be handled by another function', () {
+    for (final example in [
+      "String(window['z']?.string()).toUpperCase()",
+      "look((window['z']?.string())).text",
+      "const key='z'; Object.keys(window).includes(key) ? z?.string().parse('ready') : 'unset'",
+      "const url=`https://example.test/`; var z;\nlabel=z?.string()?.parse('ready') ?? 'unset'",
+    ]) {
+      expect(tavernIslandNeeds('zod', '<script>$example</script>'), isFalse, reason: example);
+    }
+    expect(tavernIslandNeeds('zod', "<script>label=((window['z']?.string())).parse('ready')</script>"), isTrue);
+  });
+
   test('islands recognize quotes encoded in handlers and leave script text literal', () {
     for (final quote in ['&quot;', '&#34;', '&#x22;', '&apos;']) {
       expect(tavernIslandNeeds('zod', '<button onclick="z[${quote}string$quote]()">Read</button>'), isTrue);
