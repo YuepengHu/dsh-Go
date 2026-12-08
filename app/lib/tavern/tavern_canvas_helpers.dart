@@ -200,6 +200,7 @@ const _js = r'''
   // way ST runs them for display or for the prompt.
   var placements={user_input:1,ai_output:2,slash_command:3,world_info:5,reasoning:6};
   function regexFrom(s){
+    if(s==='')return null;
     var m=/^\/([\s\S]+)\/([dgimsuvy]*)$/.exec(String(s));
     try{return m?new RegExp(m[1],m[2]):new RegExp(String(s));}catch(e){return null;}
   }
