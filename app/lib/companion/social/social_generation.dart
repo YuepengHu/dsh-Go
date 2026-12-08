@@ -1,0 +1,66 @@
+import 'dart:convert';
+
+import 'package:flutter/widgets.dart' show StringCharacters;
+
+import '../../diagnostics/redact.dart';
+import 'social_models.dart' show SocialException, SocialFailure;
+
+typedef SocialModel = Future<String> Function({
+  required String system,
+  required String input,
+  required int maxTokens,
+  Future<void>? cancelled,
+});
+
+final _email = RegExp(r"[\w.!#$%&'*+/=?^`{|}~-]+@[\w-]+(?:\.[\w-]+)+", caseSensitive: false);
+final _url = RegExp(r'''(?:[a-z][\w+.-]*://|\bwww\.)[^\s<>"'，。！？；、]+''', caseSensitive: false);
+final _phone = RegExp(r'(?<![a-z\d])(?:\+?\d[ ().-]*){6,14}\d(?![a-z\d])', caseSensitive: false);
+final _path = RegExp(
+  r'''(?:[a-z]:[\\/]|\\\\|(?<![\w<])(?:~|\.{1,2})?/)[^\s\x00-\x1f<>"'，。！？；、]+''',
+  caseSensitive: false,
+);
+final _quotedPath = RegExp(r'''(["'])(?:[a-z]:[\\/]|\\\\|(?:~|\.{1,2})?/)[^\r\n]*?\1''', caseSensitive: false);
+final _privateKey = RegExp(r'-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)');
+final _residual = RegExp(
+  r'(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY|(?:密码|口令|密钥|手机号|手机号码|邮箱)\s*[:：=]\s*[^•\s])',
+  caseSensitive: false,
+);
+final _punctuation = RegExp(r'[。！？；，、.!?;,:：…]');
+
+String socialInput(String text) {
+  // Match complete contact details before the diagnostics line-length cutoff.
+  final cleaned = text
+      .replaceAll(_privateKey, redactionMark)
+      .replaceAll(_email, redactionMark)
+      .replaceAll(_url, redactionMark)
+      .replaceAll(_quotedPath, redactionMark)
+      .replaceAll(_path, redactionMark)
+      .replaceAll(_phone, redactionMark);
+  final masked = redactDiagnostics(cleaned);
+  // An unstructured credential declaration cannot safely supply a character trait.
+  return _residual.hasMatch(masked) ? redactionMark : masked;
+}
+
+String socialOutput(String text) {
+  final value = socialInput(text);
+  if ((_residual.hasMatch(text) && value == redactionMark) || socialInput(value) != value) {
+    throw const SocialException(SocialFailure.privateText);
+  }
+  return value;
+}
+
+String socialClip(String text, int limit) {
+  final chars = text.characters;
+  if (chars.length <= limit) return text;
+  final head = chars.take(limit).toList();
+  final stop = head.lastIndexWhere(_punctuation.hasMatch);
+  return (stop < 0 ? head : head.take(stop + 1)).join().trimRight();
+}
+
+Map<String, dynamic> socialJson(String text) {
+  final trimmed = text.trim();
+  final fenced = RegExp(r'^```(?:json)?\s*\n([\s\S]*?)\n```$', caseSensitive: false).firstMatch(trimmed);
+  final value = jsonDecode(fenced?.group(1) ?? trimmed);
+  if (value is! Map<String, dynamic>) throw const FormatException('Expected an object');
+  return value;
+}

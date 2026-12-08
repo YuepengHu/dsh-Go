@@ -8,6 +8,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../whale_island/whale_island_dna.dart';
+import 'social_card_drafter.dart';
+import 'social_model_transport.dart';
 
 /// The published half of a `dsh.fish.card.v2`: exactly what a neighbor sees.
 class SocialCard {
@@ -301,7 +303,7 @@ abstract interface class VisitRunner {
   Future<VisitOutcome> run({required SocialCard guest, required SocialCard host, required VisitGift gift, String? note});
 }
 
-final socialCardDrafterProvider = Provider<SocialCardDrafter>((ref) => throw UnimplementedError());
+final socialCardDrafterProvider = Provider<SocialCardDrafter>((ref) => ModelSocialCardDrafter(socialModel(ref), socialLanguage));
 final visitRunnerProvider = Provider<VisitRunner>((ref) => throw UnimplementedError());
 
 /// Overridden by the real controller once it is wired; until then the room
