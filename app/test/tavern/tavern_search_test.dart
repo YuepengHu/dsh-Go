@@ -33,6 +33,19 @@ class _PendingChoices extends PreviewTavern {
   }
 }
 
+class _DelayedSelectionReply extends PreviewTavern {
+  _DelayedSelectionReply() : super(tick: Duration.zero);
+
+  String? held;
+  final reply = Completer<void>();
+
+  @override
+  Future<void> selectSibling(String chatId, String nodeId, [int? index]) async {
+    await super.selectSibling(chatId, nodeId, index);
+    if (nodeId == held && index == null) await reply.future;
+  }
+}
+
 Future<(PreviewTavern, String)> _chat(WidgetTester tester) async {
   final tavern = PreviewTavern(tick: Duration.zero);
   final chat = (await tester.runAsync(() async {
@@ -160,6 +173,45 @@ void main() {
       expect((await tavern.path(chat)).last.nodeId, expected);
     });
   }
+
+  testWidgets('a later swipe keeps its branch when search returns late', (tester) async {
+    final tavern = _DelayedSelectionReply();
+    final (chat, left, middle, right) = (await tester.runAsync(() async {
+      final chat = await tavern.createChat('sample-innkeeper');
+      await tavern.send(chat, 'which version?').drain<void>();
+      final left = (await tavern.path(chat)).last.nodeId;
+      await tavern.edit(chat, left, 'search alternative one');
+      await tavern.regenerate(chat, left).drain<void>();
+      final middle = (await tavern.path(chat)).last.nodeId;
+      await tavern.edit(chat, middle, 'search alternative two');
+      await tavern.regenerate(chat, middle).drain<void>();
+      return (chat, left, middle, (await tavern.path(chat)).last.nodeId);
+    }))!;
+    await _pump(tester, tavern, TavernChatPage(chatId: chat));
+    final navigator = Navigator.of(tester.element(find.byType(TavernChatPage)));
+    unawaited(navigator.push(TavernSearchPage.route(chat)));
+    await tester.pumpAndSettle();
+    await _type(tester, 'search alternative');
+    tavern.held = middle;
+    for (final node in [middle, left]) {
+      await tester.tap(find.byKey(ValueKey('tavern-chat-search-hit-$node')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('tavern-chat-search-go')));
+      await tester.pumpAndSettle();
+    }
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect((await tavern.path(chat)).last.nodeId, middle);
+    final next = find.byKey(const ValueKey('tavern-next')).last;
+    await tester.ensureVisible(next);
+    await tester.tap(next);
+    await tester.pumpAndSettle();
+    expect((await tavern.path(chat)).last.nodeId, right);
+    tavern.reply.complete();
+    await tester.pumpAndSettle();
+    expect((await tavern.path(chat)).last.nodeId, right);
+    expect(find.byType(TavernChatPage), findsOneWidget);
+  });
 
   test('a hit shows the words around the match, cut before it', () {
     expect(tavernSearchSnippet('她说：\n去地下室看看。', '地下室'), ('她说： 去', '地下室', '看看。'));
