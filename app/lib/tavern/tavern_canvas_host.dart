@@ -48,10 +48,10 @@ const tavernCanvasHostJs = r'''
   function presetIdentity(p){var s=(p&&p.source)||{};return JSON.stringify([p&&p.ref,s.loadedPresetId||null]);}
   // One write at a time: an edit due while one is out waits for it, then is
   // compared with what that wrote (stAgain; a later one joins it).
-  var stTarget=null,stSaving=false,stAgain=false;
+  var stPendingCopy=null,stSaving=false,stAgain=false;
   function saveSettingsDebounced(){
     if(!stTimer)stBusy++;
-    stTarget=stCopyOf;
+    stPendingCopy=stCopy;
     clearTimeout(stTimer);stTimer=setTimeout(saveSettings,300);
   }
   // Not kept (refused, or another preset chosen meanwhile): the preset as it
@@ -60,31 +60,31 @@ const tavernCanvasHostJs = r'''
   function saveSettings(){
     stTimer=0;
     if(stSaving){if(stAgain)stBusy--;stAgain=true;return;}
-    var target=stTarget;stTarget=null;
-    if(presetIdentity(res.preset)!==target||stCopyOf!==target){dropEdit();return;}
+    var copy=stPendingCopy,target=stCopyOf;stPendingCopy=null;
+    if(copy!==stCopy||presetIdentity(res.preset)!==target){dropEdit();return;}
     var changed={},n=0;
     for(var k in stCopy||{})if(k!=='preset_settings_openai'&&JSON.stringify(stCopy[k])!==JSON.stringify(stBase[k])){changed[k]=clone(stCopy[k]);n++;}
     if(!n){stBusy--;return;}
     // The library's preset the chat uses, unless a working copy of it is what
     // generation reads: then that.
-    var src=res.preset.source||{},id=src.loadedPresetId;
+    var src=res.preset.source||{},id=src.loadedPresetId,version=res.preset.version;
     stSaving=true;
     (id&&!src.working?call('readPreset',{ref:{kind:'stored',presetId:id}}):Promise.resolve(res.preset)).then(function(s){
       return call('replacePreset',{ref:s.ref,raw:Object.assign(clone(s.raw),changed),expectedVersion:s.version});
     }).then(function(r){
-      if(stCopyOf===target)stBase=Object.assign({},stBase,changed);
-      if(r.ref.kind==='current'&&presetIdentity(res.preset)===target)res.preset=r;
+      if(stCopy===copy)stBase=Object.assign({},stBase,changed);
+      if(r.ref.kind==='current'&&presetIdentity(res.preset)===target&&res.preset.version===version)res.preset=r;
       stSaving=false;stBusy--;
       saveQueued();
     },function(e){
       stSaving=false;
-      // An edit of another preset, waiting or queued, goes on as it was.
-      if(stTarget!==null&&stTarget!==target){stBusy--;saveQueued();}
+      // Edits of a different copy, including a reopened preset, keep their turn.
+      if(stPendingCopy!==null&&stPendingCopy!==copy){stBusy--;saveQueued();}
       else{
-        // One of this preset goes too: the preset is read again as it is.
+        // An edit of the same copy goes too: read the current settings again.
         if(stAgain){stAgain=false;stBusy--;}
         if(stTimer){clearTimeout(stTimer);stTimer=0;stBusy--;}
-        stTarget=null;
+        stPendingCopy=null;
         dropEdit();
       }
       toastr.error(String(e&&e.message||e));
