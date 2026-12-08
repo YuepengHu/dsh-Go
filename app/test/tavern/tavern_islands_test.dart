@@ -169,6 +169,8 @@ void main() {
     ]) {
       expect(tavernIslandNeeds('zod', example), isFalse, reason: example);
     }
+    expect(tavernIslandNeeds('zod', '<input id="z" value="3"><script>label = z?.value</script>'), isFalse);
+    expect(tavernIslandNeeds('zod', '''<form><input name="z"><button onclick="window['z'].string()">Read</button></form>'''), isTrue);
     expect(tavernIslandNeeds('zod', "<script>var z; Mvu.getMvuData()</script>"), isTrue);
     final selected = tavernIslandNeeds('zod', '<script>$code</script>');
     final zod = await File('assets/tavern/zod-4.6.7.min.js').readAsString();
