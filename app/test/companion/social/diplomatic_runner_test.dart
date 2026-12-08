@@ -67,7 +67,7 @@ void main() {
 
   test('relaxed visit responses keep usable prose and the first four pairs', () async {
     const hello = '打扰啦，我带了桂花茶。\n外面刚下过雨。';
-    const goodbye = '伞落在门边了。\n我明天再来。';
+    const goodbye = '伞落在门边了。\n我明天再来';
     const pair = {'guest': hello, 'host': '来吧，地上还很滑。'};
     for (final (gift, count, home, postcard) in [
       (VisitGift.none, 5, ['  ', goodbye], ['第一张。', '第二张。', '第三张。', '第四张。']),
