@@ -65,8 +65,9 @@ const _module = r'''(?<![@.\w$])import\b\s*[\w${*'"(]|\bMvu\b|waitGlobalInitiali
 final _wantsZod = RegExp(
   r'''(?<![\w$.])z\s*(?:\??\.\s*[A-Za-z_$]|(?:\?\.\s*)?\[\s*["'][A-Za-z_$])|'''
   r'\b(?:window|globalThis|self)\s*\.\s*z\b|'
-  r'''(?<![\w$.])(?:window|globalThis|self)\s*(?:\?\.\s*z\b|(?:\?\.\s*)?\[\s*(?:"z"|'z')\s*\])|'''
+  r'''(?<![\w$.])(?:window|globalThis|self)\s*(?:\?\.\s*z(?![\p{ID_Continue}$\u200C\u200D\\])|(?:\?\.\s*)?\[\s*(?:"z"|'z')\s*\])|'''
   '$_module',
+  unicode: true,
 );
 final _wantsYaml = RegExp('\\bYAML\\b|$_module');
 
