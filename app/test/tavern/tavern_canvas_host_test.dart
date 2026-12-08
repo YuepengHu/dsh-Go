@@ -36,6 +36,18 @@ void main() {
     expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
   });
 
+  test('the streaming canvas follows a change in layout viewport height (under Node)', () async {
+    final dir = Directory.systemTemp.createTempSync('dsh-canvas-viewport-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/page.html')..writeAsStringSync(_canvas());
+    final result = await Process.run(
+      'node',
+      ['--test', 'test/tavern/support/canvas_stream_viewport_test.mjs'],
+      environment: {'DSH_CANVAS_VIEWPORT': file.path},
+    );
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+  });
+
   test("on the canvas: after the helpers, the preset delivered through it, ST's places made by the first script", () {
     final page = _canvas();
     expect(page, contains(tavernCanvasHostJs));
