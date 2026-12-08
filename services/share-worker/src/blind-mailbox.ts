@@ -8,6 +8,8 @@ import { sha256 } from './workshop-common';
 const ROUTE = /^\/api\/fish\/v1\/([a-f0-9]{20})\/(card|mail|mail\/ack)$/;
 const FRAME_LIMIT = 8192;
 const MAILBOX_LIMIT = 64 * 1024;
+const SOURCE_FRAMES = 8;
+const SOURCE_BYTES = 16 * 1024;
 const WEEK = 7 * 86_400_000;
 const WINDOW = 5 * 60_000;
 const PUBLIC = { 'Cache-Control': 'public, max-age=60' };
@@ -67,7 +69,7 @@ export async function fishMailbox(request: Request, env: Env): Promise<Response>
         method, body: String(bytes.length),
       });
       if (!quota.ok) return quota;
-      return await ns.get(ns.idFromName(fishId)).fetch(url, { method, body: bytes });
+      return await ns.get(ns.idFromName(fishId)).fetch(url, { method, headers: { 'X-Fish-Source': client }, body: bytes });
     }
 
     // Even a queue of 65,536 one-byte frames fits in a single ack of UUIDs.
@@ -111,6 +113,10 @@ export class BlindMailbox {
     const sql = this.state.storage.sql;
     sql.exec('CREATE TABLE IF NOT EXISTS frames (id TEXT PRIMARY KEY, at INTEGER NOT NULL, body TEXT NOT NULL, bytes INTEGER NOT NULL)');
     sql.exec('CREATE INDEX IF NOT EXISTS frame_time ON frames(at)');
+    // Keep the four-column frame table readable and writable by prior versions.
+    // Legacy rows have no source mapping and still count toward total capacity.
+    sql.exec('CREATE TABLE IF NOT EXISTS frame_sources (id TEXT PRIMARY KEY REFERENCES frames(id) ON DELETE CASCADE, source TEXT NOT NULL)');
+    sql.exec('CREATE INDEX IF NOT EXISTS frame_sources_source ON frame_sources(source)');
     sql.exec('CREATE TABLE IF NOT EXISTS seen (sig TEXT PRIMARY KEY, until INTEGER NOT NULL)');
     sql.exec('CREATE INDEX IF NOT EXISTS seen_until ON seen(until)');
     this.initialized = true;
@@ -167,8 +173,8 @@ export class BlindMailbox {
     await this.schedule();
   }
 
-  // Only fishMailbox can send requests to the binding. Its two internal headers
-  // carry the already-verified signature and time, never client-supplied metadata.
+  // Only fishMailbox can send requests to the binding. Its internal headers
+  // carry verified signature/time or the ingress-derived source digest.
   async fetch(request: Request): Promise<Response> {
     const action = new URL(request.url).pathname;
     const method = request.method;
@@ -185,10 +191,18 @@ export class BlindMailbox {
       this.expire(now);
       const sql = storage.sql;
       if (body) {
+        const source = request.headers.get('X-Fish-Source')!;
+        const pending = sql.exec<{ frames: number; bytes: number }>(
+          'SELECT COUNT(*) AS frames, COALESCE(SUM(f.bytes), 0) AS bytes FROM frame_sources AS s JOIN frames AS f ON f.id = s.id WHERE s.source = ?',
+          source,
+        ).one();
+        if (pending.frames >= SOURCE_FRAMES || pending.bytes + body.length > SOURCE_BYTES) return error(429, 'mailbox_full');
         const used = this.usedBytes();
         if (used + body.length > MAILBOX_LIMIT) return error(413, 'mailbox_full');
         const encoded = btoa(String.fromCharCode(...body)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-        sql.exec('INSERT INTO frames VALUES (?, ?, ?, ?)', crypto.randomUUID(), now, encoded, body.length);
+        const id = crypto.randomUUID();
+        sql.exec('INSERT INTO frames VALUES (?, ?, ?, ?)', id, now, encoded, body.length);
+        sql.exec('INSERT INTO frame_sources VALUES (?, ?)', id, source);
         this.frameBytes = used + body.length;
         return done();
       }

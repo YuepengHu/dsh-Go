@@ -89,7 +89,7 @@ String socialInput(String text) {
 
 String socialOutput(String text) {
   final value = socialInput(text);
-  if ((_residual.hasMatch(text) && value == redactionMark) || socialInput(value) != value) {
+  if ((_residual.hasMatch(text) && value == redactionMark) || (value != text && socialInput(value) != value)) {
     throw const SocialException(SocialFailure.privateText);
   }
   return value;
@@ -126,17 +126,17 @@ final _writing = RegExp('[^\\s\\p{Cc}\\p{Cf}$_invisibleForms]', unicode: true);
 final _visibleCharacter = RegExp('[^\\p{P}\\p{C}\\s$_invisibleForms]', unicode: true);
 
 String socialClip(String text, int limit) {
-  final chars = text.characters;
-  if (chars.length <= limit) return text;
-  final head = chars.take(limit).toList();
+  final prefix = text.characters.take(limit);
+  if (prefix.string.length == text.length) return text;
+  final head = prefix.toList();
   final stop = head.lastIndexWhere(_punctuation.hasMatch);
   return (stop < 0 ? head : head.take(stop + 1)).join().trimRight();
 }
 
 Map<String, dynamic> socialJson(String text) {
   final trimmed = text.trim();
-  final fenced = RegExp(r'^```(?:json)?\s*\n([\s\S]*?)\n```$', caseSensitive: false).firstMatch(trimmed);
-  final value = jsonDecode(fenced?.group(1) ?? trimmed);
+  final fenced = RegExp(r'^```(?:json)?\s*\n([\s\S]*?)\n[ \t]*```$', caseSensitive: false).firstMatch(trimmed);
+  final value = jsonDecode(fenced?.group(1)?.trim() ?? trimmed);
   if (value is! Map<String, dynamic>) throw const FormatException('Expected an object');
   return value;
 }
