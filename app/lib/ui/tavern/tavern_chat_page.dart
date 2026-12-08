@@ -1498,6 +1498,11 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
       case _MessageAction.copy:
         await Clipboard.setData(ClipboardData(text: message.text));
       case _MessageAction.readAloud:
+        if (reading) {
+          // Honor the stop action that was shown, even if playback has moved.
+          _readAloud.stopWhere((id) => id == readId);
+          return;
+        }
         // What the bubble shows (through the display regex), not what is stored.
         final ask = ++_readAsk;
         final shown = await _tavern.displayText(widget.chatId, nodeId: message.nodeId, text: message.text);
