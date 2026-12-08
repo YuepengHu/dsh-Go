@@ -16,13 +16,17 @@ void main() {
   late SignedSocialCard card;
   final origin = Uri.parse('https://worker.invalid');
   SocialClient client(Future<http.Response> Function(http.Request) handler) => SocialClient(
-    origin: origin, httpClient: MockClient(handler), now: () => DateTime.fromMillisecondsSinceEpoch(1000),
+    origin: origin,
+    httpClient: MockClient(handler),
+    now: () => DateTime.fromMillisecondsSinceEpoch(1000),
   );
 
   setUpAll(() async {
     self = await SocialIdentity.load(MemorySecretStore());
     card = await const SocialCardCodec().sign(
-      SocialCard(fishId: self.fishId, fishName: '河豚', ownerAlias: ''), self, updatedAtMs: 17,
+      SocialCard(fishId: self.fishId, fishName: '河豚', ownerAlias: ''),
+      self,
+      updatedAtMs: 17,
     );
   });
 
@@ -34,7 +38,9 @@ void main() {
       final time = req.headers['X-Fish-Time']!;
       expect(times.add(time), isTrue);
       expect(key, self.signingKey);
-      final payload = utf8.encode('dsh.fish.req.v1\n${req.method}\n${req.url.path}\n$time\n${sha256.convert(req.bodyBytes)}');
+      final payload = utf8.encode(
+        'dsh.fish.req.v1\n${req.method}\n${req.url.path}\n$time\n${sha256.convert(req.bodyBytes)}',
+      );
       expect(await SocialIdentity.verify(payload, signingKey: key, signature: req.headers['X-Fish-Sig']!), isTrue);
       writes.add('${req.method} ${req.url.path} ${utf8.decode(req.bodyBytes)}');
       return http.Response('{"frames":[]}', 200);
@@ -44,18 +50,27 @@ void main() {
     await api.ackMail(self, ['17']);
     await api.deleteCard(self);
     final base = '/api/fish/v1/${self.fishId}';
-    expect(writes, ['PUT $base/card ${card.canonical}', 'GET $base/mail ', 'GET $base/mail ',
-      'POST $base/mail/ack {"ids":["17"]}', 'DELETE $base/card ']);
+    expect(writes, [
+      'PUT $base/card ${card.canonical}',
+      'GET $base/mail ',
+      'GET $base/mail ',
+      'POST $base/mail/ack {"ids":["17"]}',
+      'DELETE $base/card ',
+    ]);
   });
 
   test('small clock corrections cannot repeat a live request signature', () async {
     var clock = DateTime.utc(2026, 12, 9, 12);
     final start = clock.millisecondsSinceEpoch;
     final times = <int>[];
-    final api = SocialClient(origin: origin, now: () => clock, httpClient: MockClient((req) async {
-      times.add(int.parse(req.headers['X-Fish-Time']!));
-      return http.Response('{"frames":[]}', 200);
-    }));
+    final api = SocialClient(
+      origin: origin,
+      now: () => clock,
+      httpClient: MockClient((req) async {
+        times.add(int.parse(req.headers['X-Fish-Time']!));
+        return http.Response('{"frames":[]}', 200);
+      }),
+    );
     await api.fetchMail(self);
     clock = clock.add(const Duration(milliseconds: 1));
     await api.fetchMail(self);
@@ -74,8 +89,10 @@ void main() {
       return http.Response.bytes(utf8.encode(card.canonical), 200);
     });
     expect((await api.getCard(self.fishId))?.canonical, card.canonical);
-    await expectLater(api.getCard('0' * 20),
-        throwsA(isA<SocialClientException>().having((e) => e.code, 'code', 'bad_card')));
+    await expectLater(
+      api.getCard('0' * 20),
+      throwsA(isA<SocialClientException>().having((e) => e.code, 'code', 'bad_card')),
+    );
     expect(await client((_) async => http.Response('', 404)).getCard(self.fishId), isNull);
   });
 
@@ -98,12 +115,17 @@ void main() {
   });
 
   test('one corrupt entry retains its ack ID and does not starve later mail', () async {
-    final api = client((_) async => http.Response(jsonEncode({
-      'frames': [
-        {'id': 'a', 'body': '*/', 'at': 1},
-        {'id': 'b', 'body': '_w', 'at': 2},
-      ],
-    }), 200));
+    final api = client(
+      (_) async => http.Response(
+        jsonEncode({
+          'frames': [
+            {'id': 'a', 'body': '*/', 'at': 1},
+            {'id': 'b', 'body': '_w', 'at': 2},
+          ],
+        }),
+        200,
+      ),
+    );
     final frames = await api.fetchMail(self);
     expect(frames.map((f) => f.id), ['a', 'b']);
     expect(frames.first.body, isEmpty);
@@ -113,14 +135,22 @@ void main() {
   test('maps Worker and network failures while retaining the Worker error code', () async {
     for (final (status, code, failure) in [
       (413, 'mailbox_full', SocialFailure.rateLimited),
-      (413, 'too_large', SocialFailure.inviteInvalid),
+      (413, 'too_large', SocialFailure.offline),
+      (401, 'bad_signature', SocialFailure.offline),
       (429, 'rate_limited', SocialFailure.rateLimited),
     ]) {
       final api = client((_) async => http.Response(jsonEncode({'error': code}), status));
-      await expectLater(api.postMail(self.fishId, Uint8List(1)), throwsA(isA<SocialClientException>()
-        .having((e) => e.code, 'code', code).having((e) => e.failure, 'failure', failure)));
+      await expectLater(
+        api.postMail(self.fishId, Uint8List(1)),
+        throwsA(
+          isA<SocialClientException>().having((e) => e.code, 'code', code).having((e) => e.failure, 'failure', failure),
+        ),
+      );
     }
     final api = client((_) async => throw http.ClientException('closed'));
-    await expectLater(api.pulse(), throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.offline)));
+    await expectLater(
+      api.pulse(),
+      throwsA(isA<SocialException>().having((e) => e.failure, 'failure', SocialFailure.offline)),
+    );
   });
 }

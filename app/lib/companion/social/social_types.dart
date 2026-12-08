@@ -221,6 +221,7 @@ class CompanionSocialState {
   /// The postcard from a trip that just ended, until the room has told the
   /// owner about it ([CompanionSocialController.acknowledgeHomecoming]).
   final VisitPostcard? homecoming;
+
   /// A trip that failed after departure; cleared on the next trip or acknowledgement.
   final SocialFailure? visitFailure;
   final SocialPace pace;
@@ -264,7 +265,7 @@ class SocialException implements Exception {
   String toString() => 'SocialException(${failure.name})';
 }
 
-/// Every method that can fail throws [SocialException].
+/// Expected user-facing failures carry a [SocialException].
 abstract class CompanionSocialController extends Notifier<CompanionSocialState> {
   /// Fetch waiting mail and retry pending delivery when the room opens or resumes.
   Future<void> sync() async {}
@@ -275,10 +276,12 @@ abstract class CompanionSocialController extends Notifier<CompanionSocialState> 
   /// Publish [card] as neighbors will see it (「就穿这件出门」).
   Future<void> publishCard(SocialCard card);
 
-  Future<SocialInvite> createInvite();
+  /// Returns null if the active companion changes before the invite is ready.
+  Future<SocialInvite?> createInvite();
 
   /// [text] is a scanned QR or anything pasted that contains an invite link.
-  Future<SocialNeighbor> acceptInvite(String text);
+  /// Returns null when a companion change cancels the pending action.
+  Future<SocialNeighbor?> acceptInvite(String text);
 
   /// Starts a trip; returns once she has left. [note] is「顺便带句话」.
   Future<void> sendVisit(String fishId, {required VisitGift gift, String? note});
