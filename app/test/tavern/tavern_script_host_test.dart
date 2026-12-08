@@ -52,21 +52,13 @@ void main() {
     final group = await tavern.createGroupChat([character], addGreetings: false);
     final characterIds = <Object?>[];
     for (final chatId in [chat, group]) {
-      await tavern.sendOnly(chatId, '查看名册');
-      final message = (await tavern.path(chatId)).last;
+      final message = await tavern.sendOnly(chatId, '查看名册');
       final context = await tavern.scripts.openContext(TavernScriptContextSpec(instanceId: 'islands', chatId: chatId));
       try {
         final story = TavernIslandStory.of(await tavern.scripts.snapshot(context.id));
-        final floor = story.forMessage(
-          message.nodeId,
-          text: message.text,
-          name: message.speaker,
-          user: message.role == TavernRole.user,
-          chatId: chatId,
-        )!;
-        expect(floor['role'], 'user');
-        expect(floor.containsKey('characterId'), isTrue);
-        characterIds.add(floor['characterId']);
+        final words = story.words[story.floors[message.nodeId]!.floor]!;
+        expect((words.name, words.role, words.message), (message.speaker, 'user', '查看名册'));
+        characterIds.add(story.characterId);
       } finally {
         await tavern.scripts.closeContext(context.id);
       }
