@@ -44,4 +44,16 @@ void main() {
     expect(page, contains('function startFrame(s){\n    hostAnchors();'));
     expect(page, contains("if(d.kind==='press'){press(d.id);return;}"));
   });
+
+  test('variable helpers keep JSON values independent without serializing each scalar', () async {
+    final dir = Directory.systemTemp.createTempSync('dsh-variable-scalars-');
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final page = File('${dir.path}/canvas.html')..writeAsStringSync(_canvas());
+    final result = await Process.run(
+      'node',
+      ['--test', 'test/tavern/support/canvas_variable_scalars_test.mjs'],
+      environment: {'DSH_CANVAS_PAGE': page.path},
+    );
+    expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+  });
 }
