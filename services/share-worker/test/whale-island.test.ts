@@ -435,6 +435,34 @@ describe('POST /api/island/claim and GET /api/island/stats', () => {
     expect(wrongStats.headers.get('Allow')).toBe('GET');
   });
 
+  it('rate limits each client before GitHub verification and preserves its island on retry', async () => {
+    const { env, uploadBurst, registryNs } = makeRegistryEnv();
+    uploadBurst.allow = 1;
+    const fetcher = vi.fn(mockGitHubFetcher({ userBody: { id: 401, login: 'keeper' } }));
+    const claim = (ip: string) => {
+      const request = claimRequest('Bearer gho_owner');
+      request.headers.set('CF-Connecting-IP', ip);
+      return claimWhaleIsland(request, env, fetcher);
+    };
+
+    const first = await claim('2001:db8:1:2::1');
+    expect(first.status).toBe(200);
+    const island = await first.json();
+    const blocked = await claim('2001:db8:1:2::2');
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get('Retry-After')).toBe('60');
+    expect(await blocked.json()).toEqual({ error: 'rate_limited' });
+    expect(fetcher).toHaveBeenCalledTimes(2); // only /user and /user/starred for the first claim
+    expect(uploadBurst.keys.join(' ')).not.toContain('2001:db8');
+    const otherClient = await claim('2001:db8:1:3::2');
+    expect(otherClient.status).toBe(200);
+    expect(await otherClient.json()).toEqual(island);
+
+    uploadBurst.counts.clear(); // Next limiter period.
+    expect(await (await claim('2001:db8:1:2::1')).json()).toEqual(island);
+    expect(registryNs.getInstance().storage.sql.exec('SELECT * FROM islands').toArray()).toHaveLength(1);
+  });
+
   it('assigns sequential serial numbers, enforces idempotency on repeat claims, and refreshes renamed handles', async () => {
     const { env, registryNs } = makeRegistryEnv();
     let now = T0;
@@ -644,9 +672,10 @@ describe('POST /api/island/claim and GET /api/island/stats', () => {
     const { registry } = registryNs.getInstance();
 
     const gate = Promise.withResolvers<void>();
+    const bothStarted = Promise.withResolvers<void>();
     let entered = 0;
     registry.deriveDna = async (githubId, saltHex, attempt = 0) => {
-      entered++;
+      if (++entered === 2) bothStarted.resolve();
       await gate.promise;
       return deriveWhaleIslandDna(githubId, saltHex, attempt);
     };
@@ -654,7 +683,7 @@ describe('POST /api/island/claim and GET /api/island/stats', () => {
     const fetcher = mockGitHubFetcher({ userBody: { id: 777, login: 'racer' }, starStatus: 204 });
     const p1 = claimWhaleIsland(claimRequest('Bearer gho_race'), env, fetcher);
     const p2 = claimWhaleIsland(claimRequest('Bearer gho_race'), env, fetcher);
-    while (entered < 2) await Promise.resolve();
+    await bothStarted.promise;
     gate.resolve();
 
     const [r1, r2] = await Promise.all([p1, p2]);
