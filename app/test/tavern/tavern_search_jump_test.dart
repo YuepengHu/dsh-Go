@@ -133,8 +133,8 @@ void main() {
       final page = platform.controller;
       expect(page.document, isNotEmpty);
 
-      Future<Map<String, dynamic>> replay({String? target, bool beforeDraw = false}) async =>
-          (await tester.runAsync(() => page.replay(target: target, beforeDraw: beforeDraw)))!;
+      Future<Map<String, dynamic>> replay({String? target, bool beforeDraw = false, List<String?>? commands}) async =>
+          (await tester.runAsync(() => page.replay(target: target, beforeDraw: beforeDraw, commands: commands)))!;
 
       Future<void> ready() async {
         final boot = await replay();
@@ -143,6 +143,7 @@ void main() {
         await _settle(tester);
       }
 
+      Object? firstCompletion;
       if (!delayedReady) await ready();
       for (var visit = 0; visit < 2; visit++) {
         if (visit > 0) {
@@ -163,7 +164,36 @@ void main() {
         final jumps = result['jumps'] as List<dynamic>;
         expect(jumps, hasLength(visit + 1));
         expect(jumps.last['node'], target);
-        page.receive(jumps.last);
+        if (n == 30 && visit == 0) {
+          firstCompletion = jumps.single; // The first response has not arrived at the host.
+        } else if (n == 30) {
+          expect(jumps.first['request'], isNot(jumps.last['request']));
+          page.receive(firstCompletion); // The second request is still outstanding.
+          page.operations.clear();
+          await ready(); // Same host document number, fresh JavaScript state.
+          final resumed = await replay(target: target);
+          expect(resumed['visible'], isTrue, reason: 'The old completion cannot consume the newer request');
+          final completion = (resumed['jumps'] as List<dynamic>).single;
+          expect(completion['request'], jumps.last['request']);
+          page.receive(completion);
+
+          // Obtain both real window render commands from this same chat. A
+          // render already on its way may land just after the smaller window
+          // first showed the requested row. No second jump is sent to rescue it.
+          final small = [...page.operations];
+          await _pickHit(tester, chat, 3);
+          await tester.tap(find.byKey(const ValueKey('tavern-chat-search-go')));
+          await _settle(tester);
+          final growing = page.operations
+              .skip(small.length)
+              .whereType<String>()
+              .where((cmd) => cmd.contains('dsh.render('));
+          final after = await replay(target: target, commands: [...small, ...growing]);
+          expect(after['rows'], 81);
+          expect(after['visible'], isTrue, reason: 'The chosen row disappeared when the larger window landed');
+        } else {
+          page.receive(jumps.last);
+        }
         if (visit == 0) {
           final early = await replay(target: target, beforeDraw: true);
           expect(early['visible'], isTrue, reason: 'The row was added after the request');

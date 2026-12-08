@@ -57,13 +57,13 @@ class SearchCanvasController extends PlatformWebViewController {
 
   void receive(Object? packet) => bridge.onMessageReceived(JavaScriptMessage(message: jsonEncode(packet)));
 
-  Future<Map<String, dynamic>> replay({String? target, bool beforeDraw = false}) async {
+  Future<Map<String, dynamic>> replay({String? target, bool beforeDraw = false, List<String?>? commands}) async {
     final dir = Directory.systemTemp.createTempSync('canvas-search-');
     try {
       final input = File('${dir.path}/commands.json');
       input.writeAsStringSync(jsonEncode({
         'html': document,
-        'operations': operations,
+        'operations': commands ?? operations,
         'target': target,
         'beforeDraw': beforeDraw,
       }));
