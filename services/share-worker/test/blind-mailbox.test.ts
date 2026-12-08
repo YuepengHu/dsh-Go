@@ -207,4 +207,49 @@ describe('fish cards and blind mail', () => {
     expect((await post(bytes, '2001:db8::4', identity())).status).toBe(204);
     await expectError(await post(Uint8Array.of(1), '2001:db8::4', identity()), 429, 'rate_limited');
   });
+
+  it('never ages a later admission before an earlier one across a wall-clock correction and cold restart', async () => {
+    const { post, quotas } = setup();
+    const later = START + 600_000;
+    const boxes = Array.from({ length: 5 }, identity);
+    const bytes = new Uint8Array(8192);
+    // Commit 256 KiB across four recipients, with a backward clock correction in between.
+    for (let i = 0; i < 32; i++) {
+      vi.setSystemTime(i < 16 ? later : START);
+      expect((await post(bytes, undefined, boxes[Math.floor(i / 8)])).status).toBe(204);
+    }
+    const [name] = quotas.objects.keys();
+    quotas.restart(name!);
+    vi.setSystemTime(START + HOUR);
+    await quotas.entry(name!).object.alarm();
+    expect(quotas.entry(name!).storage.alarm).toBe(later + HOUR);
+    await expectError(await post(Uint8Array.of(1), undefined, boxes[4]), 429, 'rate_limited');
+    vi.setSystemTime(later + HOUR - 1);
+    await expectError(await post(bytes, undefined, boxes[4]), 429, 'rate_limited');
+    vi.setSystemTime(later + HOUR);
+    await quotas.entry(name!).object.alarm();
+    expect((await post(bytes, undefined, boxes[4])).status).toBe(204);
+  });
+
+  it('restores the admission order of an older client quota before pruning and scheduling', async () => {
+    const quotas = namespace(FishMailQuota);
+    const { object, storage } = quotas.entry('opaque-test-name');
+    const peak = START + 1000;
+    // A prior Worker stored raw clock readings in commit order.
+    storage.kv.put('deliveries', [
+      { at: START - 3000, bytes: 128 }, { at: peak, bytes: 2 }, { at: START - 1000, bytes: 2 },
+    ]);
+    vi.setSystemTime(START - 3000 + HOUR);
+    await object.alarm();
+    expect(storage.alarm).toBe(peak + HOUR);
+    // A rolling-byte budget of 256 KiB admits this amount only after BOTH remaining charges expire.
+    const reserve = (n: number) => object.fetch(new Request('https://quota/reserve', { method: 'POST', body: String(n) }));
+    // Fill all but three bytes, respecting the Worker's per-frame ingress cap.
+    for (let i = 0; i < 31; i++) expect((await reserve(8192)).status).toBe(204);
+    expect((await reserve(8185)).status).toBe(204);
+    vi.setSystemTime(START - 1000 + HOUR);
+    await expectError(await reserve(4), 429, 'rate_limited');
+    vi.setSystemTime(peak + HOUR);
+    expect((await reserve(4)).status).toBe(204);
+  });
 });
