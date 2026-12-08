@@ -185,6 +185,7 @@ class CompanionSocialState {
   const CompanionSocialState({
     this.ready = false,
     this.card,
+    this.hostingPending = false,
     this.draft,
     this.drafting = false,
     this.neighbors = const [],
@@ -200,8 +201,11 @@ class CompanionSocialState {
   /// False until this phone's social identity is loaded.
   final bool ready;
 
-  /// The card neighbors currently see; null until the first confirmation.
+  /// Most recently confirmed card. Visibility also depends on [hidden] and [hostingPending].
   final SocialCard? card;
+
+  /// A requested publish or withdrawal still needs a response from the relay.
+  final bool hostingPending;
 
   /// A drafted card waiting for「就穿这件出门」.
   final SocialCard? draft;
