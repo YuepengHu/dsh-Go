@@ -80,6 +80,24 @@ test("SillyTavern.getContext(): the chat as ST keeps it, the names, the characte
   assert.throws(() => ctx.variables.local.set('chat', 4), /Read only in an island/);
 });
 
+test('overlapping event emissions invoke a one-time island listener only once', async () => {
+  const { window } = island();
+  const once = [];
+  const every = [];
+  let release;
+  const waiting = new Promise(resolve => { release = resolve; });
+  window.eventOn('paint', value => value === 'first' ? waiting : undefined);
+  window.eventOnce('paint', value => once.push(value));
+  window.eventOn('paint', value => every.push(value));
+  const first = window.eventEmit('paint', 'first');
+  await window.eventEmit('paint', 'second');
+  release();
+  await first;
+  await window.eventEmit('paint', 'third');
+  assert.deepEqual(once, ['second']);
+  assert.deepEqual(every, ['second', 'first', 'third']);
+});
+
 test("MVU's update events fire when the app says the story moved, not when it did not", async () => {
   const { run } = island();
   run("window.seen=[];eventOn(Mvu.events.VARIABLE_UPDATE_ENDED,function(v,before){seen.push([v.n,before.n]);});");
@@ -100,22 +118,4 @@ test("toastr is the app's notice, its text only", () => {
     { type: 'toast', level: 'success', title: '变量', message: '存好了', id: 1 },
     { type: 'toastClear', id: null },
   ]);
-});
-
-test('overlapping event emissions invoke a one-time island listener only once', async () => {
-  const { window } = island();
-  const once = [];
-  const every = [];
-  let release;
-  const waiting = new Promise(resolve => { release = resolve; });
-  window.eventOn('paint', value => value === 'first' ? waiting : undefined);
-  window.eventOnce('paint', value => once.push(value));
-  window.eventOn('paint', value => every.push(value));
-  const first = window.eventEmit('paint', 'first');
-  await window.eventEmit('paint', 'second');
-  release();
-  await first;
-  await window.eventEmit('paint', 'third');
-  assert.deepEqual(once, ['second']);
-  assert.deepEqual(every, ['second', 'first', 'third']);
 });
