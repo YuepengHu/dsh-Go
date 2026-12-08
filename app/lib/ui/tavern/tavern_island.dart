@@ -313,7 +313,7 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
     if (waiting == _waiting && libs.length == _libraries.length && from == _storyFrom) return missing;
     _storyFrom = from;
     // What else moves without loading the page again.
-    const told = ['latest', 'chat', 'last', 'global', 'character', 'floors'];
+    const told = ['latest', 'chat', 'last', 'global', 'character', 'floors', 'cardName'];
     final own = read == null ? null : jsonEncode({...read}..removeWhere((k, _) => told.contains(k)));
     final moved = _story != null && read != null && own == _storyKey;
     // Kept for whenever it loads again (a theme change), though not a reason to.
