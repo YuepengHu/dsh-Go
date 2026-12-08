@@ -385,15 +385,19 @@ export async function claimWhaleIsland(
     return json(429, { error: 'rate_limited' }, { 'Retry-After': '60' });
   }
 
-  let body: { fishId?: unknown } | null;
-  try {
-    body = await request.json();
-  } catch {
-    return json(400, { error: 'bad_request' });
-  }
-  const fishId = body?.fishId;
-  if (typeof fishId !== 'string' || fishId.length !== 20 || /[^a-f0-9]/.test(fishId)) {
-    return json(400, { error: 'bad_request' });
+  // Builds released before social cards post an empty body. They still get
+  // their island; only a request naming a fishId receives a proof.
+  const raw = await request.text();
+  let fishId: unknown;
+  if (raw !== '') {
+    try {
+      fishId = (JSON.parse(raw) as { fishId?: unknown } | null)?.fishId;
+    } catch {
+      return json(400, { error: 'bad_request' });
+    }
+    if (typeof fishId !== 'string' || !/^[a-f0-9]{20}$/.test(fishId)) {
+      return json(400, { error: 'bad_request' });
+    }
   }
 
   const verified = await verifyGitHubStargazer(token, fetcher);
@@ -411,6 +415,7 @@ export async function claimWhaleIsland(
     });
     const payload = await res.json<RegistryClaim>();
     if (!res.ok) return json(res.status, payload);
+    if (typeof fishId !== 'string') return json(res.status, payload);
     const claim: WhaleIslandClaimResponse = { ...payload, fishId };
     if (env.ISLAND_ATTEST_KEY) {
       const key = await importAttestKey(env.ISLAND_ATTEST_KEY, false);

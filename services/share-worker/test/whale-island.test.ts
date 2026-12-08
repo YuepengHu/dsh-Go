@@ -370,7 +370,7 @@ describe('POST /api/island/claim and GET /api/island/stats', () => {
     const { env, registryNs } = makeRegistryEnv();
     const fetcher = vi.fn(mockGitHubFetcher({}));
     const invalid = [
-      '', '{', '{}', 'null', '[]', '123',
+      '{', '{}', 'null', '[]', '123',
       ...[null, 123, '', '0'.repeat(19), '0'.repeat(21), 'A'.repeat(20), 'g'.repeat(20),
         SAMPLE_FISH_ID + '\n', ' ' + SAMPLE_FISH_ID].map(fishId => JSON.stringify({ fishId })),
     ];
@@ -576,6 +576,13 @@ describe('POST /api/island/claim and GET /api/island/stats', () => {
     expect(await claim(OTHER_FISH_ID)).toEqual(next);
     expect(await claim()).toEqual(first);
     expect(await Promise.all([claim(), claim(OTHER_FISH_ID)])).toEqual([first, next]);
+    // Earlier builds post no body: they keep their island and get no proof.
+    const legacy = await worker.fetch(new Request(`${ORIGIN}/api/island/claim`, {
+      method: 'POST', headers: { Authorization: 'Bearer gho_owner' },
+    }), env, makeCtx().ctx);
+    expect(legacy.status).toBe(200);
+    const { fishId: _, ...permanent } = unsigned;
+    expect(await legacy.json()).toEqual(permanent);
     expect(registryNs.getInstance().storage.sql.exec('SELECT * FROM islands').toArray()).toHaveLength(1);
   });
 
