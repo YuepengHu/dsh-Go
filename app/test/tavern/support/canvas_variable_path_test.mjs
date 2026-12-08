@@ -96,7 +96,12 @@ async function open() {
   }
   function remove(i=1) { return api.deleteChatMessages([i]); }
   function insert() { return api.createChatMessages([{role:'user',message:'X'}],{insert_before:1}); }
-  return {api,current:state.current,db,row,calls,reads,snapshots,remove,insert,answer};
+  function publish(k) {
+    const base='r'+revision++;
+    api.deliver({kind:'cache',seq:1+revision,delta:{baseRevision:base,newRevision:'r'+revision,
+      indexChanges:{},removedRefs:[],upsertMessages:msgs().filter(m=>m.ref.nodeId===k),variables:[]}});
+  }
+  return {api,current:state.current,db,row,calls,reads,snapshots,remove,insert,answer,snap,publish};
 }
 const number=id=>({type:'message',message_id:id});
 
@@ -255,4 +260,15 @@ test('another path change invalidates any earlier numbered readback',async()=>{
   let value;try{value=h.api.getVariables(number(2));}catch{}
   if(value!==undefined){assert.equal(value.owner,'T');assert.equal(value.previous,undefined);}
   await h.answer();await Promise.all([first,second]);assert.equal(h.api.getVariables(number(2)).owner,'T');
+});
+
+test('an older snapshot that still needs another reload retains the acknowledged physical edit',async()=>{
+  const h=await open();const one=h.remove(1),earlier=h.snap();
+  const two=h.remove(3);
+  await h.current.replaceCurrentMvuData({owner:'A',first:1});h.publish('A');
+  h.snapshots.shift().resolve(earlier);await turn();
+  assert.equal(h.snapshots.length,1);
+  assert.equal(h.current.getCurrentMvuData().first,1);
+  await h.answer();await Promise.all([one,two]);
+  assert.equal(h.current.getCurrentMvuData().first,1);
 });
