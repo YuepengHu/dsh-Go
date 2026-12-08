@@ -200,6 +200,18 @@ if (page.label !== 'unset') throw Error('coordinate label changed');
     expect(await node.exitCode, 0, reason: await errors);
   });
 
+  test('islands recognize schema calls in unquoted handlers and grouped results', () {
+    for (final html in [
+      '<button onclick=z?.string().parse(this.textContent)>Read</button>',
+      "<script>const axis='z'; const schema=z?.string(); label=schema.parse('ready')</script>",
+      "<script>label=(window['z']?.string()).parse('ready')</script>",
+    ]) {
+      expect(tavernIslandNeeds('zod', html), isTrue, reason: html);
+    }
+    expect(tavernIslandNeeds('zod', "<script>label=window['z']?.string()?.parse('ready') ?? 'unset'</script>"), isFalse);
+    expect(tavernIslandNeeds('zod', "<script>const axis='z'; window[axis] ??= {string:()=>3}; label=window['z'].string()</script>"), isFalse);
+  });
+
   test('islands recognize quotes encoded in handlers and leave script text literal', () {
     for (final quote in ['&quot;', '&#34;', '&#x22;', '&apos;']) {
       expect(tavernIslandNeeds('zod', '<button onclick="z[${quote}string$quote]()">Read</button>'), isTrue);
