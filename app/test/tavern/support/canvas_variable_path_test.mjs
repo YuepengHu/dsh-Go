@@ -204,3 +204,29 @@ test('an older current-message edit cannot resume after a newer edit to the same
   assert.deepEqual(h.db.get('A'),{owner:'A',note:'new'});
   assert.equal(h.db.get('B').owner,'B');
 });
+
+for(const phase of ['waiting','failed'])for(const deleted of [1,4]){
+  test('current-message reads its confirmed edit during '+phase+' reload after deleting '+deleted,async()=>{
+    const h=await open();const moved=h.remove(deleted);
+    if(phase==='failed'){h.snapshots.shift().reject(Error('snapshot failed'));await moved;}
+    const first=h.current.getCurrentMvuData();
+    await h.current.replaceCurrentMvuData({...first,first:1});
+    const next=h.current.getCurrentMvuData();
+    await h.current.replaceCurrentMvuData({...next,second:2});
+    assert.equal(next.first,1);
+    assert.equal(h.db.get('A').first,1);assert.equal(h.db.get('A').second,2);
+    if(phase==='waiting'){await h.answer();await moved;}
+  });
+}
+
+for(const end of ['latest',-1]){
+  test('an updater that read the old last message cannot write its replacement: '+end,async()=>{
+    const h=await open(),gate=deferred();
+    const old=h.api.updateVariablesWith(async v=>{await gate.promise;v.savedFrom=v.owner;return v;},number(end));
+    const checked=Promise.allSettled([old]);
+    const moved=h.remove(4);gate.resolve();await turn();
+    await h.answer();const [result]=await checked;await moved;
+    assert.equal(result.status,'rejected');
+    assert.equal(h.db.get('B').owner,'B');assert.equal(h.db.get('B').savedFrom,undefined);
+  });
+}
