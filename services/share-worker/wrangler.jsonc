@@ -58,13 +58,15 @@
     "bindings": [
       { "name": "BETA_GUARD", "class_name": "BetaGuard" },
       { "name": "STATS_SALT", "class_name": "StatsSalt" },
-      { "name": "WHALE_ISLAND_REGISTRY", "class_name": "WhaleIslandRegistry" }
+      { "name": "WHALE_ISLAND_REGISTRY", "class_name": "WhaleIslandRegistry" },
+      { "name": "OCEAN_PULSE", "class_name": "OceanPulse" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["BetaGuard"] },
     { "tag": "v2", "new_sqlite_classes": ["StatsSalt"] },
-    { "tag": "v3", "new_sqlite_classes": ["WhaleIslandRegistry"] }
+    { "tag": "v3", "new_sqlite_classes": ["WhaleIslandRegistry"] },
+    { "tag": "v4", "new_sqlite_classes": ["OceanPulse"] }
   ],
   // Download clicks, update checks, the app's usage reports (src/stats.ts,
   // src/usage.ts). provision.sh deploys them unless --no-analytics (or

@@ -52,6 +52,8 @@ export interface Env {
   CHECKS?: AnalyticsEngineDataset;
   USAGE?: AnalyticsEngineDataset;
   USAGE_V4?: AnalyticsEngineDataset;
+  /** Anonymous daily activity in the companion room. */
+  OCEAN_PULSE?: DurableObjectNamespace;
   /** Today's random salt for daily device codes (src/stats.ts). */
   STATS_SALT?: DurableObjectNamespace;
   /** Global Whale Island sequential numbering & DNA uniqueness registry (src/whale-island.ts). */
