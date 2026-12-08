@@ -167,6 +167,7 @@ class CompanionScreenPace {
   static final _finalTotal = RegExp('^(?:$_matchPeriod|最终|最后|一共|总共|合计|总计|共)');
   static final _sentenceEnd = RegExp(r'[。！？；!?;\n]|[.](?![0-9])');
   static final _actual = RegExp('^(?:(?:射门[$_scoreNumerals]+次)?(?:但(?:是)?|却|实际(?:上)?|后来|随后))+');
+  static final _reportedTally = RegExp(r'^(?:(?:有人|解说员?|主播|广播)?(?:误报|误传|转述)|据说|听说)');
   static final _totalWords = RegExp(r'^(?:最终|最后|已(?:经)?|一共|总共|共|只|仅|才|合计|总计)*$');
   static final _missed = RegExp(r'^(?:并|还)?(?:没(?:有)?|未(?:能)?|差(?:一)?点|险些)$');
 
@@ -194,7 +195,7 @@ class CompanionScreenPace {
       final team = teams.singleOrNull;
       final explicitPeriod = _period.allMatches(words).lastOrNull;
       final continuedTotal = _finalTotal.hasMatch(words);
-      if (teams.isNotEmpty || (_actual.matchAsPrefix(words) == null && !continuedTotal)) {
+      if (teams.isNotEmpty || (!_actual.hasMatch(words) && !continuedTotal && !_reportedTally.hasMatch(words))) {
         // A reported or hypothetical team total cannot settle the score.
         side = team?[0];
         reported = team != null && !_teamIntro.hasMatch(words.substring(0, team.start).trim());
