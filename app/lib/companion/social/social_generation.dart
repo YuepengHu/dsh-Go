@@ -16,6 +16,7 @@ final _email = RegExp(
   r"[\p{L}\p{M}\p{N}_.!#$%&'*+/=?^`{|}~-]+@[\p{L}\p{M}\p{N}_-]+(?:\.[\p{L}\p{M}\p{N}_-]+)+",
   unicode: true,
 );
+final _urlMarker = RegExp(r'://|www\.', caseSensitive: false);
 final _url = RegExp(r'''(?:[a-z][\w+.-]*://|\bwww\.)[^\s<>"'，。！？；、]+''', caseSensitive: false);
 final _phone = RegExp(r'(?<![a-z\d])(?:\+?\d[ ().-]*){6,14}\d(?![a-z\d])', caseSensitive: false);
 final _path = RegExp(
@@ -32,10 +33,10 @@ final _punctuation = RegExp(r'[。！？；，、.!?;,:：…]');
 
 String socialInput(String text) {
   // Match complete contact details before the diagnostics line-length cutoff.
-  final cleaned = text
-      .replaceAll(_privateKey, redactionMark)
-      .replaceAll(_email, redactionMark)
-      .replaceAll(_url, redactionMark)
+  var cleaned = text.replaceAll(_privateKey, redactionMark);
+  if (cleaned.contains('@')) cleaned = cleaned.replaceAll(_email, redactionMark);
+  if (_urlMarker.hasMatch(cleaned)) cleaned = cleaned.replaceAll(_url, redactionMark);
+  cleaned = cleaned
       .replaceAll(_quotedPath, redactionMark)
       .replaceAll(_path, redactionMark)
       .replaceAll(_phone, redactionMark);
