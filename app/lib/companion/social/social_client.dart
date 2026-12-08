@@ -101,8 +101,12 @@ class SocialClient {
 
   Future<void> ackMail(SocialIdentity self, List<String> ids) async {
     if (ids.isEmpty) return;
-    await _request('POST', '${_fishPath(self.fishId)}/mail/ack',
-        self: self, body: utf8.encode(jsonEncode({'ids': ids})));
+    await _request(
+      'POST',
+      '${_fishPath(self.fishId)}/mail/ack',
+      self: self,
+      body: utf8.encode(jsonEncode({'ids': ids})),
+    );
   }
 
   Future<OceanPulse> pulse({bool heartbeat = false}) async {
@@ -131,14 +135,14 @@ class SocialClient {
     final last = _lastSignatureTime;
     // Keep small backward clock adjustments from reusing a still-live
     // signature. On a larger reset the previous timestamp is already stale.
-    final time = last != null && now <= last && last - now < const Duration(minutes: 5).inMilliseconds
-        ? last + 1
-        : now;
+    final time = last != null && now <= last && last - now < const Duration(minutes: 5).inMilliseconds ? last + 1 : now;
     _lastSignatureTime = time;
     return time;
   }
 
-  Future<http.Response> _request(String method, String path, {
+  Future<http.Response> _request(
+    String method,
+    String path, {
     SocialIdentity? self,
     List<int>? body,
     bool binary = false,

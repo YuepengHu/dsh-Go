@@ -221,6 +221,7 @@ class CompanionSocialState {
   /// The postcard from a trip that just ended, until the room has told the
   /// owner about it ([CompanionSocialController.acknowledgeHomecoming]).
   final VisitPostcard? homecoming;
+
   /// A trip that failed after departure; cleared on the next trip or acknowledgement.
   final SocialFailure? visitFailure;
   final SocialPace pace;

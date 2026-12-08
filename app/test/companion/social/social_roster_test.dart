@@ -42,10 +42,16 @@ void main() {
   testWidgets('adoption restores the right settings and changes the durable binding on A → B → A', (tester) async {
     SharedPreferences.setMockInitialValues({'companion_name': '阿蓝'});
     late WidgetRef ref;
-    await tester.pumpWidget(ProviderScope(child: Consumer(builder: (context, r, _) {
-      ref = r;
-      return const SizedBox.shrink();
-    })));
+    await tester.pumpWidget(
+      ProviderScope(
+        child: Consumer(
+          builder: (context, r, _) {
+            ref = r;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
     expect(await companionAdoptIdentity(ref, 'A'), isFalse);
     final first = await currentSocialRosterOwner();
     expect(first, isNotNull);
@@ -72,10 +78,16 @@ void main() {
     });
     expect(await currentSocialRosterOwner(), isNull);
     late WidgetRef ref;
-    await tester.pumpWidget(ProviderScope(child: Consumer(builder: (context, r, _) {
-      ref = r;
-      return const SizedBox.shrink();
-    })));
+    await tester.pumpWidget(
+      ProviderScope(
+        child: Consumer(
+          builder: (context, r, _) {
+            ref = r;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
     await companionAdoptIdentity(ref, 'A');
     expect(ref.read(companionNameProvider), '阿蓝');
     expect(ref.read(companionPersonaProvider).custom, '散步');
@@ -84,14 +96,22 @@ void main() {
 
   testWidgets('a damaged handoff marker can be replaced without losing the current profile', (tester) async {
     SharedPreferences.setMockInitialValues({
-      'companion_identity_owner': 'A', 'companion_identity_handoff_v1': 'broken', 'companion_name': '阿蓝',
+      'companion_identity_owner': 'A',
+      'companion_identity_handoff_v1': 'broken',
+      'companion_name': '阿蓝',
     });
     expect(await currentSocialRosterOwner(), isNull);
     late WidgetRef ref;
-    await tester.pumpWidget(ProviderScope(child: Consumer(builder: (context, r, _) {
-      ref = r;
-      return const SizedBox.shrink();
-    })));
+    await tester.pumpWidget(
+      ProviderScope(
+        child: Consumer(
+          builder: (context, r, _) {
+            ref = r;
+            return const SizedBox.shrink();
+          },
+        ),
+      ),
+    );
     await companionAdoptIdentity(ref, 'A');
     expect(await currentSocialRosterOwner(), isNotNull);
     expect(ref.read(companionNameProvider), '阿蓝');
@@ -107,33 +127,35 @@ void main() {
     String? hosted;
     var denyDelete = false;
     final deleted = Completer<void>();
-    ProviderContainer phone() => ProviderContainer(overrides: [
-      socialStoreProvider.overrideWith((ref) async {
-        final db = SocialStore.open(root.path);
-        ref.onDispose(db.close);
-        return db;
-      }),
-      socialIdentityStoreProvider.overrideWithValue(secrets),
-      workshopAccountStoreProvider.overrideWithValue(MemorySecretStore()),
-      companionPackNameProvider.overrideWith((_) async => currentName),
-      socialCardDrafterProvider.overrideWithValue(drafter),
-      socialClientProvider.overrideWith((ref) {
-        final client = MockClient((request) async {
-          if (request.method == 'PUT') {
-            hosted = utf8.decode(request.bodyBytes);
-          } else if (request.method == 'DELETE') {
-            if (!deleted.isCompleted) deleted.complete();
-            if (denyDelete) throw http.ClientException('offline');
-            hosted = null;
-          } else if (request.url.path.endsWith('/mail')) {
-            return http.Response('{"frames":[]}', 200);
-          }
-          return http.Response('{}', 200);
-        });
-        ref.onDispose(client.close);
-        return SocialClient(origin: Uri.parse('https://worker.invalid'), httpClient: client);
-      }),
-    ]);
+    ProviderContainer phone() => ProviderContainer(
+      overrides: [
+        socialStoreProvider.overrideWith((ref) async {
+          final db = SocialStore.open(root.path);
+          ref.onDispose(db.close);
+          return db;
+        }),
+        socialIdentityStoreProvider.overrideWithValue(secrets),
+        workshopAccountStoreProvider.overrideWithValue(MemorySecretStore()),
+        companionPackNameProvider.overrideWith((_) async => currentName),
+        socialCardDrafterProvider.overrideWithValue(drafter),
+        socialClientProvider.overrideWith((ref) {
+          final client = MockClient((request) async {
+            if (request.method == 'PUT') {
+              hosted = utf8.decode(request.bodyBytes);
+            } else if (request.method == 'DELETE') {
+              if (!deleted.isCompleted) deleted.complete();
+              if (denyDelete) throw http.ClientException('offline');
+              hosted = null;
+            } else if (request.url.path.endsWith('/mail')) {
+              return http.Response('{"frames":[]}', 200);
+            }
+            return http.Response('{}', 200);
+          });
+          ref.onDispose(client.close);
+          return SocialClient(origin: Uri.parse('https://worker.invalid'), httpClient: client);
+        }),
+      ],
+    );
     var container = phone();
     addTearDown(() {
       container.dispose();

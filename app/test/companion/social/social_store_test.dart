@@ -14,10 +14,16 @@ final _frame = Uint8List.fromList([1, 2, 3]);
 final _wire = <String, dynamic>{'updatedAtMs': 7, 'signature': 'example'};
 
 VisitPostcard _post(String id, {bool sent = false, DateTime? at, SocialCard peer = _friend}) => VisitPostcard(
-  id: id, kind: sent ? PostcardKind.sent : PostcardKind.received,
-  guest: sent ? _me : peer, host: sent ? peer : _me, at: at ?? _at,
-  report: '在门口喝了茶。', guestGift: '茶', hostGift: '石子',
-  transcript: const [VisitLine(VisitSpeaker.host, '下次见。')], read: sent,
+  id: id,
+  kind: sent ? PostcardKind.sent : PostcardKind.received,
+  guest: sent ? _me : peer,
+  host: sent ? peer : _me,
+  at: at ?? _at,
+  report: '在门口喝了茶。',
+  guestGift: '茶',
+  hostGift: '石子',
+  transcript: const [VisitLine(VisitSpeaker.host, '下次见。')],
+  read: sent,
 );
 
 Matcher _failure(SocialFailure failure) => throwsA(isA<SocialException>().having((e) => e.failure, 'failure', failure));
@@ -41,7 +47,10 @@ void main() {
 
   test('draft, settings, verified island and outstanding visibility survive reopening', () {
     const preview = SocialCard(
-      fishId: 'me', fishName: '鲸鱼', ownerAlias: '', githubLogin: 'whale',
+      fishId: 'me',
+      fishName: '鲸鱼',
+      ownerAlias: '',
+      githubLogin: 'whale',
       island: SocialIsland(serialNo: 42, dna: WhaleIslandDna.defaultPreview, handle: 'whale'),
     );
     store.saveDraft(preview);
@@ -77,9 +86,22 @@ void main() {
     reopen();
     expect(store.nextDraftVariant(), 2);
     expect(store.pendingMail(), hasLength(1));
-    store.savePublished(_me, _wire, updates: {'friend': Uint8List.fromList([4]), 'removed': _frame});
+    store.savePublished(
+      _me,
+      _wire,
+      updates: {
+        'friend': Uint8List.fromList([4]),
+        'removed': _frame,
+      },
+    );
     final previous = store.pendingMail().last.id;
-    store.savePublished(_me, _wire, updates: {'friend': Uint8List.fromList([5])});
+    store.savePublished(
+      _me,
+      _wire,
+      updates: {
+        'friend': Uint8List.fromList([5]),
+      },
+    );
     store.mailSent(previous);
     expect(store.pendingMail().map((m) => m.fishId), ['friend', 'friend']);
     expect(store.pendingMail().last.frame, [5]);
@@ -166,7 +188,10 @@ void main() {
     expect(store.scannedInviteUsed('friend', 'code'), isTrue);
     expect(store.snapshot(_at).neighbors, hasLength(1));
     expect(() => store.stagePair(_friend, _wire, _at, _frame, token: 'code'), _failure(SocialFailure.inviteUsed));
-    expect(() => store.stagePair(_friend, _wire, _at, _frame, token: 'other'), _failure(SocialFailure.alreadyNeighbors));
+    expect(
+      () => store.stagePair(_friend, _wire, _at, _frame, token: 'other'),
+      _failure(SocialFailure.alreadyNeighbors),
+    );
     store.removeNeighbor('friend');
     final pending = store.stagePair(_friend, _wire, _at, _frame, token: 'fresh');
     store.removeNeighbor('friend', block: true);
@@ -204,7 +229,10 @@ void main() {
     store.finishVisit(_post('one', sent: true, at: before), _frame);
     store.finishVisit(_post('one', sent: true, at: before), _frame);
     expect(store.pendingMail(), hasLength(1));
-    expect(() => store.finishVisit(_post('two', sent: true, at: before), _frame), _failure(SocialFailure.dailyCapReached));
+    expect(
+      () => store.finishVisit(_post('two', sent: true, at: before), _frame),
+      _failure(SocialFailure.dailyCapReached),
+    );
     expect(store.snapshot(morning).neighbors.single.visitsToday, 0);
     store.finishVisit(_post('two', sent: true, at: morning), _frame);
     store.removeNeighbor('friend');
