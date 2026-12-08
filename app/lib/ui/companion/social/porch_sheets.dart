@@ -14,6 +14,7 @@ import '../../../l10n/l10n.dart';
 import '../../common/app_sheet.dart';
 import '../../common/brief_notice.dart';
 import '../../common/sheet_title_bar.dart';
+import '../../common/status_dot.dart';
 import '../../remote/pairing_page.dart' show pairingScannerProvider;
 import '../../settings/settings_widgets.dart';
 import '../../share/qr_code.dart';
@@ -250,20 +251,28 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
   Future<SocialInvite?>? _invite;
   final _paste = TextEditingController();
   bool _busy = false;
-  String? _pairedFishId;
+
+  /// The friend this sheet sent a request to.
+  String? _sentTo;
 
   late final Timer _answer;
 
   @override
   void initState() {
     super.initState();
-    // While her code is on screen a friend is likely scanning it right now:
-    // answer their pairing within seconds instead of on the next pulse.
+    // While her code is on screen a friend is likely scanning it right now,
+    // and once we've scanned theirs their answer is on its way: fetch either
+    // within seconds instead of on the next pulse.
     _answer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (_scan || widget.incoming != null || _pairedFishId != null) return;
+      final showingCode = !_scan && widget.incoming == null && _sentTo == null;
+      final sent = _pending(ref.read(companionSocialProvider));
+      if (!showingCode && (sent == null || sent.refused != null)) return;
       unawaited(ref.read(companionSocialProvider.notifier).sync().catchError((Object _) {}));
     });
   }
+
+  SocialPendingPair? _pending(CompanionSocialState s) =>
+      s.pendingPairs.where((p) => p.card.fishId == _sentTo).firstOrNull;
 
   @override
   void dispose() {
@@ -287,25 +296,47 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
     if (!mounted) return;
     setState(() {
       _busy = false;
-      _pairedFishId = pending?.card.fishId;
+      _sentTo = pending?.card.fishId ?? _sentTo;
     });
+  }
+
+  Future<void> _dismiss({required bool close}) async {
+    final fishId = _sentTo;
+    if (fishId == null) return;
+    await ref.read(companionSocialProvider.notifier).dismissPendingPair(fishId);
+    if (!mounted) return;
+    if (close) {
+      Navigator.of(context).pop();
+    } else {
+      _paste.clear();
+      setState(() {
+        _sentTo = null;
+        _scan = true;
+      });
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
-    final paired = ref
-        .watch(companionSocialProvider)
-        .neighbors
-        .where((n) => n.card.fishId == _pairedFishId)
-        .firstOrNull;
+    final state = ref.watch(companionSocialProvider);
+    final paired = state.neighbors.where((n) => n.card.fishId == _sentTo).firstOrNull;
+    final pending = paired == null ? _pending(state) : null;
     final Widget body;
     if (paired != null) {
-      body = _Paired(neighbor: paired);
+      body = _Paired(key: const ValueKey('paired'), neighbor: paired);
+    } else if (pending != null) {
+      body = _Sent(
+        key: ValueKey(pending.refused == null ? 'waiting' : 'refused'),
+        pair: pending,
+        onClose: () => Navigator.of(context).pop(),
+        onDismiss: ({required close}) => unawaited(_dismiss(close: close)),
+      );
     } else if (widget.incoming case final link?) {
       body = _Incoming(busy: _busy, onPair: () => unawaited(_accept(link)));
     } else {
       body = Column(
+        key: const ValueKey('start'),
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -336,8 +367,17 @@ class _PairSheetState extends ConsumerState<_PairSheet> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              SheetHeader(widget.incoming != null && paired == null ? l10n.porchPairIncoming : l10n.porchPairTitle),
-              body,
+              SheetHeader(
+                widget.incoming != null && paired == null && pending == null
+                    ? l10n.porchPairIncoming
+                    : l10n.porchPairTitle,
+              ),
+              AnimatedSize(
+                duration: AppMotion.of(context, AppMotion.standard),
+                curve: AppMotion.collapseCurve,
+                alignment: Alignment.topCenter,
+                child: AnimatedSwitcher(duration: AppMotion.of(context, AppMotion.standard), child: body),
+              ),
               const SizedBox(height: 18),
             ],
           ),
@@ -504,8 +544,66 @@ class _Incoming extends ConsumerWidget {
   }
 }
 
+/// Our request is out: waiting for their answer, or the reason they gave.
+class _Sent extends StatelessWidget {
+  const _Sent({super.key, required this.pair, required this.onClose, required this.onDismiss});
+
+  final SocialPendingPair pair;
+  final VoidCallback onClose;
+  final void Function({required bool close}) onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final refused = pair.refused;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: kSheetGutter),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              if (refused == null) ...[const StatusDot(tone: StatusTone.busy, size: 6), const SizedBox(width: 8)],
+              Flexible(
+                child: Text(
+                  refused == null ? l10n.porchPairWaiting(pair.card.fishName) : l10n.porchPairRefused,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            refused == null ? l10n.porchPairWaitingBody : pairRefusalText(l10n, refused),
+            textAlign: TextAlign.center,
+            style: theme.textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary, height: 1.55),
+          ),
+          const SizedBox(height: 16),
+          AnimatedOpacity(
+            opacity: refused == null ? 1 : 0.55,
+            duration: AppMotion.of(context, AppMotion.standard),
+            child: OutfitCard(card: pair.card),
+          ),
+          const SizedBox(height: 18),
+          if (refused == null)
+            FilledButton(onPressed: onClose, child: Text(l10n.porchEditDone))
+          else ...[
+            FilledButton(onPressed: () => onDismiss(close: false), child: Text(l10n.porchPairScanAgain)),
+            const SizedBox(height: 4),
+            TextButton(onPressed: () => onDismiss(close: true), child: Text(l10n.porchPairGotIt)),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
 class _Paired extends StatelessWidget {
-  const _Paired({required this.neighbor});
+  const _Paired({super.key, required this.neighbor});
 
   final SocialNeighbor neighbor;
 

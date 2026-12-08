@@ -140,7 +140,7 @@ class _PorchPageState extends ConsumerState<PorchPage> {
       SettingsSection(
         title: l10n.porchNeighbors,
         children: [
-          if (state.neighbors.isEmpty)
+          if (state.neighbors.isEmpty && state.pendingPairs.isEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
               child: Text(
@@ -156,6 +156,12 @@ class _PorchPageState extends ConsumerState<PorchPage> {
               canVisit: state.outing == null,
               onOpen: () => unawaited(showNeighborSheet(context, neighbor)),
               onVisit: () => unawaited(showVisitSendSheet(context, neighbor)),
+            ),
+          for (final pair in state.pendingPairs)
+            _PendingRow(
+              key: ValueKey(pair.card.fishId),
+              pair: pair,
+              onDismiss: () => porchAction(context, () => social.dismissPendingPair(pair.card.fishId)),
             ),
           SettingsTile(
             icon: AppIcons.addMember,
@@ -414,6 +420,72 @@ class _NeighborRow extends StatelessWidget {
               ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// A friend we've sent a pairing request to: still waiting, or turned down.
+class _PendingRow extends StatelessWidget {
+  const _PendingRow({super.key, required this.pair, required this.onDismiss});
+
+  final SocialPendingPair pair;
+
+  /// Withdraws a waiting request, or clears a refusal once read.
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    final theme = Theme.of(context);
+    final colors = DshColors.of(context);
+    final refused = pair.refused;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 12),
+      child: Row(
+        children: [
+          Opacity(opacity: 0.5, child: NeighborAvatar(card: pair.card)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  pair.card.fishName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: settingsTitleStyle(context)?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+                ),
+                const SizedBox(height: 3),
+                Row(
+                  children: [
+                    StatusDot(tone: refused == null ? StatusTone.busy : StatusTone.idle, size: 5),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        refused == null ? l10n.porchPendingWaiting : pairRefusalText(l10n, refused),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(color: colors.textTertiary),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          TextButton(
+            onPressed: onDismiss,
+            style: TextButton.styleFrom(
+              minimumSize: const Size(0, 32),
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              visualDensity: VisualDensity.compact,
+              foregroundColor: theme.colorScheme.onSurfaceVariant,
+            ),
+            child: Text(refused == null ? l10n.porchPendingWithdraw : l10n.porchPairGotIt),
+          ),
+        ],
       ),
     );
   }

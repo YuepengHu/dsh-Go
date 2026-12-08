@@ -23394,6 +23394,33 @@ class L10nEn extends L10n {
   String get porchFailVisit => 'She turned back halfway; try again a little later';
 
   @override
+  String porchPairWaiting(String fish) {
+    return 'Sent to $fish';
+  }
+
+  @override
+  String get porchPairWaitingBody =>
+      'They\'ll answer the next time they open DSH Go. You can close this; they\'ll appear under Neighbors once it\'s done.';
+
+  @override
+  String get porchPairRefused => 'That didn\'t go through';
+
+  @override
+  String get porchPairRefusedInvalid => 'They didn\'t recognize this code — ask your friend for a new one';
+
+  @override
+  String get porchPairScanAgain => 'Scan another';
+
+  @override
+  String get porchPairGotIt => 'Got it';
+
+  @override
+  String get porchPendingWaiting => 'Waiting for them';
+
+  @override
+  String get porchPendingWithdraw => 'Withdraw';
+
+  @override
   String get speechReadAloud => 'Read aloud';
 
   @override

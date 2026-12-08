@@ -134,5 +134,14 @@
   "porchFailNeighborGone": "对方正在深潜，暂时找不到他家",
   "porchFailNoModel": "先在设置里配好模型，她才能出门",
   "porchFailRateLimited": "太频繁了，歇一会儿再来",
-  "porchFailVisit": "她半路折回来了，晚点再出门试试"
+  "porchFailVisit": "她半路折回来了，晚点再出门试试",
+  "porchPairWaiting": "已经递给 {fish} 了",
+  "@porchPairWaiting": {"placeholders": {"fish": {"type": "String"}}},
+  "porchPairWaitingBody": "等对方打开 DSH Go 就会回你。可以先关掉这里，结成了会出现在邻居里。",
+  "porchPairRefused": "没结成",
+  "porchPairRefusedInvalid": "对方没认出这个结契码，请朋友再发一个",
+  "porchPairScanAgain": "再扫一个",
+  "porchPairGotIt": "知道了",
+  "porchPendingWaiting": "等对方回应",
+  "porchPendingWithdraw": "撤回"
 }

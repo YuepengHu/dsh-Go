@@ -137,7 +137,12 @@ Future<GlobalKey> _room(
 /// The porch page alone, under the room's own theme with the test fonts
 /// mapped onto it (the whole room builds its theme itself, so its buttons
 /// would fall to the test engine's box font).
-Future<GlobalKey> _porch(WidgetTester tester, {required CompanionSocialState social, required bool light}) async {
+Future<GlobalKey> _porch(
+  WidgetTester tester, {
+  required CompanionSocialState social,
+  required bool light,
+  FakeSocialController? controller,
+}) async {
   SharedPreferences.setMockInitialValues({});
   final appearance = CompanionAppearance(brightness: light ? CompanionBrightness.light : CompanionBrightness.dark);
   final room = companionRoomTheme(
@@ -153,7 +158,7 @@ Future<GlobalKey> _porch(WidgetTester tester, {required CompanionSocialState soc
       key: shot,
       child: ProviderScope(
         overrides: [
-          companionSocialProvider.overrideWith(() => FakeSocialController(social)),
+          companionSocialProvider.overrideWith(() => controller ?? FakeSocialController(social)),
           oceanPulseProvider.overrideWith((ref) => Stream.value(const OceanPulse(online: 128, today: 1024))),
           pairingScannerProvider.overrideWithValue(
             (context, onCode) => const ColoredBox(color: Color(0xFF1C2430), child: SizedBox.expand()),
@@ -257,6 +262,40 @@ void main() {
         await tester.tap(find.text('小汐').first);
         await _settle(tester, 12);
         await _dump(tester, shot, 'neighbor-$mode.png');
+
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 10));
+      });
+
+      testWidgets('pending $mode', (tester) async {
+        tester.view.physicalSize = const Size(390 * 2, 844 * 2);
+        tester.view.devicePixelRatio = 2;
+        addTearDown(tester.view.reset);
+        final social = sampleSocialState(
+          pendingPairs: [
+            SocialPendingPair(card: sampleStrangers[1], sentAt: DateTime(2026, 12, 9, 9)),
+            SocialPendingPair(
+              card: sampleStrangers[0],
+              sentAt: DateTime(2026, 12, 8, 21),
+              refused: SocialFailure.inviteExpired,
+            ),
+          ],
+        );
+        final fake = FakeSocialController(social);
+        final shot = await _porch(tester, social: social, light: light, controller: fake);
+        await tester.drag(find.byType(CustomScrollView).last, const Offset(0, -560));
+        await _settle(tester, 6);
+        await _dump(tester, shot, 'pending-rows-$mode.png');
+
+        await tester.tap(find.text('结契新邻居'));
+        await _settle(tester, 12);
+        await tester.enterText(find.byType(TextField).last, 'https://go.chimneys.ai/f#v1.sample');
+        await tester.tap(find.widgetWithText(FilledButton, '结契'));
+        await _settle(tester, 12);
+        await _dump(tester, shot, 'pair-waiting-$mode.png');
+        fake.refuse(sampleStrangers[0].fishId, SocialFailure.inviteExpired);
+        await _settle(tester, 12);
+        await _dump(tester, shot, 'pair-refused-$mode.png');
 
         await tester.pumpWidget(const SizedBox());
         await tester.pump(const Duration(seconds: 10));

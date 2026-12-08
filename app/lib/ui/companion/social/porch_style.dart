@@ -251,6 +251,13 @@ String socialFailureText(L10n l10n, SocialFailure failure) => switch (failure) {
   SocialFailure.visitFailed => l10n.porchFailVisit,
 };
 
+/// Why a friend's companion turned a pairing request down.
+String pairRefusalText(L10n l10n, SocialFailure failure) => switch (failure) {
+  SocialFailure.inviteExpired => l10n.porchFailInviteExpired,
+  SocialFailure.inviteUsed => l10n.porchFailInviteUsed,
+  _ => l10n.porchPairRefusedInvalid,
+};
+
 void showSocialFailure(BuildContext context, SocialFailure failure) =>
     showBriefNotice(context, socialFailureText(context.l10n, failure));
 

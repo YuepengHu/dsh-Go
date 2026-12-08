@@ -65,10 +65,24 @@ class FakeSocialController extends CompanionSocialController {
 
   @override
   Future<SocialPendingPair> acceptInvite(String text) async {
-    final pending = SocialPendingPair(card: sampleNeighbors.first.card, sentAt: DateTime.now());
-    state = _with(pendingPairs: [...state.pendingPairs, pending]);
+    final pending = SocialPendingPair(card: sampleStrangers.first, sentAt: DateTime.now());
+    state = _with(
+      pendingPairs: [
+        pending,
+        for (final p in state.pendingPairs)
+          if (p.card.fishId != pending.card.fishId) p,
+      ],
+    );
     return pending;
   }
+
+  /// Their companion answers our request with a refusal.
+  void refuse(String fishId, SocialFailure reason) => state = _with(
+    pendingPairs: [
+      for (final p in state.pendingPairs)
+        p.card.fishId == fishId ? SocialPendingPair(card: p.card, sentAt: p.sentAt, refused: reason) : p,
+    ],
+  );
 
   @override
   Future<void> dismissPendingPair(String fishId) async {
@@ -225,6 +239,26 @@ final samplePostcards = [
   ),
 ];
 
+/// Companions met by scanning their code, not neighbors yet.
+const sampleStrangers = [
+  SocialCard(
+    fishId: '5e6f7a8b9c0d1e2f3a4b',
+    fishName: '阿蓝',
+    ownerAlias: '小满',
+    publicPersona: '在灯塔下守夜的蓝鲸，记得每一艘路过的船。',
+    tags: ['夜航', '天文'],
+    greetingLine: '今晚的星星特别亮，一起看吗？',
+  ),
+  SocialCard(
+    fishId: '1d2e3f4a5b6c7d8e9f0a',
+    fishName: '布丁',
+    ownerAlias: '橙子',
+    publicPersona: '软乎乎的水母，喜欢在热可可里打转。',
+    tags: ['甜点'],
+    greetingLine: '你好呀，要不要一起漂一会儿？',
+  ),
+];
+
 CompanionSocialState sampleSocialState({
   bool published = true,
   bool drafting = false,
@@ -232,12 +266,14 @@ CompanionSocialState sampleSocialState({
   SocialOuting? outing,
   VisitPostcard? homecoming,
   bool empty = false,
+  List<SocialPendingPair> pendingPairs = const [],
 }) => CompanionSocialState(
   ready: true,
   card: published ? sampleMyCard : null,
   draft: published || drafting ? null : sampleMyCard,
   drafting: drafting,
   neighbors: empty ? const [] : sampleNeighbors,
+  pendingPairs: pendingPairs,
   postcards: empty ? const [] : samplePostcards,
   outing: outing,
   homecoming: homecoming,

@@ -22195,6 +22195,32 @@ class L10nZh extends L10n {
   String get porchFailVisit => '她半路折回来了，晚点再出门试试';
 
   @override
+  String porchPairWaiting(String fish) {
+    return '已经递给 $fish 了';
+  }
+
+  @override
+  String get porchPairWaitingBody => '等对方打开 DSH Go 就会回你。可以先关掉这里，结成了会出现在邻居里。';
+
+  @override
+  String get porchPairRefused => '没结成';
+
+  @override
+  String get porchPairRefusedInvalid => '对方没认出这个结契码，请朋友再发一个';
+
+  @override
+  String get porchPairScanAgain => '再扫一个';
+
+  @override
+  String get porchPairGotIt => '知道了';
+
+  @override
+  String get porchPendingWaiting => '等对方回应';
+
+  @override
+  String get porchPendingWithdraw => '撤回';
+
+  @override
   String get speechReadAloud => '朗读';
 
   @override
