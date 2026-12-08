@@ -50,7 +50,11 @@ void main() {
         'x25519': encodeSocialBase64(List.generate(32, (i) => i + 32)),
       }),
     });
-    final signed = await codec.sign(decoded.card, await SocialIdentity.load(synthetic), updatedAtMs: decoded.updatedAtMs);
+    final signed = await codec.sign(
+      decoded.card,
+      await SocialIdentity.load(synthetic),
+      updatedAtMs: decoded.updatedAtMs,
+    );
     expect(signed.canonical, decoded.canonical);
     final copy = signed.json..['fishName'] = 'changed';
     await expectLater(codec.verify(copy), throwsFormatException);
@@ -59,7 +63,14 @@ void main() {
   });
 
   test('UTF-16 key order, standard escapes, non-ASCII and integers', () {
-    expect(canonicalSocialJson({'\ue000': 2, '😀': 1, 'a': [true, null, '"\n中']}), '{"a":[true,null,"\\"\\n中"],"😀":1,"\ue000":2}');
+    expect(
+      canonicalSocialJson({
+        '\ue000': 2,
+        '😀': 1,
+        'a': [true, null, '"\n中'],
+      }),
+      '{"a":[true,null,"\\"\\n中"],"😀":1,"\ue000":2}',
+    );
     expect(() => canonicalSocialJson({'at': 1.25}), throwsFormatException);
     expect(() => decodeSocialBase64('AA==', 1), throwsFormatException);
     expect(() => decodeSocialBase64('AB', 1), throwsFormatException);
@@ -69,12 +80,19 @@ void main() {
     final id = await SocialIdentity.load(MemorySecretStore());
     String whales(int count) => List.filled(count, '🐋').join();
     final base = SocialCard(fishId: id.fishId, fishName: whales(24), ownerAlias: whales(24));
-    final boundary = base.copyWith(publicPersona: whales(60), greetingLine: whales(30), tags: List.filled(3, whales(12)));
+    final boundary = base.copyWith(
+      publicPersona: whales(60),
+      greetingLine: whales(30),
+      tags: List.filled(3, whales(12)),
+    );
     expect((await codec.sign(boundary, id, updatedAtMs: 1)).card.tags.length, 3);
     for (final tooLong in [
-      base.copyWith(fishName: whales(25)), base.copyWith(ownerAlias: whales(25)),
-      base.copyWith(publicPersona: whales(61)), base.copyWith(greetingLine: whales(31)),
-      base.copyWith(tags: [whales(13)]), base.copyWith(tags: List.filled(4, 'a')),
+      base.copyWith(fishName: whales(25)),
+      base.copyWith(ownerAlias: whales(25)),
+      base.copyWith(publicPersona: whales(61)),
+      base.copyWith(greetingLine: whales(31)),
+      base.copyWith(tags: [whales(13)]),
+      base.copyWith(tags: List.filled(4, 'a')),
     ]) {
       await expectLater(codec.sign(tooLong, id, updatedAtMs: 1), throwsFormatException);
     }
@@ -99,7 +117,11 @@ void main() {
     final base = SocialCard(fishId: signer.fishId, fishName: '鱼', ownerAlias: '');
     const dna = WhaleIslandDna.defaultPreview;
     final island = <String, dynamic>{
-      'serialNo': 42, 'githubId': 23, 'handle': 'neighbor', 'dna': dna.toJson(), 'dnaHash': dna.dnaHash,
+      'serialNo': 42,
+      'githubId': 23,
+      'handle': 'neighbor',
+      'dna': dna.toJson(),
+      'dnaHash': dna.dnaHash,
       'workerSignature': await issuer.sign(utf8.encode('dsh.island.v1\n42\n23\n${dna.dnaHash}')),
       'unpublished': 'claim metadata',
     };
@@ -108,7 +130,9 @@ void main() {
     expect(signed.canonical, isNot(contains('claim metadata')));
     await expectLater(codec.verify(signed.json), throwsFormatException);
     for (final invalid in [
-      {...island, 'serialNo': 43}, {...island, 'githubId': 25}, {...island, 'dnaHash': 'wrong'},
+      {...island, 'serialNo': 43},
+      {...island, 'githubId': 25},
+      {...island, 'dnaHash': 'wrong'},
       {...island, 'dna': WhaleIslandDna.fromSeed('other').toJson()},
     ]) {
       await expectLater(pinned.sign(base, signer, updatedAtMs: 1, whaleIsland: invalid), throwsFormatException);

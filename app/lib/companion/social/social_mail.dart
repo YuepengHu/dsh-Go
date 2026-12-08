@@ -56,11 +56,9 @@ Future<SocialMail> openSocialMail(
   if (frame.length > maxSocialMailBytes) throw const FormatException('Mail frame exceeds 8 KiB');
   final ({Uint8List payload, Uint8List senderPublicKey}) opened;
   try {
-    opened = self.withExchangeKey((key) => NoiseIkSession.openFirstMessage(
-      recipient: key,
-      prologue: _prologue(self.fishId),
-      message: frame,
-    ));
+    opened = self.withExchangeKey(
+      (key) => NoiseIkSession.openFirstMessage(recipient: key, prologue: _prologue(self.fishId), message: frame),
+    );
   } on NoiseSessionError {
     throw const FormatException('Invalid mail ciphertext');
   }
@@ -99,13 +97,21 @@ void _checkContent(String kind, int at, Map<String, Object?> body) {
     case 'postcard':
       final id = body['id'];
       final transcript = body['transcript'];
-      if (body.length != 6 || id is! String || id.isEmpty || !_timestamp(body['at']) ||
-          body['reportForHostOwner'] is! String || body['guestGift'] is! String || body['hostGift'] is! String ||
-          transcript is! List || transcript.length > 8) {
+      if (body.length != 6 ||
+          id is! String ||
+          id.isEmpty ||
+          !_timestamp(body['at']) ||
+          body['reportForHostOwner'] is! String ||
+          body['guestGift'] is! String ||
+          body['hostGift'] is! String ||
+          transcript is! List ||
+          transcript.length > 8) {
         throw const FormatException('Invalid postcard body');
       }
       for (final line in transcript) {
-        if (line is! Map || line.length != 2 || line['text'] is! String ||
+        if (line is! Map ||
+            line.length != 2 ||
+            line['text'] is! String ||
             (line['speaker'] != 'guest' && line['speaker'] != 'host')) {
           throw const FormatException('Invalid postcard transcript');
         }

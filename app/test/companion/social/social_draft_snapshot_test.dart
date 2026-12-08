@@ -32,10 +32,22 @@ void main() {
     store.issueInvite('token', _at.add(SocialStore.inviteLifetime));
     store.redeemInvite('token', _peer, {'updatedAtMs': 1}, _at, Uint8List(1));
     expect(store.snapshot(_at).draft, same(original));
-    expect(store.receivePostcard(VisitPostcard(
-      id: 'tea', kind: PostcardKind.received, guest: _peer, host: _me, at: _at,
-      report: '喝了茶。', guestGift: '茶', hostGift: '贝壳', transcript: const [],
-    )), isTrue);
+    expect(
+      store.receivePostcard(
+        VisitPostcard(
+          id: 'tea',
+          kind: PostcardKind.received,
+          guest: _peer,
+          host: _me,
+          at: _at,
+          report: '喝了茶。',
+          guestGift: '茶',
+          hostGift: '贝壳',
+          transcript: const [],
+        ),
+      ),
+      isTrue,
+    );
     final received = store.snapshot(_at);
     expect(received.draft, same(original));
     store.markRead(received.postcards.single.id);

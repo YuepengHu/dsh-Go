@@ -36,10 +36,16 @@ void main() {
       Future<void> restart() async {
         await tester.pumpWidget(const SizedBox.shrink());
         SharedPreferences.resetStatic();
-        await tester.pumpWidget(ProviderScope(child: Consumer(builder: (context, r, _) {
-          ref = r;
-          return const SizedBox.shrink();
-        })));
+        await tester.pumpWidget(
+          ProviderScope(
+            child: Consumer(
+              builder: (context, r, _) {
+                ref = r;
+                return const SizedBox.shrink();
+              },
+            ),
+          ),
+        );
       }
 
       await restart();

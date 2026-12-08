@@ -22,8 +22,10 @@ void main() {
     final result = NoiseIkSession.openFirstMessage(recipient: receiver, prologue: prologue, message: message);
     expect(toBase64Url(result.payload), first['payload']);
     expect(toBase64Url(result.senderPublicKey), senderKeys['publicKey']);
-    expect(() => NoiseIkSession.openFirstMessage(recipient: receiver, prologue: [], message: message),
-        throwsA(isA<NoiseSessionError>()));
+    expect(
+      () => NoiseIkSession.openFirstMessage(recipient: receiver, prologue: [], message: message),
+      throwsA(isA<NoiseSessionError>()),
+    );
     final pinned = NoiseIkSession(
       role: NoiseRole.responder,
       localPrivateKey: receiver.privateKeyBase64Url,
@@ -37,7 +39,9 @@ void main() {
     // The existing pinned session retains the decrypted static even when the
     // payload fails later and the session is destroyed.
     expect(toBase64Url(pinned.remoteStatic!), senderKeys['publicKey']);
-    expect(() => NoiseIkSession.openFirstMessage(recipient: receiver, prologue: prologue, message: message),
-        throwsA(isA<NoiseSessionError>()));
+    expect(
+      () => NoiseIkSession.openFirstMessage(recipient: receiver, prologue: prologue, message: message),
+      throwsA(isA<NoiseSessionError>()),
+    );
   });
 }
