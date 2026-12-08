@@ -1,7 +1,6 @@
 // One public card and one bounded queue of opaque ciphertext per fishId.
 import { json, jsonText, readCapped } from './api';
 import type { Env } from './env';
-import { readFishCardBody } from './fish-card-body';
 import { FISH_CARD_LIMIT, canonicalJson, decodeFishBase64, fishIdFromKey, verifyFishCard } from './fish-canonical';
 import { burstAllowed, clientKey } from './limits';
 import { sha256 } from './workshop-common';
@@ -33,19 +32,9 @@ async function signedBody(request: Request, fishId: string, limit: number): Prom
   }
   if (Math.abs(Date.now() - Number(time)) > WINDOW) return error(401, 'stale_request');
   if (await fishIdFromKey(key) !== fishId) return error(401, 'bad_signature');
-  let bytes: Uint8Array;
-  let hash: string;
-  if (request.method === 'PUT') {
-    const card = await readFishCardBody(request);
-    if (!card) return error(413, 'too_large');
-    bytes = card.bytes;
-    hash = card.hash;
-  } else {
-    const raw = await readCapped(request, limit);
-    if (!raw) return error(413, 'too_large');
-    bytes = raw;
-    hash = await sha256(raw);
-  }
+  const bytes = await readCapped(request, limit);
+  if (!bytes) return error(413, 'too_large');
+  const hash = await sha256(bytes);
   const path = new URL(request.url).pathname;
   const payload = encoder.encode(`dsh.fish.req.v1\n${request.method}\n${path}\n${time}\n${hash}`);
   const signingKey = await crypto.subtle.importKey('raw', key, 'Ed25519', false, ['verify']);
@@ -82,7 +71,8 @@ export async function fishMailbox(request: Request, env: Env): Promise<Response>
     }
 
     // Even a queue of 65,536 one-byte frames fits in a single ack of UUIDs.
-    const signed = await signedBody(request, fishId, action === 'mail/ack' ? 4 * 1024 * 1024 : 0);
+    const limit = action === 'mail/ack' ? 4 * 1024 * 1024 : method === 'PUT' ? 16 * 1024 : 0;
+    const signed = await signedBody(request, fishId, limit);
     if (signed instanceof Response) return signed;
     const { headers, bytes } = signed;
     let body: string | undefined;
