@@ -330,10 +330,11 @@ Future<void> resumeExistingSocial(WidgetRef ref) async {
 
 /// The room's subscription also refreshes incoming mail when the room opens.
 final oceanPulseProvider = StreamProvider.autoDispose<OceanPulse?>((ref) {
-  final enabled = ref.watch(companionSocialProvider.select((s) => s.ready && s.sharePulse && !s.hidden));
+  final sharing = companionSocialProvider.select((s) => s.ready && s.sharePulse && !s.hidden);
+  final enabled = ref.watch(sharing);
   final controller = ref.read(companionSocialProvider.notifier);
   void sync() => unawaited(controller.sync().catchError((Object _) {}));
   ref.onResume(sync);
   scheduleMicrotask(() { if (ref.mounted) sync(); });
-  return watchSocialPulse(ref, enabled: enabled);
+  return enabled ? watchSocialPulse(ref, enabled: () => ref.read(sharing)) : Stream.value(null);
 });
