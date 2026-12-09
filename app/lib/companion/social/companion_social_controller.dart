@@ -488,7 +488,13 @@ class RealCompanionSocialController extends CompanionSocialController {
       if (delayed.contains(item.fishId) || !_db.hasPendingMail(item.id)) continue;
       var frame = item.frame;
       if (item.pairToken case final token?) {
-        final to = await _client.codec.verify(_db.neighborWire(item.fishId)!);
+        final wire = _db.neighborWire(item.fishId);
+        if (wire == null) {
+          // A redelivered request for a neighbor the person has since removed.
+          _db.mailSent(item.id);
+          continue;
+        }
+        final to = await _client.codec.verify(wire);
         _checkLive();
         await _reconcileRoster();
         final from = _own;
