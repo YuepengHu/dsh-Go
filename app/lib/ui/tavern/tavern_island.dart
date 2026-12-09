@@ -8,7 +8,6 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:dsh_tavern/dsh_tavern.dart' show TavernMessage, TavernRole;
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -301,9 +300,9 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
     }
   }
 
-  /// The theme's colours for the page, and the last set the loaded page was given.
-  Map<String, Color> _colors = const {};
-  Map<String, Color>? _shown;
+  /// The colours and reading size requested and last sent to this document.
+  late (Color, Color, double) _style;
+  (Color, Color, double)? _shown;
 
   /// The system text scale and the app's color scheme apply to the native
   /// WebView, including changes that arrived while its guard was attaching.
@@ -319,12 +318,13 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
   }
 
   // Some platforms retain the navigation delegate across loads. A finish
-  // notification may retry the current colors, but never establishes readiness.
-  void _pushColors({bool finished = false}) {
+  // notification may retry the current style, but never establishes readiness.
+  void _pushStyle({bool finished = false}) {
     final controller = _controller;
-    if (!mounted || controller == null || (!_live && !finished) || (_live && mapEquals(_shown, _colors))) return;
-    if (_live) _shown = _colors;
-    final script = tavernPageColorsJs(_colors);
+    if (!mounted || controller == null || (!_live && !finished) || (_live && _shown == _style)) return;
+    if (_live) _shown = _style;
+    final (text, accent, size) = _style;
+    final script = tavernPageColorsJs({'text': text, 'accent': accent}, fontSize: size);
     unawaited(controller.runJavaScript('if(window.dshIslandPage===$_generation){$script}').catchError((_) {}));
   }
 
@@ -335,12 +335,12 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
     final (noScripts, offline, lowPower) = ref.read(
       tavernSettingsProvider.select((s) => (s.islandNoScripts, s.islandOffline, s.lowPower)),
     );
-    // The colours are set in place on the loaded page (_pushColors), never by
+    // Colours and the reading size update the loaded page (_pushStyle), never by
     // loading it again: a theme's cross-fade would run the card's scripts, and
     // what they write, once per step.
     final (text, accent) = (theme.colorScheme.onSurface, theme.colorScheme.primary);
-    _colors = {'text': text, 'accent': accent};
     final bodySize = theme.textTheme.bodyLarge?.fontSize ?? 15.0;
+    _style = (text, accent, bodySize);
     _appearance = (
       dark: theme.brightness == Brightness.dark,
       zoom: tavernWebViewTextZoom(MediaQuery.textScalerOf(context), bodySize),
@@ -348,7 +348,7 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
     _syncAppearance();
     final key = (widget.html, noScripts, offline, lowPower, _libraries.length, _storyKey);
     if (key == _loaded) {
-      _pushColors();
+      _pushStyle();
       return;
     }
     // Islands that come at once (a chat opened) load one after another.
@@ -396,7 +396,7 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
                   mounted && controller == _controller ? _onNavigation(request) : NavigationDecision.prevent,
               onPageFinished: (_) {
                 if (!mounted || _gone || controller != _controller) return;
-                _pushColors(finished: true);
+                _pushStyle(finished: true);
               },
             ),
           ),
@@ -432,7 +432,7 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
           if (data['page'] != _generation || h is! num || !h.isFinite) return;
           if (!_live) {
             _live = true;
-            _pushColors();
+            _pushStyle();
             if (_untold) _tell();
           }
           _resize(h.toDouble());
