@@ -180,8 +180,8 @@ class RealCompanionSocialController extends CompanionSocialController {
     final now = _now.toLocal();
     _db.expirePendingPairs(now);
     final day = SocialStore.localDay(now);
-    final revision = _db.revision;
-    final pending = _db.pendingHosting != null;
+    final (revision: revision, pendingHosting: hosting) = _db.snapshotMetadata;
+    final pending = hosting != null;
     if (_revision != revision || day != _day) {
       _saved = _db.snapshot(now);
       _revision = revision;
