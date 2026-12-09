@@ -297,6 +297,8 @@ class SocialStore {
     return raw == null ? null : _map(raw);
   }
 
+  bool hasNeighbor(String fishId) => _db.select('SELECT 1 FROM neighbors WHERE fish=?', [fishId]).isNotEmpty;
+
   Map<String, dynamic>? neighborWire(String fishId) {
     final rows = _db.select('SELECT wire FROM neighbors WHERE fish=?', [fishId]);
     return rows.isEmpty ? null : _map(rows.single['wire'] as String);
@@ -465,7 +467,7 @@ class SocialStore {
         _expirePendingPairs(now);
         if (isBlocked(card.fishId)) throw const SocialException(SocialFailure.neighborGone);
         if (scannedInviteUsed(card.fishId, token)) throw const SocialException(SocialFailure.inviteUsed);
-        if (neighborWire(card.fishId) != null) throw const SocialException(SocialFailure.alreadyNeighbors);
+        if (hasNeighbor(card.fishId)) throw const SocialException(SocialFailure.alreadyNeighbors);
         final digest = _digest('${card.fishId}\n$token');
         final pending = _db.select('SELECT token_digest FROM pending_pairs WHERE fish=?', [card.fishId]);
         if (pending.isNotEmpty && pending.single['token_digest'] == digest) {
@@ -573,7 +575,7 @@ class SocialStore {
 
   bool receivePostcard(VisitPostcard postcard) => _transaction(() {
     final peer = postcard.guest.fishId;
-    if (neighborWire(peer) == null) return false;
+    if (!hasNeighbor(peer)) return false;
     final id = 'received.$peer.${postcard.id}';
     _db.execute('INSERT OR IGNORE INTO receipts(id,peer) VALUES (?,?)', [id, peer]);
     if (_db.updatedRows == 0) return false;
@@ -583,7 +585,7 @@ class SocialStore {
 
   void finishVisit(VisitPostcard postcard, Uint8List frame) => _transaction(() {
     final peer = postcard.host.fishId;
-    if (neighborWire(peer) == null) throw const SocialException(SocialFailure.neighborGone);
+    if (!hasNeighbor(peer)) throw const SocialException(SocialFailure.neighborGone);
     if (_db.select('SELECT 1 FROM receipts WHERE id=?', [postcard.id]).isNotEmpty) return;
     final cap = _db.select('SELECT cap FROM settings').single['cap'] as int?;
     if (cap != null) {
