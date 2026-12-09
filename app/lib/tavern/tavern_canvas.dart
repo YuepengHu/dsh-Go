@@ -630,7 +630,13 @@ ${lowPower ? tavernCalmJs : ''}
   // merge all the way down and arrays and other values are replaced whole.
   function plain(v){return v!==null&&typeof v==='object'&&!Array.isArray(v);}
   function assignDeep(into,from){for(var k in from){if(plain(into[k])&&plain(from[k]))assignDeep(into[k],from[k]);else into[k]=clone(from[k]);}return into;}
-  function insertDeep(into,from){for(var k in from){if(!(k in into))into[k]=clone(from[k]);else if(plain(into[k])&&plain(from[k]))insertDeep(into[k],from[k]);}return into;}
+  function insertDeep(into,from){
+    for(var k in from){
+      if(!Object.prototype.hasOwnProperty.call(into,k))Object.defineProperty(into,k,{value:clone(from[k]),enumerable:true,writable:true,configurable:true});
+      else if(plain(into[k])&&plain(from[k]))insertDeep(into[k],from[k]);
+    }
+    return into;
+  }
   function steps(path){
     var out=[];String(path).replace(/[^.[\\]]+|\\[(\\d+)\\]/g,function(m,i){out.push(i===undefined?m:Number(i));return m;});
     if(!out.length)throw new TypeError('An empty variable path');
@@ -648,9 +654,9 @@ ${lowPower ? tavernCalmJs : ''}
   function deleteVariable(path,o){
     return attempt(function(){
       var v=getVariables(o),s=steps(path),at=v;
-      for(var i=0;i<s.length-1;i++){if(at===null||typeof at!=='object'||!(s[i] in at))return Promise.resolve({variables:v,delete_occurred:false});at=at[s[i]];}
+      for(var i=0;i<s.length-1;i++){if(at===null||typeof at!=='object'||!Object.prototype.hasOwnProperty.call(at,s[i]))return Promise.resolve({variables:v,delete_occurred:false});at=at[s[i]];}
       var last=s[s.length-1];
-      if(at===null||typeof at!=='object'||!(last in at))return Promise.resolve({variables:v,delete_occurred:false});
+      if(at===null||typeof at!=='object'||!Object.prototype.hasOwnProperty.call(at,last))return Promise.resolve({variables:v,delete_occurred:false});
       if(Array.isArray(at)&&typeof last==='number')at.splice(last,1);else delete at[last];
       return replaceVariables(v,o).then(function(kept){return {variables:kept,delete_occurred:true};});
     });
