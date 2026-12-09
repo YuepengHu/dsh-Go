@@ -179,7 +179,7 @@ function dshOffscreen(){
   }
   // Keep a measured slot in the story when a front-end document goes out
   // of sight. Only nearby slots compete for a browsing context.
-  var frontIo,near=new Set(),live=new Set(),queued=false,watchScroll=false;
+  var frontIo,near=new Set(),live=new Set(),blocked=new Set(),queued=false,watchScroll=false;
   var limit=8;
   function drop(slot){
     live.delete(slot);
@@ -190,6 +190,31 @@ function dshOffscreen(){
     if(frame._dshRelease)frame._dshRelease();
     frame.remove();
   }
+  function forgetFront(slot){
+    frontIo.unobserve(slot);near.delete(slot);blocked.delete(slot);drop(slot);
+    var f=slot._dshFront,slots=f&&f.row._dshSlots;
+    if(slots){var at=slots.indexOf(slot);if(at>=0)slots.splice(at,1);}
+    slot._dshCreate=null;slot._dshFront=null;
+  }
+  function frontAttached(slot){
+    var f=slot._dshFront;
+    return !!(slot.isConnected&&f&&f.source.isConnected&&f.row.parentNode===f.parent&&f.row.contains(f.source)&&f.row.contains(slot));
+  }
+  function coldFront(slot){
+    if(!frontAttached(slot)){forgetFront(slot);slot.remove();return false;}
+    var ready=slot._dshFront.ready;
+    if(ready&&!ready()){blocked.add(slot);return false;}
+    blocked.delete(slot);return true;
+  }
+  // A new selection need only revisit excluded, not-yet-created slots.
+  // Removing a source directly is noticed here or by the next visibility draw.
+  function checkFronts(wake){
+    blocked.forEach(function(slot){
+      if(!frontAttached(slot)){forgetFront(slot);slot.remove();return;}
+      if(wake&&coldFront(slot)&&near.has(slot))schedule();
+    });
+    return blocked.size>0;
+  }
   function schedule(){
     if(!queued){queued=true;requestAnimationFrame(drawFronts);}
   }
@@ -198,6 +223,7 @@ function dshOffscreen(){
     var middle=window.innerHeight/2;
     var candidates=[];
     near.forEach(function(slot){
+      if(!live.has(slot)&&!coldFront(slot))return;
       if(!slot.isConnected){near.delete(slot);return;}
       var rect=slot.getBoundingClientRect();
       candidates.push([slot,Math.max(0,rect.top-middle,middle-rect.bottom)]);
@@ -221,7 +247,7 @@ function dshOffscreen(){
       else window.removeEventListener('scroll',schedule);
     }
   }
-  function front(m,source,create){
+  function front(m,source,create,ready){
     if(!frontIo)frontIo=new IntersectionObserver(function(entries){
       entries.forEach(function(e){
         if(e.isIntersecting&&e.target._dshCreate)near.add(e.target);else near.delete(e.target);
@@ -230,6 +256,7 @@ function dshOffscreen(){
     },{rootMargin:'160px 0px'});
     var slot=document.createElement('div');
     slot.style.height='160px';slot._dshCreate=create;
+    slot._dshFront={row:m,parent:m.parentNode,source:source,ready:ready};
     (m._dshSlots||(m._dshSlots=[])).push(slot);
     source.after(slot);frontIo.observe(slot);
   }
@@ -241,6 +268,8 @@ function dshOffscreen(){
       },true);
     },
     front:front,
+    wakeFronts:function(){checkFronts(true);},
+    hasFrontWaiters:function(){return checkFronts(false);},
     reveal:function(m){m._dshAnchor=true;m._dshIn=true;place(m);},
     watch:function(m,tail){
       m._dshTail=tail;
@@ -255,9 +284,7 @@ function dshOffscreen(){
     unwatch:function(m){
       m._dshAnchor=false;m._dshWatched=false;io.unobserve(m);
       if(m._dshSlots){
-        m._dshSlots.forEach(function(slot){
-          frontIo.unobserve(slot);near.delete(slot);drop(slot);slot._dshCreate=null;
-        });
+        m._dshSlots.slice().forEach(forgetFront);
         m._dshSlots=null;schedule();
       }
     }

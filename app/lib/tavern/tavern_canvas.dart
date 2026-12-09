@@ -1125,6 +1125,7 @@ $tavernPrepareFontStylesJs
       assign(m.ref,id);
       (m.swipes||[]).forEach(function(s){assign(s.ref,id);});
     }
+    sight.wakeFronts();
   }
   // Displayed messages (酒馆助手's 渲染楼层 page).
   var lastList=[];

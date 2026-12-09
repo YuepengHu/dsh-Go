@@ -143,6 +143,32 @@ const tavernCanvasFramesJs = r'''
     }
     return '<!doctype html>'+doc.documentElement.outerHTML;
   }
+  // This is checked when a cold slot is about to compete for a frame.
+  // Unknown rows keep the existing fallback; a known sibling must not
+  // initialize against the other reply's data. Static display stays available.
+  function frontCanStart(m,source,enabled){
+    if(!enabled)return true;
+    var node=m.dataset.node,x=msgs[Number(m.getAttribute('mesid'))];
+    if(x&&x.ref&&x.ref.nodeId===node)return true;
+    var floor=floorOf(node);
+    if(floor<0||msgs[floor]&&msgs[floor].ref&&msgs[floor].ref.nodeId===node)return true;
+    return !hasFrontInitializer(source);
+  }
+  var frontInitializers=new WeakMap();
+  function hasFrontInitializer(source){
+    var text=source.content.textContent,prior=frontInitializers.get(source);
+    if(prior&&prior.text===text)return prior.active;
+    var active=false;
+    if(/<script\b|on[a-z]+\s*=/i.test(text)){
+      var doc=new DOMParser().parseFromString(text,'text/html');
+      active=[].some.call(doc.querySelectorAll('script'),function(s){return !inert(s);})||
+        [].some.call(doc.querySelectorAll('*'),function(el){return [].some.call(el.attributes,function(a){
+          return /^on[a-z]+$/i.test(a.name)&&!!a.value.trim();
+        });});
+    }
+    frontInitializers.set(source,{text:text,active:active});
+    return active;
+  }
   function mountFronts(m,root,scripts){
     var enabled=runScripts&&scripts!==false;
     (root||m).querySelectorAll('template[data-dsh-front]').forEach(function(source,i){
@@ -159,7 +185,9 @@ const tavernCanvasFramesJs = r'''
         frame.srcdoc=frontDocument(source.content.textContent,enabled);
         return frame;
       }
-      if(sight.front&&(!root||m.contains(source)))sight.front(m,source,create);else source.after(create());
+      if(sight.front&&(!root||m.contains(source)))sight.front(m,source,create,function(){
+        return frontCanStart(m,source,enabled);
+      });else source.after(create());
     });
   }
   function activateMessages(fresh,stay){
