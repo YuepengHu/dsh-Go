@@ -63,10 +63,10 @@ String _maskContacts(String text) {
   if (dot >= 0 && cleaned.indexOf('/', dot + 1) >= 0) {
     cleaned = cleaned.replaceAllMapped(_hostPath, _maskWithPunctuation);
   }
-  return cleaned
-      .replaceAll(_quotedPath, redactionMark)
-      .replaceAllMapped(_path, _maskWithPunctuation)
-      .replaceAll(_phone, redactionMark);
+  if (cleaned.contains('/') || cleaned.contains(r'\')) {
+    cleaned = cleaned.replaceAll(_quotedPath, redactionMark).replaceAllMapped(_path, _maskWithPunctuation);
+  }
+  return cleaned.replaceAll(_phone, redactionMark);
 }
 
 String socialInput(String text) {
