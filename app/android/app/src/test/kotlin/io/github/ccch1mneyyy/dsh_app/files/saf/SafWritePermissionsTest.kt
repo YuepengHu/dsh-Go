@@ -33,7 +33,26 @@ class SafWritePermissionsTest {
         verify(SafOpenMode.WRITE, byteArrayOf()) { }
     }
 
-    private fun verify(mode: SafOpenMode, expected: ByteArray, action: (SafDocumentStream) -> Unit) {
+    @Test fun laterWritesAndCloseRespectSequentialOwnerPermissionChanges() {
+        val expected = original.copyOf().apply { this[0] = 'Z'.code.toByte(); this[1] = 'Y'.code.toByte() }
+        verify(SafOpenMode.READ_WRITE, expected, expectedMode = 0x180) { stream ->
+            val file = File(temp.root, "runtime/rootfs/root/workspace/ordinary-data.txt")
+            assertEquals(1, stream.write(0, 1, byteArrayOf('Z'.code.toByte())))
+            posix.chmod(file, 0x1a0) // The owner selects 0640 before another write.
+            assertEquals(0x1a0, requireNotNull(posix.lstat(file)).permissionBits)
+            assertEquals(1, stream.write(1, 1, byteArrayOf('Y'.code.toByte())))
+            assertEquals(0x1a0, requireNotNull(posix.lstat(file)).permissionBits)
+            posix.chmod(file, 0x180) // The owner selects 0600 before close.
+            assertEquals(0x180, requireNotNull(posix.lstat(file)).permissionBits)
+        }
+    }
+
+    private fun verify(
+        mode: SafOpenMode,
+        expected: ByteArray,
+        expectedMode: Int = originalMode,
+        action: (SafDocumentStream) -> Unit,
+    ) {
         val root = File(temp.root, "runtime/rootfs")
         val file = File(root, "root/workspace/ordinary-data.txt")
         Files.createDirectories(file.parentFile.toPath())
@@ -67,7 +86,7 @@ class SafWritePermissionsTest {
         val after = requireNotNull(posix.lstat(file))
         assertTrue("Writing must retain the original inode", before.sameNode(after))
         assertArrayEquals(expected, file.readBytes())
-        assertEquals("Writing and closing must preserve the original permission bits", originalMode, after.permissionBits)
+        assertEquals("Writing and closing must retain the owner's permission bits", expectedMode, after.permissionBits)
     }
 
     /** Fixed, owned paths only: real NIO I/O and Unix attributes, without concurrent name changes. */
