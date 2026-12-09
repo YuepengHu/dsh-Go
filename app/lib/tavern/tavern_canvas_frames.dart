@@ -37,7 +37,7 @@ const tavernCanvasFramesJs = r'''
     };
     frame._dshRelease=function(){
       closeGlobalWaits(scope);
-      for(var k in on)on[k]=on[k].filter(function(h){return h.owner!==frame;});
+      for(var k in on)retainListeners(k,function(h){return h.owner!==frame;});
       frame._dshTheme=null;
     };
     w.addEventListener('pagehide',frame._dshRelease,{once:true});

@@ -1621,6 +1621,7 @@ $tavernPrepareFontStylesJs
     var scope=listenerOwner();
     var at=list.findIndex(function(h){return h.owner===scope&&h.fn===fn;});
     var h=at>=0?list[at]:{fn:fn,once:once,owner:scope};
+    if(at<0&&h.owner&&h.owner._dshGlobalScope)h.frontScope=h.owner._dshGlobalScope;
     if(at<0&&k===endedMvu){
       var row=h.owner==='page'?callerMessage():(typeof h.owner==='object'?owner(h.owner):null);
       if(row){h.row=weakRow(row);h.data=displayedData(row);}
@@ -1629,7 +1630,7 @@ $tavernPrepareFontStylesJs
       if(at>=0)list.splice(at,1);
       if(where==='first')list.unshift(h);else list.push(h);
     }
-    return {stop:function(){on[k]=(on[k]||[]).filter(function(entry){return entry!==h;});}};
+    return {stop:function(){retainListeners(k,function(entry){return entry!==h;});}};
   }
   // Whose a listener is: a card script's (each its own frame there), or this
   // page's; clearing reaches only the caller's own, as one frame's would.
@@ -1643,11 +1644,16 @@ $tavernPrepareFontStylesJs
   function eventOnce(n,fn){return listen(n,fn,true);}
   function eventMakeFirst(n,fn){return listen(n,fn,false,'first');}
   function eventMakeLast(n,fn){return listen(n,fn,false,'last');}
-  function removeListener(k,fn,scope){on[k]=(on[k]||[]).filter(function(h){return h.fn!==fn||h.owner!==scope;});}
+  function retainListeners(k,keep){
+    var list=on[k];if(!list)return;
+    var remaining=list.filter(keep);
+    if(remaining.length)on[k]=remaining;else delete on[k];
+  }
+  function removeListener(k,fn,scope){retainListeners(k,function(h){return h.fn!==fn||h.owner!==scope;});}
   function eventRemoveListener(n,fn){removeListener(evName(n),fn,listenerOwner());}
-  function eventClearEvent(n){var k=evName(n);on[k]=(on[k]||[]).filter(others);}
+  function eventClearEvent(n){retainListeners(evName(n),others);}
   function eventClearListener(fn){var scope=listenerOwner();for(var k in on)removeListener(k,fn,scope);}
-  function eventClearAll(){for(var k in on)on[k]=on[k].filter(others);}
+  function eventClearAll(){for(var k in on)retainListeners(k,others);}
   var endedMvu='MAG_VARIABLE_UPDATE_ENDED',phaseView=null;
   function displayedData(row){
     var m=msgs[Number(row.getAttribute('mesid'))],node=row.dataset.node;
@@ -1663,6 +1669,7 @@ $tavernPrepareFontStylesJs
     });
   }
   function invokeListener(h,args,view){
+    if(h.frontScope&&h.frontScope.closed)return Promise.resolve(null);
     return new Promise(function(ok){
       // A frame can emit synchronously into a different frame or the page.
       var outer=phaseView,emitter=activeFront,previous=runningListener;
@@ -1682,9 +1689,9 @@ $tavernPrepareFontStylesJs
   // A committed change seen first (or differently) by this floor is delivered
   // after its cache changed. A matching candidate already ran the same hook.
   function notifyDisplayedMvu(touched){
-    var list=on[endedMvu];if(!list)return;
+    if(!on[endedMvu])return;
     var changes=[];
-    on[endedMvu]=list.filter(function(h){
+    retainListeners(endedMvu,function(h){
       if(!h.row)return true;
       var row=h.row.deref();if(!row||!row.isConnected)return false;
       var m=msgs[Number(row.getAttribute('mesid'))];
@@ -1716,7 +1723,7 @@ $tavernPrepareFontStylesJs
       }
       hits.push([h,view]);if(!h.once)keep.push(h);
     });
-    on[k]=keep;
+    if(keep.length)on[k]=keep;else delete on[k];
     return Promise.all(hits.map(function(hit){return invokeListener(hit[0],args,hit[1]);}));
   }
   function settle(){
@@ -2121,7 +2128,7 @@ $tavernCanvasHostJs
   }
   function stopFrame(k){
     var f=frames[k];closeGlobalWaits(f.globalScope);delete frames[k];frameAt[f.n]=null;f.el.remove();
-    for(var e in on)on[e]=on[e].filter(function(h){return h.owner!=='script:'+k;});
+    for(var e in on)retainListeners(e,function(h){return h.owner!=='script:'+k;});
   }
   function startFrame(s){
     hostAnchors();
