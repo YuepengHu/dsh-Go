@@ -122,7 +122,11 @@ void main() {
       ('gardener 👩🏽‍🌾', 'gardener'),
     ]) {
       final inputs = <String>[];
-      final response = jsonEncode({..._reply, 'tags': [tag], 'greetingLine': 'Tea. Come in.'});
+      final response = jsonEncode({
+        ..._reply,
+        'tags': [tag],
+        'greetingLine': 'Tea. Come in.',
+      });
       final draft = await ModelSocialCardDrafter(
         _replies([response], inputs),
         () => 'en',
@@ -139,7 +143,10 @@ void main() {
     final tooWide = 'e${'\u0301' * 12}';
     final draft = await ModelSocialCardDrafter(
       _replies([
-        jsonEncode({..._reply, 'tags': ['$tooWide tea']}),
+        jsonEncode({
+          ..._reply,
+          'tags': ['$tooWide tea'],
+        }),
         jsonEncode(_reply),
       ], inputs),
       () => 'en',
