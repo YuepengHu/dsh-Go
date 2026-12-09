@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/tavern/tavern_island_story.dart';
@@ -87,6 +88,231 @@ void main() {
     // The platform interface forbids restoring null. Keep an unavailable
     // implementation in that case, rather than a working fake for later tests.
     addTearDown(() => WebViewPlatform.instance = previous ?? _UnavailableWebViewPlatform());
+  });
+
+  testWidgets('a loaded island keeps its words when only variables change', (tester) async {
+    final feed = _StoryFeed();
+    final dir = Directory.systemTemp.createTempSync('dsh-island-words-');
+    final file = File('${dir.path}/page.json');
+    const probe = 'test/tavern/support/island_story_words_test.mjs';
+    Future<String> runNode(List<String> args, Map<String, Object?> fixture) async {
+      final output = await tester.runAsync(() async {
+        await file.writeAsString(jsonEncode(fixture));
+        return Process.run('node', args, environment: {'DSH_ISLAND_WORDS': file.path});
+      });
+      expect(output?.exitCode, 0, reason: '${output?.stdout}\n${output?.stderr}');
+      return (output!.stdout as String).trim();
+    }
+
+    final first = 'Opening🪷' * 1024, own = 'Reply字' * 1024, last = 'Ending.' * 1024;
+    TavernIslandStory story(int turn, String tail, {int floor = 1}) => TavernIslandStory(
+      floors: {'reply': (floor: floor, data: const {})},
+      words: {
+        0: (name: 'One', role: 'assistant', hidden: false, message: first, data: const {}),
+        2: (name: 'Three', role: 'assistant', hidden: false, message: tail, data: const {}),
+      },
+      chat: {'turn': turn},
+      last: (floor: 2, data: const {}),
+    );
+    try {
+      feed.controller.add(story(0, last));
+      final physical = ValueNotifier(TavernMessage(
+        nodeId: 'reply', text: own, speaker: 'Speaker', role: TavernRole.character, at: DateTime.utc(2026),
+      ));
+      addTearDown(physical.dispose);
+      await _mount(tester, () => feed.controller.stream, physical: physical);
+      final controller = platform.controllers.single;
+      Future<String> height(String html) => runNode([probe, '--height'], {'document': html});
+      void deliver(String report) => controller.post(report);
+      final firstHeight = await height(controller.documents.single);
+      deliver(firstHeight);
+      for (final (turn, tail) in [(1, last), (2, 'edited'), (3, last)]) {
+        feed.controller.add(story(turn, tail));
+        await tester.pumpAndSettle();
+      }
+      expect(controller.documents, hasLength(1));
+      final updates = controller.scripts.where((s) => s.contains('dshStoryUpdate(')).toList();
+      expect(updates, hasLength(3));
+      for (final update in updates) {
+        expect(utf8.encode(update).length, lessThan(2000));
+      }
+      await runNode(['--test', probe], {'document': controller.documents.single, 'updates': updates});
+
+      // A floor changes number. The old document may report after the new load
+      // starts and before its first height; only the new report can flush turn 5.
+      feed.controller.add(story(4, last, floor: 0));
+      await tester.pumpAndSettle();
+      expect(controller.documents, hasLength(2));
+      feed.controller.add(story(5, last, floor: 0));
+      await tester.pumpAndSettle();
+      deliver(firstHeight);
+      deliver('48');
+      Iterable<String> sent() => controller.scripts.where((s) => s.contains('dshStoryUpdate('));
+      expect(sent(), hasLength(3));
+      deliver(await height(controller.documents.last));
+      expect(sent(), hasLength(4));
+      expect(sent().last, contains('"turn":5'));
+    } finally {
+      await _unmount(tester, [feed]);
+      dir.deleteSync(recursive: true);
+    }
+  });
+
+  for (final alreadyReady in [true, false]) {
+    testWidgets('retry refreshes the retained story with page ready: $alreadyReady', (tester) async {
+      final first = _StoryFeed();
+      final next = _StoryFeed();
+      try {
+        final own = _story(current: true);
+        TavernIslandStory withChat(int count) =>
+            TavernIslandStory(floors: own.floors, last: own.last, chat: {'count': count});
+        var reads = 0;
+        first.controller.add(withChat(7));
+        await _mount(tester, () => ++reads == 1 ? first.controller.stream : next.controller.stream);
+        final controller = platform.controllers.single;
+        final updates = controller.scripts.where((js) => js.contains('dshStoryUpdate('));
+        expect(_loadedStory(controller.documents.single)['chat'], {'count': 7});
+        if (alreadyReady) controller.height(48);
+        await tester.pumpAndSettle();
+
+        first.controller.addError(StateError('Temporary story read failure'));
+        await tester.pump();
+        await tester.pump();
+        expect(find.textContaining('Temporary story read failure'), findsOneWidget);
+        expect(updates, isEmpty);
+        await tester.tap(find.text(appL10n.commonRetry));
+        await tester.pump();
+        expect(reads, 2);
+        next.controller.add(withChat(9));
+        await tester.pump();
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Temporary story read failure'), findsNothing);
+        expect(platform.controllers.single, same(controller));
+        expect(controller.documents, hasLength(1));
+        if (!alreadyReady) {
+          expect(updates, isEmpty);
+          controller.height(48);
+          await tester.pumpAndSettle();
+        }
+        expect(updates.single, contains('"chat":{"count":9}'));
+      } finally {
+        await _unmount(tester, [first, next]);
+      }
+    });
+  }
+
+  testWidgets('late height from an earlier island cannot consume a recovered story', (tester) async {
+    final first = _StoryFeed();
+    final next = _StoryFeed();
+    final physical = ValueNotifier(_physical());
+    final held = Completer<void>();
+    try {
+      final own = _story(current: true);
+      TavernIslandStory withChat(int count) =>
+          TavernIslandStory(floors: own.floors, last: own.last, chat: {'count': count});
+      var reads = 0;
+      first.controller.add(withChat(7));
+      await _mount(tester, () => ++reads == 1 ? first.controller.stream : next.controller.stream, physical: physical);
+      final controller = platform.controllers.single;
+      final old = controller.documents.single;
+      final recovered = controller.scripts.where(
+        (js) => js.contains('dshStoryUpdate(') && js.contains('"chat":{"count":9}'),
+      );
+      controller.height(48);
+      controller.holdSetup = held;
+      physical.value = TavernMessage(
+        nodeId: 'reply', text: 'Corrected narration outside the same HTML block.',
+        speaker: 'Speaker', role: TavernRole.character, at: DateTime.utc(2026),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+      expect(controller.holdSetup, isNull);
+      expect(controller.documents, [old]);
+      controller.height(72);
+      controller.post('72'); // A card can also report a bare size.
+
+      first.controller.addError(StateError('Temporary story read failure'));
+      await tester.pump();
+      await tester.pump();
+      await tester.tap(find.text(appL10n.commonRetry));
+      await tester.pump();
+      expect(reads, 2);
+      next.controller.add(withChat(9));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(controller.documents, [old]);
+      expect(recovered, isEmpty, reason: 'The old document is still installed.');
+
+      held.complete();
+      await tester.pumpAndSettle();
+      expect(controller.documents, hasLength(2));
+      expect(_loadedStory(controller.documents.last)['chat'], {'count': 7});
+      controller.height(48, page: 2);
+      await tester.pumpAndSettle();
+      expect(recovered, hasLength(1));
+      expect(platform.controllers.single, same(controller));
+    } finally {
+      if (!held.isCompleted) held.complete();
+      await _unmount(tester, [first, next]);
+      physical.dispose();
+    }
+  });
+
+  testWidgets('equal-length edits and metadata reload; a repeated story still reaches the page', (tester) async {
+    final feed = _StoryFeed();
+    final prefix = List.filled(44400, 'x').join();
+    TavernMessage message(String suffix) => TavernMessage(
+      nodeId: 'reply',
+      text: '$prefix$suffix',
+      speaker: 'Speaker',
+      role: TavernRole.character,
+      at: DateTime.utc(2026),
+    );
+    final physical = ValueNotifier(message('A'));
+    TavernIslandStory story(String character) => TavernIslandStory(
+      floors: const {'reply': (floor: 2, data: <String, Object?>{})},
+      chat: const {},
+      last: (floor: 2, data: const {}),
+      characterName: character,
+    );
+    Future<void> settle() async {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+    }
+
+    try {
+      feed.controller.add(story('First'));
+      await _mount(tester, () => feed.controller.stream, physical: physical);
+      final controller = platform.controllers.single;
+      expect(_loadedStory(controller.documents.single)['message'], '${prefix}A');
+
+      physical.value = message('B');
+      await settle();
+      expect(controller.documents, hasLength(2));
+      expect(_loadedStory(controller.documents.last)['message'], '${prefix}B');
+
+      feed.controller.add(story('Second'));
+      await settle();
+      expect(controller.documents, hasLength(3));
+      expect(_loadedStory(controller.documents.last)['name2'], 'Second');
+
+      final generation = RegExp(r'window\.dshIslandPage=(\d+)').firstMatch(controller.documents.last);
+      controller.post(generation == null
+          ? '48'
+          : jsonEncode({'type': 'height', 'page': int.parse(generation[1]!), 'height': 48}));
+      final updates = controller.commands.where((js) => js.contains('dshStoryUpdate('));
+      final before = updates.length;
+      feed.controller.add(story('Second'));
+      await settle();
+      expect(controller.documents, hasLength(3));
+      expect(updates.length, before + 1);
+      expect(updates.last, contains('"name2":"Second"'));
+    } finally {
+      await _unmount(tester, [feed]);
+      physical.dispose();
+    }
   });
 
   testWidgets('a delayed platform setup cannot reload the previous island mode', (tester) async {
