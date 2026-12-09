@@ -113,7 +113,7 @@ withdrawn 投稿记录不能恢复。撤回尚未获批准的 draft / pending / 
 
 review 重复相同终态决策不重验、不改变当前公开行或原 review 信息，也不新增审计；对相反终态决策或已撤回记录返回 409。要重新发布未撤回的旧版，须使用新的 requestId，以原 SHA / size 创建新投稿、进入 pending 后再批准；对旧 approved 原 sid 重发 approve 只返回历史记录，不会重新上架。已进入版本撤回账本的 release 不能通过新投稿恢复。
 
-rework 是管理员替作者修好卡住记录的唯一路径：保留原 `owner`（作者仍可在「我的投稿」看到并管理新记录）、沿用原 ZIP 的 SHA / size，只能替换 `version`；`id` 可省略，若提供必须严格等于原 `id`。目标版本若已进入撤回账本返回 409 `workshop_version_withdrawn`，同版本已有不同字节返回 409 `workshop_version_rewritten`，同 kind / id 已归其他作者返回 409 `workshop_owner_conflict`。`rework` 不能解除该永久作者归属，换版本、预览或撤回也不会改变。需要新的作品 `id` 时，由作者修改包内作品声明、重新打包后按新投稿流程提交并通过正常校验。预览优先使用请求里的 base64 PNG；未提供时按新 metadata 的 `previewSource` 从包内重新派生（像素宠物取 idle 首帧）；都没有则不发布预览。来源记录只有 pending 会被自动取代，其余状态作为历史保留。审计写入 `create` + `submit` + `approve`，actor 为 `admin`。
+rework 是管理员替作者修好卡住记录的唯一路径：保留原 `owner`（作者仍可在「我的投稿」看到并管理新记录）、沿用原 ZIP 的 SHA / size，只能替换 `version`；`id` 可省略，若提供必须严格等于原 `id`。目标版本若已进入撤回账本返回 409 `workshop_version_withdrawn`，同版本已有不同字节返回 409 `workshop_version_rewritten`，同 kind / id 已归其他作者返回 409 `workshop_owner_conflict`。`rework` 不能解除该永久作者归属，换版本、预览或撤回也不会改变。需要新的作品 `id` 时按新投稿流程提交并通过正常校验：主题和像素宠物的包内声明了 `id`，作者要先改包内的 `id` 再重新打包；伙伴包内不声明 `id`，作者用新的 `id` 和新的 requestId 提交即可，可以沿用同一个 ZIP。预览优先使用请求里的 base64 PNG；未提供时按新 metadata 的 `previewSource` 从包内重新派生（像素宠物取 idle 首帧）；都没有则不发布预览。来源记录只有 pending 会被自动取代，其余状态作为历史保留。审计写入 `create` + `submit` + `approve`，actor 为 `admin`。
 
 公开查询无需身份。创建、上传、本人列表 / 查看、撤回、举报都需要 GitHub 令牌。外层 UI 先让用户明确确认用 GitHub 账号登录并把令牌交给这个 Worker；数据层不隐式授权。
 
