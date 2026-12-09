@@ -30,7 +30,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'delayed_visit_model.dart';
 
 class _HandoffDisk extends InMemorySharedPreferencesStore {
-  _HandoffDisk(Map<String, Object> values) : super.withData(values);
+  _HandoffDisk(super.data) : super.withData();
   bool rejectNameRemoval = false;
 
   @override
