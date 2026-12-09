@@ -165,7 +165,7 @@ void main() {
     for (final unnamed in [false, true]) {
       testWidgets('a current track stays controllable after its list is cleared (unnamed: $unnamed)', (tester) async {
         final states = await _playlistControls(tester, unnamed: unnamed);
-        final audio = () => container.read(tavernCanvasAudioProvider('c1').notifier);
+        TavernCanvasAudio audio() => container.read(tavernCanvasAudioProvider('c1').notifier);
         final toggle = find.byKey(const ValueKey('tavern-audio-bgm-toggle'));
         await pump(tester, unnamed ? states['empty'] : states['cleared']);
         if (unnamed) {
