@@ -388,6 +388,42 @@ void main() {
     }
   });
 
+  test('a failed draft write clears busy state before retry', () async {
+    final watching = guest.container.listen(companionSocialProvider, (_, _) {});
+    try {
+      final actions = guest.actions;
+      await actions.sync();
+      expect(guest.state.ready, isTrue);
+      expect(guest.state.card, isNotNull);
+      expect(guest.state.drafting, isFalse);
+      final calls = guest.drafter.variants.length;
+      final writer = sqlite3.open('${guest.directory.path}/social.sqlite');
+      try {
+        writer.execute('BEGIN IMMEDIATE');
+        await expectLater(
+          actions.draftCard(),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'SQLITE_BUSY', 5)),
+        );
+        expect(guest.drafter.variants, hasLength(calls));
+      } finally {
+        if (!writer.autocommit) writer.execute('ROLLBACK');
+        writer.close();
+      }
+
+      await actions.sync();
+      expect(guest.actions, same(actions));
+      expect(guest.state.drafting, isFalse);
+      expect(guest.drafter.variants, hasLength(calls));
+      guest.drafter.nextPersona = '恢复后重新草拟';
+      await actions.draftCard();
+      expect(guest.drafter.variants, hasLength(calls + 1));
+      expect(guest.state.draft?.publicPersona, '恢复后重新草拟');
+      expect(guest.state.drafting, isFalse);
+    } finally {
+      watching.close();
+    }
+  });
+
   test('pace persists typed settings without a second range check inside the controller', () async {
     await guest.actions.setPace(const SocialPace(customDays: 0, perNeighborDailyCap: 0));
     guest.restart();
