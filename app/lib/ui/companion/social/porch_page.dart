@@ -54,13 +54,16 @@ class _PorchPageState extends ConsumerState<PorchPage> {
   }
 
   Future<void> _edit(SocialCard card, OutfitField field) async {
+    // The draft the edit starts from: a redraft that lands while the editor
+    // is open replaces it, and the edit made to the old one goes with it.
+    final from = ref.read(companionSocialProvider).draft;
     final edited = await showOutfitFieldEditor(context, card, field);
     if (edited == null || !mounted) return;
-    final draft = ref.read(companionSocialProvider).draft;
-    if (draft != null) {
+    if (from != null) {
+      if (!identical(ref.read(companionSocialProvider).draft, from)) return;
       setState(() {
         _editedDraft = edited;
-        _editedFrom = draft;
+        _editedFrom = from;
       });
       return;
     }
