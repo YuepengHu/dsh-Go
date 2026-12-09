@@ -279,7 +279,7 @@ String tavernIslandDocument(
       : [
           for (final code in libraries) '<script nonce="$nonce">${code.replaceAll('</script', r'<\/script')}</script>',
           if (story != null)
-            '<script nonce="$nonce">var dshStory=${jsonEncode(story).replaceAll('<', r'\u003c')};$_storyJs</script>',
+            '<script nonce="$nonce">var dshStory=${_storyArgument(story).replaceAll('<', r'\u003c')};$_storyJs</script>',
         ].join('\n');
   final policy = noScripts || offline
       ? [
@@ -327,9 +327,14 @@ $html
 </script>${lowPower ? '\n<script nonce="$nonce">(function(){$tavernCalmJs  dshCalm();window.addEventListener(\'load\',function(){dshCalm();});})();</script>' : ''}${perf ? '\n<script nonce="$nonce">(function(){$tavernPerfJs  dshPerf(function(o){TavernIsland.postMessage(JSON.stringify(o));},function(){return {};});})();</script>' : ''}</body></html>''';
 }
 
+String _storyArgument(Map<String, Object?> story) {
+  final json = jsonEncode(story);
+  return json.contains('"__proto__":') ? 'JSON.parse(${jsonEncode(json)})' : json;
+}
+
 /// The command for an existing island's read-only story.
 String tavernIslandStoryUpdateJs(Map<String, Object?> story) =>
-    'window.dshStoryUpdate&&dshStoryUpdate(${jsonEncode(story)});';
+    'window.dshStoryUpdate&&dshStoryUpdate(${_storyArgument(story)});';
 
 /// An island's helpers over dshStory, as 酒馆助手's pages have them: its
 /// getters (variables, floors, SillyTavern's context) and MVU's, its events
