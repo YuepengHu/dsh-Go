@@ -735,6 +735,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     _rejoining = rejoin;
     _continuing = continuing;
     if (!rejoin) {
+      _jump.beginSelection();
       setState(() {
         _vnFollowRequest++;
         _error = null;
@@ -896,6 +897,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     _immersive.value = false;
     _rejoining = rejoin;
     if (!rejoin) {
+      _jump.beginSelection();
       setState(() {
         _vnFollowRequest++;
         _error = null;
@@ -1330,6 +1332,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     final l10n = context.l10n;
     final messenger = ScaffoldMessenger.of(context);
     _input.clear();
+    _jump.beginSelection();
     try {
       if (narrate) {
         await _tavern.narrate(widget.chatId, text);
@@ -1533,6 +1536,8 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     }),
   );
 
+  TavernJump get _jump => ref.read(tavernJumpProvider(widget.chatId).notifier);
+
   Future<void> _sibling(TavernMessage message, int delta) async {
     if (_running) return;
     final index = message.siblingIndex + delta;
@@ -1545,14 +1550,20 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     final later = messages.indexWhere((m) => m.nodeId == message.nodeId) < messages.length - 1;
     final l10n = context.l10n;
     final messenger = ScaffoldMessenger.of(context);
-    await _tavern.selectSibling(widget.chatId, message.nodeId, index);
+    final jump = _jump;
+    final chatId = widget.chatId;
+    final choice = jump.beginSelection();
+    await _tavern.selectSibling(chatId, message.nodeId, index);
     // An earlier message: everything after it is now another branch's.
-    if (!later || !mounted) return;
+    if (!later || !mounted || !jump.isCurrent(choice)) return;
     messenger.showUndoNotice(
       l10n.tavernSwitchedBranch,
       undoLabel: l10n.tavernUndo,
       window: tavernUndoWindow,
-      onUndo: () => unawaited(_tavern.selectSibling(widget.chatId, message.nodeId, message.siblingIndex)),
+      onUndo: () {
+        jump.beginSelection();
+        unawaited(_tavern.selectSibling(chatId, message.nodeId, message.siblingIndex));
+      },
     );
   }
 
@@ -1653,18 +1664,24 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
         if (_running) return;
         final messenger = ScaffoldMessenger.of(context);
         final end = _messages?.lastOrNull?.nodeId;
+        final chatId = widget.chatId;
+        final jump = _jump;
+        final choice = jump.beginSelection();
         try {
-          await _tavern.selectNode(widget.chatId, message.nodeId);
+          await _tavern.selectNode(chatId, message.nodeId);
         } on Object {
-          messenger.showBriefNotice(l10n.tavernBranchHereFailed);
+          if (jump.isCurrent(choice)) messenger.showBriefNotice(l10n.tavernBranchHereFailed);
           return;
         }
-        if (!mounted || end == null) return;
+        if (!mounted || end == null || !jump.isCurrent(choice)) return;
         messenger.showUndoNotice(
           l10n.tavernBranchedHere,
           undoLabel: l10n.tavernUndo,
           window: tavernUndoWindow,
-          onUndo: () => unawaited(_tavern.selectNode(widget.chatId, end).catchError((Object _) {})),
+          onUndo: () {
+            jump.beginSelection();
+            unawaited(_tavern.selectNode(chatId, end).catchError((Object _) {}));
+          },
         );
       case _MessageAction.hide:
         if (!_running) await _tavern.setHidden(widget.chatId, message.nodeId, !message.hidden);
@@ -1680,6 +1697,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
         );
         if (ok && mounted && !_running) {
           Feel.thud();
+          _jump.beginSelection();
           await _tavern.deleteMessage(widget.chatId, message.nodeId);
         }
       case _MessageAction.delete:
@@ -1699,19 +1717,25 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
           if (!ok || !mounted || _running) return;
         }
         Feel.thud();
-        final token = await _tavern.deleteFrom(widget.chatId, message.nodeId);
+        final jump = _jump;
+        final chatId = widget.chatId;
+        jump.beginSelection();
+        final token = await _tavern.deleteFrom(chatId, message.nodeId);
         messenger.showUndoNotice(
           l10n.tavernDeletedCount(count),
           undoLabel: l10n.tavernUndo,
           window: tavernUndoWindow,
-          onUndo: () => unawaited(_undoDelete(token, messenger, l10n.tavernUndoFailed)),
+          onUndo: () {
+            jump.beginSelection();
+            unawaited(_undoDelete(chatId, token, messenger, l10n.tavernUndoFailed));
+          },
         );
     }
   }
 
-  Future<void> _undoDelete(String token, ScaffoldMessengerState messenger, String failed) async {
+  Future<void> _undoDelete(String chatId, String token, ScaffoldMessengerState messenger, String failed) async {
     // False: something since took its place, or the library was reopened.
-    if (!await _tavern.undoDeleteFrom(widget.chatId, token)) messenger.showBriefNotice(failed);
+    if (!await _tavern.undoDeleteFrom(chatId, token)) messenger.showBriefNotice(failed);
   }
 
   /// The stage plays [page]: thinking while a reply starts, then the cues.

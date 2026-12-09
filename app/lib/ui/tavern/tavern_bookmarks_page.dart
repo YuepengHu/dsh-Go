@@ -12,7 +12,6 @@ import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
 import '../../tavern/tavern_bookmarks.dart';
 import '../../tavern/tavern_jump.dart';
-import '../../tavern/tavern_provider.dart';
 import '../bots/bot_format.dart' show shortTime;
 import '../common/brief_notice.dart';
 import '../features/feature_kit.dart';
@@ -34,8 +33,10 @@ class TavernBookmarksPage extends ConsumerWidget {
     final container = ProviderScope.containerOf(context, listen: false);
     final messenger = ScaffoldMessenger.maybeOf(context);
     final page = ModalRoute.of(context);
+    final jump = container.read(tavernJumpProvider(chatId).notifier);
+    late final int choice;
     try {
-      await container.read(tavernProvider).selectSibling(chatId, mark.nodeId);
+      choice = await jump.select(mark.nodeId);
     } on Object catch (error) {
       if (page?.isCurrent != true) return;
       if (error case TavernModelException(kind: TavernFailure.busy, detail: 'backup_capture_in_progress')) {
@@ -46,9 +47,9 @@ class TavernBookmarksPage extends ConsumerWidget {
       await container.read(tavernBookmarksProvider(chatId).notifier).remove(mark.nodeId);
       return;
     }
-    if (page == null || !page.isCurrent) return;
+    if (!jump.isCurrent(choice) || page == null || !page.isCurrent) return;
     Feel.tick();
-    container.read(tavernJumpProvider(chatId).notifier).go(mark.nodeId);
+    jump.go(mark.nodeId);
     page.navigator!.pop();
   }
 

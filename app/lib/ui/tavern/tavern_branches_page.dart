@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
+import '../../tavern/tavern_jump.dart';
 import '../../tavern/tavern_provider.dart';
 import '../common/app_sheet.dart';
 import '../common/brief_notice.dart';
@@ -242,14 +243,18 @@ class _TavernBranchesPageState extends ConsumerState<TavernBranchesPage> {
   Future<void> _switch(TavernBranch branch) async {
     final l10n = context.l10n;
     final page = ModalRoute.of(context);
+    final jump = ref.read(tavernJumpProvider(widget.chatId).notifier);
+    final choice = jump.beginSelection();
     final messenger = ScaffoldMessenger.maybeOf(context);
     try {
       await switchTavernBranch(_tavern, widget.chatId, branch.last);
     } on Object catch (e) {
-      if (page?.isCurrent == true) messenger?.showBriefNotice(l10n.tavernBranchFailed('$e'));
+      if (jump.isCurrent(choice) && page?.isCurrent == true) {
+        messenger?.showBriefNotice(l10n.tavernBranchFailed('$e'));
+      }
       return;
     }
-    if (page == null || !page.isCurrent) return;
+    if (!jump.isCurrent(choice) || page == null || !page.isCurrent) return;
     // Back to the story, now on that branch, felt as a swipe to another reply is.
     Feel.tick();
     page.navigator!.pop();
