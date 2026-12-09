@@ -335,6 +335,9 @@ jobs:
           [ ! -e "${debs[0]}" ] || sudo dpkg -i "${debs[@]}"
           fish --version && zsh --version
       - run: flutter pub get --enforce-lockfile
+      - name: Test social writing comparison
+        if: matrix.split_file == 'none' && matrix.shard == 0
+        run: flutter test --no-pub --reporter github tool/social_visit_comparison_test.dart
       # `flutter test` compiles each test file by itself and starts a process for it; with 1300
       # files that was four fifths of a shard. A pull request runs them as bundles
       # (tool/bundle_tests.py): one compile and one process for a directory's files. A file
