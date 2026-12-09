@@ -407,33 +407,50 @@ test('twenty two-block floors retain measured height and bound active frame owne
   const { observers, IntersectionObserver } = observed();
   const ticks = [], events = new Set();
   let timers = 0, listeners = 0, built = 0, peak = 0;
+  const chat = { isConnected: true };
   const w = page({
     IntersectionObserver, innerHeight: 640,
     requestAnimationFrame: (f) => ticks.push(f),
     addEventListener: (name, fn) => events.add(fn),
     removeEventListener: (name, fn) => events.delete(fn),
     document: { createElement: () => ({
-      style: {}, isConnected: true,
+      style: {}, parentNode: null,
+      get isConnected() { return !!this.parentNode?.isConnected; },
       getBoundingClientRect() {
         const height = this.firstElementChild ? this.firstElementChild.height : parseFloat(this.style.height);
         return { top: this.top, bottom: this.top + height, height };
       },
-      appendChild(frame) { this.firstElementChild = frame; frame.parent = this; },
+      appendChild(frame) { this.firstElementChild = frame; frame.parentNode = this; },
+      remove() { this.parentNode = null; },
     }) },
   });
   const sight = vm.runInContext('dshOffscreen()', w);
   const slots = [];
-  const floors = Array.from({ length: 20 }, () => element());
+  const floors = Array.from({ length: 20 }, () => {
+    const floor = element();
+    floor.parentNode = chat;
+    Object.defineProperty(floor, 'isConnected', { get: () => !!floor.parentNode?.isConnected });
+    floor.contains = (node) => {
+      for (let at = node; at; at = at.parentNode) if (at === floor) return true;
+      return false;
+    };
+    return floor;
+  });
   for (const floor of floors) {
     sight.watch(floor, false);
     for (let k = 0; k < 2; k++) {
-      sight.front(floor, { after(slot) { slot.top = slots.length * 160; slots.push(slot); } }, () => {
+      const source = {
+        parentNode: floor,
+        get isConnected() { return !!this.parentNode?.isConnected; },
+        after(slot) { slot.parentNode = this.parentNode; slot.top = slots.length * 160; slots.push(slot); },
+      };
+      sight.front(floor, source, () => {
         built++; timers++; listeners++; peak = Math.max(peak, timers);
         return {
           height: k === 0 ? 278 : 199, style: {},
           _dshRelease() { listeners--; },
           remove() {
-            if (this.parent) { timers--; this.parent.firstElementChild = null; this.parent = null; }
+            if (this.parentNode) { timers--; this.parentNode.firstElementChild = null; this.parentNode = null; }
           },
         };
       });
