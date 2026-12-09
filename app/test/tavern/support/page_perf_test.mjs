@@ -479,3 +479,31 @@ test('twenty two-block floors retain measured height and bound active frame owne
   update([0]);
   assert.equal(timers, 0);
 });
+
+test('dshScope preserves selector literals when scoping message styles', () => {
+  const rules = [
+    { selectorText: '[data-view="the html body"]' },
+    { selectorText: 'body button[aria-label="edit body text"]' },
+    { selectorText: String.raw`html > body [data-note='a\'s :root body']` },
+    { selectorText: ':is(body, [title="part (body)"])' },
+    { selectorText: '.panel\u00a0body' },
+    { selectorText: String.raw`.\31 body` },
+    { selectorText: String.raw`.\31  body .target` },
+  ];
+  const box = {
+    dataset: {},
+    classList: { contains: c => c === 'mes_text' },
+    querySelectorAll: () => [{ sheet: { cssRules: rules } }],
+  };
+  vm.runInContext('dshScope', page())(box);
+  const at = `.mes_text[data-dsh-scope="${box.dataset.dshScope}"]`;
+  assert.deepEqual(rules.map(r => r.selectorText), [
+    '[data-view="the html body"]',
+    at + ' button[aria-label="edit body text"]',
+    at + String.raw` [data-note='a\'s :root body']`,
+    ':is(' + at + ', [title="part (body)"])',
+    '.panel\u00a0body',
+    String.raw`.\31 body`,
+    String.raw`.\31  ` + at + ' .target',
+  ]);
+});
