@@ -10,6 +10,7 @@ import 'package:dsh_app/companion/social/companion_social_roster.dart';
 import 'package:dsh_app/companion/social/social_card_codec.dart';
 import 'package:dsh_app/companion/social/social_client.dart';
 import 'package:dsh_app/companion/social/social_identity.dart';
+import 'package:dsh_app/companion/social/social_mail.dart';
 import 'package:dsh_app/companion/social/social_models.dart';
 import 'package:dsh_app/companion/social/social_pulse_cadence.dart';
 import 'package:dsh_app/companion/social/social_store.dart';
@@ -550,6 +551,15 @@ void main() {
     await syncing;
     expect(worker.mail[guestId], isEmpty);
     await host.actions.publishCard(host.state.draft!.copyWith(fishName: '新伙伴'));
+    final recipient = await SocialIdentity.load(guest.identity);
+    final delivered = [
+      for (final frame in worker.mail[guestId]!)
+        await openSocialMail(recipient, base64Url.decode(frame['body']! as String)),
+    ];
+    final confirmations = delivered.where((mail) => mail.kind == 'pair_ok').toList();
+    expect(confirmations, hasLength(1));
+    expect(confirmations.single.from.card.fishName, '新伙伴');
+    expect(confirmations.single.from.json, (await host.container.read(socialStoreProvider.future)).ownWire);
 
     // Each fake phone has its own database; restore the scanner's preferences
     // before returning to it in this process-wide SharedPreferences fixture.
