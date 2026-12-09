@@ -582,7 +582,6 @@ void main() {
 
     await guest.actions.setHidden(true);
     expect(worker.cards.containsKey(guest.id), isFalse);
-    await expectLater(host.actions.sendVisit(guest.id, gift: VisitGift.none), _failsWith(SocialFailure.neighborGone));
 
     worker.duplicateNextPostFor = host.id;
     final departure = Stopwatch()..start();
@@ -612,6 +611,33 @@ void main() {
     expect(host.state.postcards.single.report, '客人带来了茶。');
     expect(host.state.postcards.single.transcript.map((line) => line.text), ['你好', '欢迎']);
     final id = host.state.postcards.single.id;
+    // Returning after receipt still requires the sender's currently hosted card.
+    final db = sqlite3.open('${host.directory.path}/social.sqlite', mode: OpenMode.readOnly);
+    final previousHook = worker.beforeRequest;
+    var returnReads = 0;
+    try {
+      expect(guest.state.hidden, isTrue);
+      expect(worker.cards.containsKey(guest.id), isFalse);
+      expect(db.select('SELECT COUNT(*) AS n FROM receipts').single['n'], 1);
+      expect(db.select('SELECT COUNT(*) AS n FROM outbox').single['n'], 0);
+      worker.beforeRequest = (request) async {
+        if (previousHook != null) await previousHook(request);
+        if (request.method == 'GET' && request.url.path == '/api/fish/v1/${guest.id}/card') returnReads++;
+      };
+      await expectLater(host.actions.sendVisit(guest.id, gift: VisitGift.none), _failsWith(SocialFailure.neighborGone));
+      expect(returnReads, 1);
+      expect(host.runner.calls, isEmpty);
+      expect(host.state.outing, isNull);
+      expect(host.state.homecoming, isNull);
+      expect(host.state.visitFailure, isNull);
+      expect(host.state.postcards.single.id, id);
+      expect(host.state.neighbors.single.card.fishId, guest.id);
+      expect(db.select('SELECT COUNT(*) AS n FROM receipts').single['n'], 1);
+      expect(db.select('SELECT COUNT(*) AS n FROM outbox').single['n'], 0);
+    } finally {
+      worker.beforeRequest = previousHook;
+      db.close();
+    }
     await host.actions.keepPostcard(id);
     await host.actions.markRead(id);
     final settled = host.state;
