@@ -176,6 +176,57 @@ class GuestAgentsModeTest {
         } finally { base.deleteRecursively() }
     }
 
+    @Test fun aManagedInstructionsWrapperKeepsItsLinkWhileDetachingThePoolName() {
+        assumeTrue("Linux symlink regression", System.getProperty("os.name").startsWith("Linux"))
+        val base = kotlin.io.path.createTempDirectory("agents-l2s-wrapper").toFile()
+        val root = File(base, "rootfs")
+        try {
+            GuestSetup.writeAgentsMd(root, phoneStorage = false, directEngine = false)
+            val file = File(root, "root/.dsh/AGENTS.md")
+            val original = file.readBytes()
+            val target = File(root, "root/managed-instructions.md")
+            val backup = File(root, "root/agents-backup.md")
+            val pool = File(root, "root/.l2s").apply { assertTrue(mkdirs()) }
+            val intermediate = File(pool, ".l2s.managed-instructions.md0001")
+            val backing = File(pool, ".l2s.managed-instructions.md0001.0002")
+            Files.move(file.toPath(), backing.toPath())
+            val wrapperTarget = Paths.get("../managed-instructions.md")
+            val intermediateTarget = intermediate.toPath().toAbsolutePath()
+            val backingTarget = backing.toPath().toAbsolutePath()
+            Files.createSymbolicLink(intermediate.toPath(), backingTarget)
+            Files.createSymbolicLink(target.toPath(), intermediateTarget)
+            Files.createSymbolicLink(backup.toPath(), intermediateTarget)
+            Files.createSymbolicLink(file.toPath(), wrapperTarget)
+            assertTrue(Files.isRegularFile(backing.toPath(), LinkOption.NOFOLLOW_LINKS))
+            assertArrayEquals(original, file.readBytes())
+            assertArrayEquals(original, target.readBytes())
+            assertArrayEquals(original, backup.readBytes())
+            assertEquals(wrapperTarget, Files.readSymbolicLink(file.toPath()))
+            assertEquals(intermediateTarget, Files.readSymbolicLink(target.toPath()))
+            assertEquals(intermediateTarget, Files.readSymbolicLink(backup.toPath()))
+            assertEquals(backingTarget, Files.readSymbolicLink(intermediate.toPath()))
+            val poolEntries = setOf(intermediate.name, backing.name)
+            val homeEntries = backup.parentFile!!.list()!!.toSet()
+            val agentsEntries = file.parentFile!!.list()!!.toSet()
+            assertEquals(poolEntries, pool.list()!!.toSet())
+
+            GuestSetup.writeAgentsMd(root, phoneStorage = true, directEngine = false)
+            val updated = file.readBytes()
+            assertTrue(updated.toString(Charsets.UTF_8).contains("`/sdcard/Download/DSH-Go/`"))
+            assertFalse(original.contentEquals(updated))
+            assertArrayEquals(updated, target.readBytes())
+            assertEquals(wrapperTarget, Files.readSymbolicLink(file.toPath()))
+            assertEquals(intermediateTarget, Files.readSymbolicLink(backup.toPath()))
+            assertEquals(backingTarget, Files.readSymbolicLink(intermediate.toPath()))
+            assertEquals(poolEntries, pool.list()!!.toSet())
+            assertEquals(homeEntries, backup.parentFile!!.list()!!.toSet())
+            assertEquals(agentsEntries, file.parentFile!!.list()!!.toSet())
+            assertArrayEquals("updating through an ordinary link must leave the PRoot backup unchanged", original, backup.readBytes())
+            assertArrayEquals(original, backing.readBytes())
+            assertTrue(Files.isRegularFile(target.toPath(), LinkOption.NOFOLLOW_LINKS))
+        } finally { base.deleteRecursively() }
+    }
+
     @Test fun aManagedInstructionsLinkIsKeptWhileItsTargetIsUpdated() {
         assumeTrue("Linux symlink regression", System.getProperty("os.name").startsWith("Linux"))
         val root = kotlin.io.path.createTempDirectory("agents-link").toFile()
