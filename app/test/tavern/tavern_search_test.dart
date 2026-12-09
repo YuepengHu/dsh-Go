@@ -1,8 +1,10 @@
 import 'dart:async';
 
+import 'package:dsh_app/tavern/tavern_bookmarks.dart';
 import 'package:dsh_app/tavern/tavern_jump.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
 import 'package:dsh_app/tavern/tavern_provider.dart';
+import 'package:dsh_app/ui/tavern/tavern_bookmarks_page.dart';
 import 'package:dsh_app/ui/tavern/tavern_chat_page.dart';
 import 'package:dsh_app/ui/tavern/tavern_search_page.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
@@ -14,6 +16,35 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../support/test_fonts.dart';
+
+class _PendingChoices extends PreviewTavern {
+  _PendingChoices() : super(tick: Duration.zero);
+
+  final gates = <String, Completer<void>>{};
+  String? failNext;
+
+  @override
+  Future<void> selectSibling(String chatId, String nodeId, [int? index]) async {
+    final fail = failNext == nodeId;
+    if (fail) failNext = null;
+    await gates[nodeId]!.future;
+    if (fail) throw StateError('selection failed');
+    await super.selectSibling(chatId, nodeId, index);
+  }
+}
+
+class _DelayedSelectionReply extends PreviewTavern {
+  _DelayedSelectionReply() : super(tick: Duration.zero);
+
+  String? held;
+  final reply = Completer<void>();
+
+  @override
+  Future<void> selectSibling(String chatId, String nodeId, [int? index]) async {
+    await super.selectSibling(chatId, nodeId, index);
+    if (nodeId == held && index == null) await reply.future;
+  }
+}
 
 class _DelayedSelection extends PreviewTavern {
   final selected = Completer<void>();
@@ -65,6 +96,151 @@ Future<void> _type(WidgetTester tester, String text) async {
 }
 
 void main() {
+  for (final order in ['first then last', 'last then first', 'retry the same hit', 'read another hit', 'leave search', 'open a bookmark']) {
+    testWidgets('two confirmed search hits open the last choice: $order', (tester) async {
+      final tavern = _PendingChoices();
+      final (chat, first, last, detail, bookmark) = (await tester.runAsync(() async {
+        final chat = await tavern.createChat('sample-innkeeper');
+        await tavern.send(chat, 'search target question').drain<void>();
+        final initial = await tavern.path(chat);
+        final first = initial.last.nodeId;
+        final detail = initial[initial.length - 2].nodeId;
+        await tavern.edit(chat, first, 'search target A');
+        await tavern.regenerate(chat, first).drain<void>();
+        final last = (await tavern.path(chat)).last.nodeId;
+        await tavern.edit(chat, last, 'search target B');
+        if (order == 'open a bookmark') await tavern.regenerate(chat, last).drain<void>();
+        final bookmark = (await tavern.path(chat)).last;
+        return (chat, first, last, detail, bookmark);
+      }))!;
+      expect(first, isNot(last));
+      const home = SizedBox(key: ValueKey('lobby'));
+      await _pump(tester, tavern, home);
+      final context = tester.element(find.byWidget(home));
+      final navigator = Navigator.of(context);
+      final container = ProviderScope.containerOf(context, listen: false);
+      final chatRoute = MaterialPageRoute<void>(builder: (_) => const Scaffold());
+      final searchRoute = TavernSearchPage.route(chat);
+      unawaited(navigator.push(chatRoute));
+      await tester.pumpAndSettle();
+      unawaited(navigator.push(searchRoute));
+      await tester.pumpAndSettle();
+      await _type(tester, 'search target');
+      final jumps = <String>[];
+      final observed = container.listen<String?>(tavernJumpProvider(chat), (_, next) {
+        if (next != null) jumps.add(next);
+      });
+      addTearDown(observed.close);
+
+      final retry = order == 'retry the same hit';
+      final target = retry ? first : last;
+      if (retry) tavern.failNext = first;
+      for (final node in [first, target]) {
+        tavern.gates.putIfAbsent(node, Completer<void>.new);
+        await tester.tap(find.byKey(ValueKey('tavern-chat-search-hit-$node')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('tavern-chat-search-go')));
+        await tester.pumpAndSettle();
+        expect(searchRoute.isCurrent, isTrue);
+      }
+
+      const go = ValueKey('tavern-chat-search-go');
+      final covered = order == 'read another hit';
+      final back = order == 'leave search';
+      final openBookmark = order == 'open a bookmark';
+      if (covered) {
+        await tester.tap(find.byKey(ValueKey('tavern-chat-search-hit-$detail')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(go), findsOneWidget);
+      }
+      if (back || openBookmark) {
+        navigator.pop();
+        await tester.pumpAndSettle();
+      }
+      if (openBookmark) {
+        await container.read(tavernBookmarksProvider(chat).notifier).toggle(bookmark);
+        tavern.gates[bookmark.nodeId] = Completer<void>();
+        unawaited(navigator.push(TavernBookmarksPage.route(chat)));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(ValueKey('tavern-bookmark-${bookmark.nodeId}')));
+        await tester.pumpAndSettle();
+      }
+      final finish = openBookmark
+          ? [first, bookmark.nodeId, target]
+          : order == 'last then first' ? [target, first] : [first, target];
+      for (final node in finish.toSet()) {
+        tavern.gates[node]!.complete();
+        await tester.pumpAndSettle();
+      }
+      final expected = openBookmark ? bookmark.nodeId : target;
+      expect(jumps, covered || back ? isEmpty : [expected]);
+      if (covered) {
+        expect(find.byKey(go), findsOneWidget);
+        navigator.pop();
+        await tester.pumpAndSettle();
+        expect(searchRoute.isCurrent, isTrue);
+      } else {
+        expect(chatRoute.isCurrent, isTrue);
+      }
+      expect((await tavern.path(chat)).last.nodeId, expected);
+    });
+  }
+
+  for (final action in ['swipe', 'narration']) {
+    testWidgets('a later $action keeps its branch when search returns late', (tester) async {
+      final tavern = _DelayedSelectionReply();
+      final (chat, left, middle, right) = (await tester.runAsync(() async {
+        final chat = await tavern.createChat('sample-innkeeper');
+        await tavern.send(chat, 'which version?').drain<void>();
+        final left = (await tavern.path(chat)).last.nodeId;
+        await tavern.edit(chat, left, 'search alternative one');
+        await tavern.regenerate(chat, left).drain<void>();
+        final middle = (await tavern.path(chat)).last.nodeId;
+        await tavern.edit(chat, middle, 'search alternative two');
+        await tavern.regenerate(chat, middle).drain<void>();
+        return (chat, left, middle, (await tavern.path(chat)).last.nodeId);
+      }))!;
+      await _pump(tester, tavern, TavernChatPage(chatId: chat));
+      final navigator = Navigator.of(tester.element(find.byType(TavernChatPage)));
+      unawaited(navigator.push(TavernSearchPage.route(chat)));
+      await tester.pumpAndSettle();
+      await _type(tester, 'search alternative');
+      tavern.held = middle;
+      for (final node in [middle, left]) {
+        await tester.tap(find.byKey(ValueKey('tavern-chat-search-hit-$node')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('tavern-chat-search-go')));
+        await tester.pumpAndSettle();
+      }
+      navigator.pop();
+      await tester.pumpAndSettle();
+      String expected;
+      if (action == 'swipe') {
+        // Move to the rightmost alternative after the search sheet and page are gone.
+        for (var i = 0; i < 2 && (await tavern.path(chat)).last.nodeId != right; i++) {
+          final next = find.byKey(const ValueKey('tavern-next')).last;
+          await tester.ensureVisible(next);
+          await tester.tap(next);
+          await tester.pumpAndSettle();
+        }
+        expected = right;
+      } else {
+        await tester.enterText(find.byType(TextField), '/sys the curtain falls');
+        await tester.pumpAndSettle();
+        await tester.tap(find.bySemanticsLabel('发送'));
+        await tester.pumpAndSettle();
+        final line = (await tavern.path(chat)).last;
+        expect(line.text, 'the curtain falls');
+        expected = line.nodeId;
+      }
+      expect((await tavern.path(chat)).last.nodeId, expected);
+      tavern.reply.complete();
+      await tester.pumpAndSettle();
+      expect((await tavern.path(chat)).last.nodeId, expected);
+      expect(find.byType(TavernChatPage), findsOneWidget);
+    });
+  }
+
   test('a hit shows the words around the match, cut before it', () {
     expect(tavernSearchSnippet('她说：\n去地下室看看。', '地下室'), ('她说： 去', '地下室', '看看。'));
     final (before, match, after) = tavernSearchSnippet('${'雨' * 30}地下室', '地下室');
