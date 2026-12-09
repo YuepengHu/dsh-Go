@@ -71,13 +71,15 @@ void main() {
       var completed = false;
       Object? failure;
       unawaited(
-        container.read(socialStoreProvider.future).then<void>(
-          (_) => completed = true,
-          onError: (Object error) {
-            completed = true;
-            failure = error;
-          },
-        ),
+        container
+            .read(socialStoreProvider.future)
+            .then<void>(
+              (_) => completed = true,
+              onError: (Object error) {
+                completed = true;
+                failure = error;
+              },
+            ),
       );
       await observer.reached.future.timeout(const Duration(seconds: 5));
       await Future<void>.delayed(Duration.zero);
