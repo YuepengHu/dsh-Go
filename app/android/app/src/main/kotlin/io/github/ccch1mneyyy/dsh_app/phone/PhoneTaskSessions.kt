@@ -529,7 +529,7 @@ class PhoneTaskSessions(
             // Replay already froze an existing ready driver before acquiring its leases.
             // The ordinary path may bootstrap; replay must never restore/connect/open here.
             if (PhoneScreen.BACKGROUND in call.screens && replay == null && userOwner == null) {
-                if (synchronized(lock) { needsBackgroundSlot(task, call.screens) && hasParkedScreen(task) })
+                if (synchronized(lock) { needsBackgroundSlot(task, call.screens) && hasParkedScreen(task) && !reclaimRenewedParked(task) })
                     return refusalOutput(PARKED_MESSAGE, admission)
                 prepareBackground(task, owner)?.let { return refusalOutput(it, admission) }
                 if (remainingMs(admission) <= 0) return deadlineOutput(admission)
@@ -630,6 +630,25 @@ class PhoneTaskSessions(
         it.launch == callerLaunch && it.domain === task.companionDomain && it.session == task.sessionId
     }
 
+    /**
+     * Re-acquire a parked background screen that is still renewable for this session, instead of
+     * refusing the next run with PARKED_MESSAGE. A finished run parks its screen so the session can
+     * continue, but the successor task was never moved back into backgroundHolders, so
+     * needsBackgroundSlot() stayed true and hasParkedScreen() refused it. Transferring the parked
+     * slot to the successor (without settling the physical display) lets the session resume.
+     * Registry lock held. Cleanup still targets the original physical task via resourceTaskId.
+     */
+    private fun reclaimRenewedParked(task: Task): Boolean {
+        val sid = task.sessionId ?: return false
+        val now = clock()
+        val screen = parked.values.firstOrNull { it.canRenew(sid, task.companionDomain, now) } ?: return false
+        parked.remove(screen.taskId)
+        backgroundHolders += task
+        task.resourceTaskId = screen.taskId
+        task.resourcesReleased = false
+        return true
+    }
+
     private fun needsBackgroundSlot(task: Task, needed: List<PhoneScreen>): Boolean =
         PhoneScreen.BACKGROUND in needed && task !in backgroundHolders
 
@@ -690,7 +709,7 @@ class PhoneTaskSessions(
         synchronized(lock) {
             if (remainingMs(a) <= 0) return deadlineOutput().text
             if (!current()) return PhoneTasks.STOPPED_MESSAGE
-            if (needsBackgroundSlot(task, needed) && hasParkedScreen(task)) return PARKED_MESSAGE
+            if (needsBackgroundSlot(task, needed) && hasParkedScreen(task) && !reclaimRenewedParked(task)) return PARKED_MESSAGE
             if ((task.heldApps + known).size > MAX_APPS_PER_SCOPE)
                 return "本任务最多可保留 16 个应用身份，请结束并清理本任务后再打开其他应用。" // l10n:keep agent resource result
             val limit = backgroundCapacity()
@@ -712,7 +731,7 @@ class PhoneTaskSessions(
                     if (!current()) return PhoneTasks.STOPPED_MESSAGE
                     val limit = backgroundCapacity()
                     if (needsBackgroundSlot(task, needed) && limit == 0) return BACKGROUND_UNAVAILABLE
-                    if (needsBackgroundSlot(task, needed) && hasParkedScreen(task)) return PARKED_MESSAGE
+                    if (needsBackgroundSlot(task, needed) && hasParkedScreen(task) && !reclaimRenewedParked(task)) return PARKED_MESSAGE
                     if (mandatoryBlockers(task, needed, known, unknown).isEmpty() &&
                         (!needsBackgroundSlot(task, needed) || heldSlotCount() < limit)) return acquire()
                     // Zero means unavailable for new slots, never a zero-threshold waiting cycle.
