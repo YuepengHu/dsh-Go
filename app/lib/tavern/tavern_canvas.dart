@@ -817,6 +817,26 @@ $tavernPrepareFontStylesJs
   // write reads back at once, then settles to what the engine kept, or back
   // to that if it was refused; only the latest write to a scope counts.
   var vars={},msgs=[],loading=null;
+  // A token belongs to the exact value object from a variable snapshot or
+  // accepted response. A separately projected message object proves no version.
+  var messageVersions=new WeakMap();
+  function rememberMessageVersion(v){
+    var t=v.target,ref=t&&t.messageRef;
+    if(!t||t.scope!=='message'||!ref||typeof ref.chatId!=='string'||!ref.chatId||
+       typeof ref.nodeId!=='string'||!ref.nodeId||typeof v.version!=='string'||!v.version||
+       !v.value||typeof v.value!=='object')return;
+    messageVersions.set(v.value,{ref:ref,version:v.version});
+  }
+  function readMessageVersion(s,e){
+    if(e.pending!==undefined)return;
+    var source=messageVersions.get(e.value);
+    if(!source||source.version!==e.version)return;
+    var id=s.key==='message'?msgs.length-1:s.id,row=msgs[id];
+    if(!row||!sameRef(row.ref,source.ref))return;
+    var numbered=vars['message:'+id],latest=id===msgs.length-1&&vars.message;
+    if((numbered&&numbered.pending!==undefined)||(latest&&latest.pending!==undefined))return;
+    return source.version;
+  }
   function clone(v){
     if(v===null||v===undefined||typeof v==='string'||typeof v==='boolean')return v;
     // JSON turns negative zero into zero and non-finite numbers into null.
@@ -848,21 +868,39 @@ $tavernPrepareFontStylesJs
     return 'script:'+JSON.stringify([o.kind,o.assetId,o.scriptId,c.kind,c.chatId,c.workingId].map(function(v){return v==null?null:v;}));
   }
   function kept(s){
+    var tail=msgs.length-1,last=msgs[tail];
+    if(last&&last.ref&&last.ref.chatId&&last.ref.nodeId&&(s.key==='message'||s.id===tail)){
+      // Both selectors currently edit one physical floor. Keep their bridge
+      // addresses separate: a numbered write still validates the selected path.
+      var key='message:'+tail,entry=vars.message||vars[key];
+      if(!entry)entry={target:{scope:'message'},version:null,value:last.data||{},seq:0};
+      else if(!vars.message)entry.target={scope:'message'};
+      vars.message=vars[key]=entry;return entry;
+    }
     var e=vars[s.key];
     if(e)return e;
     var m=s.key==='message'?msgs[msgs.length-1]:msgs[s.id];
     return vars[s.key]={target:s.target||{scope:'message'},version:null,value:m&&m.data?m.data:{},seq:0};
   }
-  function getVariables(o){
+  function getVariables(o){return readVariables(o);}
+  function readVariables(o,read){
     var s=slot(o);
     if(phaseView&&(s.id===phaseView.id||(s.key==='message'&&phaseView.id===msgs.length-1)))return clone(phaseView.data);
-    var e=kept(s);return clone(e.pending!==undefined?e.pending:e.value);
+    var e=kept(s);
+    if(read&&o&&o.type==='message')read.version=readMessageVersion(s,e);
+    return clone(e.pending!==undefined?e.pending:e.value);
   }
   var localVariableValues=new WeakSet();
   function replaceVariables(variables,o){
-    var e=kept(slot(o)),mine=++e.seq,base=e.value;
+    var s=slot(o),e=kept(s);
+    return writeVariables(e,s.id!==undefined?s.target:e.target,variables);
+  }
+  function writeVariables(e,target,variables,guard,version){
+    var mine=++e.seq,base=e.value;e.pendingRef=guard;
     e.pending=clone(variables)||{};
-    return call('replaceVariables',{target:e.target,value:variables}).then(function(r){
+    var params={target:target,value:variables};
+    if(version!==undefined)params.expectedVersion=version;
+    return call('replaceVariables',params).then(function(r){
       // Each promise answers its own write. An older success may establish
       // the fallback after a later failure, but cannot replace a newer success.
       if(mine>(e.ack||0)){
@@ -870,23 +908,25 @@ $tavernPrepareFontStylesJs
         // A cache/snapshot for this very slot arrived while we were writing.
         // The engine refreshes the page's cache before answering the write.
         if(e.value===base||localVariableValues.has(e.value)){
-          e.value=r.value;e.version=r.version;localVariableValues.add(r.value);
+          e.value=r.value;e.version=r.version;localVariableValues.add(r.value);rememberMessageVersion(r);
         }
       }
-      if(e.seq===mine)e.pending=undefined;
+      if(e.seq===mine){e.pending=undefined;e.pendingRef=undefined;}
       return clone(r.value);
-    },function(x){if(e.seq===mine)e.pending=undefined;throw x;});
+    },function(x){if(e.seq===mine){e.pending=undefined;e.pendingRef=undefined;}throw x;});
   }
   // The engine's deliveries (cache): held until the snapshot is in, then
   // only those after its lastSeq; variables update in place (a write still
   // in flight stays on top), a message rewritten in place is replaced, and
   // anything else about the path — a message gone or moved, a revision this
   // copy did not come from — is read afresh as a new snapshot.
-  var loaded=false,lastSeq=0,pathRev=null,held=[];
+  var loaded=false,lastSeq=0,pathRev=null,held=[],droppedThrough=0,heldGeneration=0;
+  var needsPathSnapshot=false,incompleteCacheErrors=new WeakSet();
   function sameRef(a,b){return !!a&&!!b&&a.chatId===b.chatId&&a.nodeId===b.nodeId;}
   function setVar(v){
     var t=v.target||{};
     if(t.scope!=='message'){var k=varKey(t),e=vars[k]||(vars[k]={seq:0});e.target=t;e.version=v.version;e.value=v.value;return;}
+    rememberMessageVersion(v);
     var latest=vars.message,tail=msgs[msgs.length-1];
     if(latest&&sameRef(tail?tail.ref:latest.target&&latest.target.messageRef,t.messageRef)){
       latest.version=v.version;latest.value=v.value;
@@ -914,37 +954,41 @@ $tavernPrepareFontStylesJs
     })]).then(function(a){delete spresetRuns[r.requestId];post(Object.assign({},a,{type:'spreset'}));},
       function(e){delete spresetRuns[r.requestId];post({type:'spreset',requestId:r.requestId,error:String(e&&e.message||e)});});
   }
-  function reload(){loaded=false;loading=null;dsh.scripts.ready().catch(function(){});}
+  function reload(pathChanged){
+    // The visible path no longer matches this cache, even with no buffered
+    // deliveries. Keep that fact across a failed replacement read.
+    if(pathChanged)needsPathSnapshot=true;
+    loaded=false;loading=null;dsh.scripts.ready().catch(function(){});
+  }
   function apply(d){
     if(typeof d.seq!=='number'||d.seq<=lastSeq)return;
     lastSeq=d.seq;
     var x=d.delta;if(!x)return;
-    // The engine's resources (books, presets, regexes…) changed, the path
-    // or not.
-    adoptResources(x.resourceRefs);
-    if(x.baseRevision!==pathRev||(x.removedRefs||[]).length){reload();return;}
+    function resnapshot(){adoptResources(x.resourceRefs);reload(true);}
+    if(x.baseRevision!==pathRev||(x.removedRefs||[]).length){resnapshot();return;}
     var up=x.upsertMessages||[],index=x.indexChanges||{},end=msgs.length;
     // The engine emits upserts in floor order and indexes each appended floor.
     // Existing floors may also change in this delivery (e.g. a swipe list).
     for(var u=0;u<up.length;u++){
       var m=up[u],id=m.messageId;
       if(id<msgs.length&&sameRef(msgs[id].ref,m.ref))continue;
-      if(id!==end||!sameRef(index[id],m.ref)){reload();return;}
+      if(id!==end||!sameRef(index[id],m.ref)){resnapshot();return;}
       end++;
     }
-    if(Object.keys(index).length!==end-msgs.length){reload();return;}
+    if(Object.keys(index).length!==end-msgs.length){resnapshot();return;}
     // A pending write to the old latest still belongs to that ref.
     if(end>msgs.length)delete vars.message;
     up.forEach(function(m){
       msgs[m.messageId]=m;
-      var at=vars['message:'+m.messageId];if(at)at.value=m.data||{};
+      var at=vars['message:'+m.messageId];if(at){at.value=m.data||{};at.version=null;}
       if(m.messageId===end-1){
         var latest=vars.message||(vars.message={seq:0,target:{scope:'message',messageRef:m.ref}});
-        latest.value=m.data||{};
+        latest.value=m.data||{};latest.version=null;
       }
     });
     (x.variables||[]).forEach(setVar);
     pathRev=x.newRevision;
+    adoptResources(x.resourceRefs);
     if(up.length)renumber(up);
     var touched=up.map(function(m){return m.ref;});
     (x.variables||[]).forEach(function(v){if(v.target.scope==='message')touched.push(v.target.messageRef);});
@@ -952,21 +996,48 @@ $tavernPrepareFontStylesJs
   }
   dsh.scripts={
     ready:function(){
-      if(!loading)loading=call('snapshot').then(function(s){
+      if(!loading)loading=(async function(){
+        var s,required=0;
+        try{
+          for(;;){
+            var generation=heldGeneration,id=held.length&&held[0].contextId;
+            s=null; // Release an obsolete full history while the next read is pending.
+            s=await call('snapshot');
+            if(generation!==heldGeneration){required=0;continue;}
+            var context=s.context&&s.context.id,target=held.length&&held[0].contextId;
+            if(context&&target&&context!==target){
+              // A retry can open a new native context with its own sequence.
+              if(id!==target){required=0;continue;}
+              held=[];break;
+            }
+            var covered=s.lastSeq||0;
+            if(covered>=droppedThrough)break;
+            if(covered<required)throw new Error('The snapshot did not cover the missing cache deliveries.');
+            required=droppedThrough;
+          }
+        }catch(x){
+          if(droppedThrough||heldGeneration||needsPathSnapshot){
+            if(x===null||(typeof x!=='object'&&typeof x!=='function'))x=new Error(String(x));
+            incompleteCacheErrors.add(x);
+          }
+          loading=null;throw x;
+        }
+        droppedThrough=0;heldGeneration=0;needsPathSnapshot=false;
         var previous=msgs;msgs=s.messages||[];
         for(var k in vars){
           var latest=k==='message';
           if(!latest&&k.indexOf('message:')!==0)continue;
           var id=Number(k.slice(8)),old=previous[latest?previous.length-1:id],next=msgs[latest?msgs.length-1:id];
           var entry=vars[k];
-          if(entry.pending===undefined||!old||!next||!sameRef(old.ref,next.ref)){delete vars[k];continue;}
+          if(entry.pending===undefined||!old||!next||!sameRef(old.ref,next.ref)||(entry.pendingRef&&!sameRef(entry.pendingRef,next.ref))){delete vars[k];continue;}
           // Retain a pending edit only for its physical floor. A rejection
           // exposes the newly published value, even for a non-latest floor.
           entry.value=next.data||{};entry.version=null;
         }
         (s.variables||[]).forEach(function(v){
-          var k=varKey(v.target),e=vars[k]||(vars[k]={seq:0});
+          var k=varKey(v.target),e=k==='message'?kept({key:k}):(vars[k]||(vars[k]={seq:0}));
           e.target=v.target;e.version=v.version;e.value=v.value;
+          if(v.target.scope==='message')rememberMessageVersion(v);
         });
         adoptResources(s.resourceRefs,s.context);
         lastSeq=s.lastSeq||0;pathRev=s.pathRevision||null;loaded=true;
@@ -978,7 +1049,7 @@ $tavernPrepareFontStylesJs
         // A held delivery that moved the path read the snapshot again: wait
         // for that one, or a message just written runs before its floor is in.
         return loaded?true:loading;
-      },function(x){loading=null;throw x;});
+      })();
       return loading;
     },
     deliver:function(d){
@@ -995,8 +1066,18 @@ $tavernPrepareFontStylesJs
       // One the app shows from ST's places for buttons (tavernCanvasHostJs).
       if(d.kind==='press'){press(d.id);return;}
       if(d.kind!=='cache')return;
-      // Not asked for yet: a snapshot taken later covers what was dropped.
-      if(!loaded){if(!loading&&held.length>=200)held=[];held.push(d);return;}
+      // Keep one bounded batch even while the native snapshot is in flight.
+      // A later full read must cover every discarded cache sequence.
+      if(!loaded){
+        if(held.length&&held[0].contextId!==d.contextId){
+          held=[];droppedThrough=0;heldGeneration++;
+        }
+        if(held.length>=200){
+          held.forEach(function(item){if(item.seq>droppedThrough)droppedThrough=item.seq;});
+          held=[];
+        }
+        held.push(d);return;
+      }
       apply(d);
     },
     getVariables:getVariables,
@@ -1022,23 +1103,98 @@ $tavernPrepareFontStylesJs
     if(!out.length)throw new TypeError('An empty variable path');
     return out;
   }
-  function updateVariablesWith(updater,o){
-    return attempt(function(){
-      var v=getVariables(o),r=updater(v);
-      var keep=function(n){return replaceVariables(n===undefined?v:n,o);};
-      return r&&typeof r.then==='function'?r.then(keep):keep(r);
+  function messageAtNumber(n){return msgs[n<0?msgs.length+n:n];}
+  function updateRef(row){
+    if(!row)return null;
+    var ref=row.ref;
+    var last=vars.message;
+    if(!ref&&row===msgs[msgs.length-1]&&last&&last.target)ref=last.target.messageRef;
+    return ref&&typeof ref.chatId==='string'&&ref.chatId&&typeof ref.nodeId==='string'&&ref.nodeId?ref:null;
+  }
+  function reloadNumber(o){
+    if(loaded||pathRev===null||!o||o.type!=='message'||o.message_id===undefined)return null;
+    var id=o.message_id==='latest'?-1:o.message_id;
+    if(typeof id!=='number'||id%1!==0)throw new TypeError('message_id is a message number');
+    return id;
+  }
+  function editNumber(id,edit){
+    var o={type:'message',message_id:id};
+    function selected(){return msgs[id<0?msgs.length+id:id];}
+    function changed(){var e=new Error('The selected message changed during its variable update');e.code='revisionConflict';return e;}
+    // A hook exposes a candidate only for its physical message. Capture it
+    // during the synchronous callback; it has no committed variable version.
+    var phase=phaseView&&msgs[phaseView.id],candidate=phase&&clone(phaseView.data);
+    var wasCandidate=phase&&selected()===phase;
+    var reading=call('getVariables',{target:{scope:'message',messageId:id}});
+    return Promise.all([reading,dsh.scripts.ready()]).then(function(answers){
+      var read=answers[0],ref=read.target&&read.target.messageRef,row=selected();
+      if(!loaded||!ref||!row||!sameRef(row.ref,ref))throw changed();
+      var data=read.value,version=read.version;
+      var fromPhase=phase&&sameRef(phase.ref,ref);
+      if(fromPhase){data=candidate;version=undefined;}
+      else if(wasCandidate)throw changed();
+      if(!fromPhase&&typeof version!=='string')throw changed();
+      return edit(clone(data),function(value){
+        var current=selected();if(!loaded||!current||!sameRef(current.ref,ref))throw changed();
+        var target={scope:'message',messageId:id,messageRef:ref};
+        return writeVariables(kept(slot(o)),target,value,ref,version);
+      });
     });
   }
-  function insertOrAssignVariables(vars,o){return attempt(function(){return replaceVariables(assignDeep(getVariables(o),vars||{}),o);});}
-  function insertVariables(vars,o){return attempt(function(){return replaceVariables(insertDeep(getVariables(o),vars||{}),o);});}
+  function updateVariablesWith(updater,o){
+    return attempt(function(){
+      var id=reloadNumber(o);
+      if(id!==null)return editNumber(id,function(v,write){
+        var r=updater(v);
+        function save(n){return write(n===undefined?v:n);}
+        return r&&typeof r.then==='function'?r.then(save):save(r);
+      });
+      var read={},v=readVariables(o,read),message=o&&o.type==='message';
+      var n=message?o.message_id:null;
+      if(message&&(n===undefined||n==='latest'))n=-1;
+      var row=message&&messageAtNumber(n),ref=message&&updateRef(row);
+      var result=updater(v);
+      function keep(value){return replaceVariables(value===undefined?v:value,o);}
+      if(!result||typeof result.then!=='function')return keep(result);
+      if(!message)return result.then(keep);
+      return result.then(function(value){
+        var current=messageAtNumber(n);
+        var changed=ref?!sameRef(ref,updateRef(current)):current!==row;
+        if(changed){
+          var error=new Error('The message selected for this variable update changed.');
+          error.code='revisionConflict';throw error;
+        }
+        var selected=slot({type:'message',message_id:n}),entry=kept(selected);
+        // Earlier snapshots can lack an identity. Keep their usual wire
+        // target while the original row is still shown.
+        var target=ref?{scope:'message',messageId:n,messageRef:ref}:(selected.id!==undefined?selected.target:entry.target);
+        return writeVariables(entry,target,value===undefined?v:value,ref,read.version);
+      });
+    });
+  }
+  function mergeVariables(fields,o,merge){
+    return attempt(function(){
+      var id=reloadNumber(o),input=fields||{};
+      if(id===null)return replaceVariables(merge(getVariables(o),input),o);
+      input=clone(input);
+      return editNumber(id,function(v,write){return write(merge(v,input));});
+    });
+  }
+  function insertOrAssignVariables(vars,o){return mergeVariables(vars,o,assignDeep);}
+  function insertVariables(vars,o){return mergeVariables(vars,o,insertDeep);}
   function deleteVariable(path,o){
     return attempt(function(){
-      var v=getVariables(o),s=steps(path),at=v;
-      for(var i=0;i<s.length-1;i++){if(at===null||typeof at!=='object'||!(s[i] in at))return Promise.resolve({variables:v,delete_occurred:false});at=at[s[i]];}
-      var last=s[s.length-1];
-      if(at===null||typeof at!=='object'||!(last in at))return Promise.resolve({variables:v,delete_occurred:false});
-      if(Array.isArray(at)&&typeof last==='number')at.splice(last,1);else delete at[last];
-      return replaceVariables(v,o).then(function(kept){return {variables:kept,delete_occurred:true};});
+      var id=reloadNumber(o),s=steps(path);
+      function remove(v,write){
+        var at=v;
+        for(var i=0;i<s.length-1;i++){if(at===null||typeof at!=='object'||!(s[i] in at))return Promise.resolve({variables:v,delete_occurred:false});at=at[s[i]];}
+        var last=s[s.length-1];
+        if(at===null||typeof at!=='object'||!(last in at))return Promise.resolve({variables:v,delete_occurred:false});
+        if(Array.isArray(at)&&typeof last==='number')at.splice(last,1);else delete at[last];
+        return write(v).then(function(kept){return {variables:kept,delete_occurred:true};});
+      }
+      if(id!==null)return editNumber(id,remove);
+      return remove(getVariables(o),function(v){return replaceVariables(v,o);});
     });
   }
   [['updateVariablesWith',updateVariablesWith],['insertOrAssignVariables',insertOrAssignVariables],
@@ -1582,7 +1738,19 @@ $tavernPrepareFontStylesJs
   function attempt(f){try{return f();}catch(e){return Promise.reject(e);}}
   function renamed(m){var x={};for(var k in m)if(k!=='message_id')x[renames[k]||k]=m[k];return x;}
   function refreshOf(o){return {refresh:(o&&o.refresh)||'affected'};}
-  function caughtUp(p){return p.then(function(){if(!loaded&&loading)return loading.then(function(){},function(){});});}
+  function pendingCacheRead(){
+    if(loaded)return null;
+    return loading||((droppedThrough||heldGeneration||needsPathSnapshot)?dsh.scripts.ready():null);
+  }
+  function caughtUp(p){return p.then(function(){
+    var read=pendingCacheRead();
+    if(read)return read.then(function(){},function(error){
+      if(!incompleteCacheErrors.has(error))return;
+      // The host already accepted the edit. Only the local read failed.
+      var failure=new Error('The message edit was committed, but the canvas could not refresh: '+error.message);
+      failure.code=error.code;failure.committed=true;failure.cause=error;throw failure;
+    });
+  });}
   function setChatMessages(list,o){return attempt(function(){
     var patches=[].concat(list||[]).map(function(m){
       if(!m||typeof m.message_id!=='number')throw new TypeError('each message names its message_id');
@@ -1730,12 +1898,16 @@ $tavernPrepareFontStylesJs
   function lifecycle(d){
     // Its handlers read what the engine had: after the snapshot, if one
     // is on its way.
-    var first=loaded||!loading?Promise.resolve():loading.then(null,function(){});
+    var read=pendingCacheRead();
+    var first=read?read.then(function(){},function(error){return incompleteCacheErrors.has(error)?error:null;}):Promise.resolve();
     var w={entries:[]};
     // The engine's iframe-namespace events are 酒馆助手's own (js_…), never
     // ST's global GENERATION_STARTED / ENDED.
     var name=d.namespace==='iframe'?'js_'+String(d.name||'').toLowerCase():(d.name||'');
-    first.then(function(){watching.push(w);return fire(evName(name),d.args||[],d);}).then(function(results){
+    first.then(function(error){
+      if(error)return [error];
+      watching.push(w);return fire(evName(name),d.args||[],d);
+    }).then(function(results){
       var at=watching.indexOf(w);if(at>=0)watching.splice(at,1);
       return settle().then(function(){return Promise.all(w.entries.map(function(e){return e.done;}));}).then(function(){
         var issues=results.filter(Boolean).map(function(e){return {code:'hookFailure',message:String(e&&e.message||e)};});
