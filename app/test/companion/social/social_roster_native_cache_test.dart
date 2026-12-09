@@ -28,7 +28,7 @@ enum _Failure { reject, throwAfterMemory }
 // changes the native map before writing the file; getAll() sees that map even
 // after a false result. A later successful setter writes the entire map.
 class _NativePreferences extends InMemorySharedPreferencesStore {
-  _NativePreferences([Map<String, Object> values = _initial]) : committed = Map.of(values), super.withData(values);
+  _NativePreferences([super.values = _initial]) : committed = Map.of(values), super.withData();
 
   Map<String, Object> committed;
   final failures = <String, List<_Failure>>{};
