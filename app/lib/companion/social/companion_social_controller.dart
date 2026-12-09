@@ -257,7 +257,12 @@ class RealCompanionSocialController extends CompanionSocialController {
     if (_rosterKey == null && _db.rosterGeneration > 0) return;
     final epoch = _rosterEpoch;
     _drafting = true;
-    _render();
+    try {
+      _render();
+    } catch (_) {
+      _drafting = false;
+      rethrow;
+    }
     try {
       await Future.wait([
         ref.read(companionNameProvider.notifier).ready,
