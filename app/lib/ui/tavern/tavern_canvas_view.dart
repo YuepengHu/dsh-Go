@@ -143,7 +143,7 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
   /// answered into the new one (its call ids start again).
   int _document = 0;
   List<TavernCanvasEntry>? _rendered;
-  bool _rendering = false;
+  Object? _activeRender;
   Map<String, Object>? _reading, _resumeReading;
   Timer? _streamTimer;
   (String, String)? _streamSent;
@@ -341,7 +341,7 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
     _reading = null;
     _document++;
     _ready = false;
-    _rendering = false;
+    _activeRender = null;
     _rendered = null;
     // The old page's script buttons go with it, now (a press could not reach
     // them); after this frame, as this can run while the chat page builds.
@@ -532,6 +532,9 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
     final document = _document;
     if (controller == null || _starting == document) return;
     _starting = document;
+    // The same document number can announce a new page. A late draw must
+    // not consume its reading position while audio restoration is pending.
+    _activeRender = null;
     // A page allowed to draw after failed restoration may already have
     // touched an empty player. Its next successful restore must replace it.
     final restoreTouched = _ready && !_audioWritable;
@@ -667,14 +670,15 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
   /// bridge is busy, the widget holds the latest list we still need to send.
   Future<void> _render() async {
     final controller = _controller;
-    if (!_ready || controller == null || _rendering) return;
+    if (!_ready || controller == null || _activeRender != null) return;
     final entries = widget.entries;
     final previous = _rendered;
     final json = tavernCanvasUpdate(previous, entries);
     if (json == null) return;
     final document = _document;
-    bool current() => mounted && document == _document && identical(controller, _controller);
-    _rendering = true;
+    final ticket = _activeRender = Object();
+    bool current() =>
+        mounted && document == _document && identical(controller, _controller) && identical(ticket, _activeRender);
     _streamSent = null;
     try {
       final resume = _resumeReading;
@@ -691,7 +695,7 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
       _rendered = null;
     } finally {
       if (current()) {
-        _rendering = false;
+        _activeRender = null;
         if (!identical(entries, widget.entries) || (previous != null && _rendered == null)) {
           unawaited(_render());
         }
