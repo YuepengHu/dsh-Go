@@ -173,11 +173,13 @@ const tavernCanvasFramesJs = r'''
     var scripted=fresh.filter(function(m){return m.querySelector('script');});
     if(!fronts.length&&!scripted.length)return Promise.resolve();
     if(scripted.length)scripted.forEach(mark);
+    var unknown=new Set(scripted.filter(function(m){return m.dataset.node&&floorOf(m.dataset.node)<0;}));
+    var unavailable=false;
     if(loaded&&fronts.concat(scripted).some(function(m){return floorOf(m.dataset.node)<0;}))reload();
     function go(){
       mount();
-      if(scripted.length)runIn(scripted);
+      if(scripted.length)runIn(scripted,unavailable?unknown:null);
     }
-    return messageReady().then(go,go);
+    return messageReady(function(error){unavailable=error.code==='unavailable';}).then(go,go);
   }
 ''';

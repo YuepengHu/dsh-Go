@@ -466,10 +466,20 @@ $preload
     for(var m=chat.firstElementChild;m;m=m.nextElementSibling)if(m._dshMark===id)return m;
     return null;
   }
-  function runIn(els){
+  function runIn(els,unavailable){
     els.forEach(function(m){
+      var pending=unavailable&&unavailable.has(m),cancelled=false;
       [].slice.call(m.querySelectorAll('script')).forEach(function(old){
-        running=running.then(function(){return new Promise(function(done){
+        running=running.then(function start(){
+          if(cancelled)return;
+          if(pending&&!inert(old)&&!isMvuSrc(old.getAttribute('src'))){
+            if(!liveSnapshotTag(m,old)){cancelled=true;return;}
+            if(!loaded||!snapshotSelected(m))return snapshotRowReady(m,old).then(function(live){
+              if(!live){cancelled=true;return;}return start();
+            });
+            pending=false;
+          }
+          return new Promise(function(done){
           // A refreshed message body can leave the script inside a detached wrapper.
           if(!marks.has(m._dshMark)||!m.isConnected||!old.isConnected||!old.parentNode||inert(old)){done();return;}
           // MagVarUpdate is built in (Mvu): not fetched.
@@ -496,6 +506,36 @@ $preload
         });});
       });
     });
+  }
+  var waitingForSnapshot=null,cacheSinceRead=false;
+  function liveSnapshotTag(m,old){
+    return marks.has(m._dshMark)&&m.parentNode===chat&&old.isConnected&&m.contains(old);
+  }
+  function snapshotSelected(m){
+    var id=floorOf(m.dataset.node),current=msgs[id];
+    return !!current&&!!current.ref&&current.ref.nodeId===m.dataset.node;
+  }
+  // Only the first unavailable tag owns the serial queue. A removed row
+  // releases that place without starting its code or keeping an observer.
+  function snapshotRowReady(m,old){
+    return new Promise(function(resolve){
+      var observer;
+      function check(){
+        if(waitingForSnapshot!==check)return;
+        var live=liveSnapshotTag(m,old);
+        if(live&&(!loaded||!snapshotSelected(m)))return;
+        waitingForSnapshot=null;if(observer)observer.disconnect();resolve(live);
+      }
+      waitingForSnapshot=check;
+      if(typeof MutationObserver==='function'){
+        observer=new MutationObserver(check);observer.observe(chat,{childList:true,subtree:true});
+      }
+      check();
+      if(waitingForSnapshot===check&&!loading&&cacheSinceRead)reload();
+    });
+  }
+  function hasSnapshotWaiter(){
+    if(waitingForSnapshot)waitingForSnapshot();return !!waitingForSnapshot;
   }
 $tavernOffscreenJs
 $tavernScopeJs
@@ -949,10 +989,13 @@ $tavernPrepareFontStylesJs
     var touched=up.map(function(m){return m.ref;});
     (x.variables||[]).forEach(function(v){if(v.target.scope==='message')touched.push(v.target.messageRef);});
     if(touched.length)notifyDisplayedMvu(touched);
+    if(waitingForSnapshot)waitingForSnapshot();
   }
   dsh.scripts={
     ready:function(){
-      if(!loading)loading=call('snapshot').then(function(s){
+      if(loading)return loading;
+      cacheSinceRead=false;
+      loading=call('snapshot').then(function(s){
         var previous=msgs;msgs=s.messages||[];
         for(var k in vars){
           var latest=k==='message';
@@ -972,13 +1015,18 @@ $tavernPrepareFontStylesJs
         lastSeq=s.lastSeq||0;pathRev=s.pathRevision||null;loaded=true;
         renumber();
         var waiting=held;held=[];waiting.forEach(dsh.scripts.deliver);
+        if(waitingForSnapshot)waitingForSnapshot();
         if(loaded)notifyDisplayedMvu(null);
         // The library's presets, for getPreset by name, on the way.
         preloadPresets();
         // A held delivery that moved the path read the snapshot again: wait
         // for that one, or a message just written runs before its floor is in.
         return loaded?true:loading;
-      },function(x){loading=null;throw x;});
+      },function(x){
+        loading=null;
+        if(cacheSinceRead&&hasSnapshotWaiter())reload();
+        throw x;
+      });
       return loading;
     },
     deliver:function(d){
@@ -996,7 +1044,12 @@ $tavernPrepareFontStylesJs
       if(d.kind==='press'){press(d.id);return;}
       if(d.kind!=='cache')return;
       // Not asked for yet: a snapshot taken later covers what was dropped.
-      if(!loaded){if(!loading&&held.length>=200)held=[];held.push(d);return;}
+      if(!loaded){
+        if(!loading&&held.length>=200)held=[];
+        held.push(d);cacheSinceRead=true;
+        if(!loading&&hasSnapshotWaiter())reload();
+        return;
+      }
       apply(d);
     },
     getVariables:getVariables,
@@ -2089,8 +2142,9 @@ $tavernCanvasHostJs
   // any of them runs.
   // Enabling MVU can adopt initial data and trigger another snapshot. Read
   // the current ready promise after initialization, not the one it started from.
-  function messageReady(){
-    return mvuWanted&&started?started.then(function(){return dsh.scripts.ready();}):dsh.scripts.ready();
+  function messageReady(failed){
+    function read(){return dsh.scripts.ready().catch(function(error){failed(error);throw error;});}
+    return mvuWanted&&started?started.then(read):read();
   }
   function startScripts(){
     if(!runScripts||started||!drawn||!(scripts.length||mvuWanted))return;
