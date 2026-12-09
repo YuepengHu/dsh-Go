@@ -1936,13 +1936,23 @@ $tavernPrepareFontStylesJs
   function listenMenu(target,view,floor){
     var hold=null,from=null;
     target.addEventListener('touchstart',function(ev){
-      var m=floor(ev.target);if(!m||!m.dataset.node)return;
+      cancel();
+      if(ev.touches.length!==1)return;
+      var pressed=ev.target,m=floor(pressed);if(!m||!m.dataset.node)return;
       from=ev.touches[0];
-      hold=setTimeout(function(){hold=null;if(m.isConnected)post({type:'menu',node:m.dataset.node});},550);
+      view.document.addEventListener('touchstart',anotherTouch,{capture:true,passive:true});
+      hold=setTimeout(function(){cancel();if(m.isConnected&&pressed.isConnected)post({type:'menu',node:m.dataset.node});},550);
     },{passive:true});
-    function cancel(){if(hold){clearTimeout(hold);hold=null;}}
+    function anotherTouch(ev){if(ev.touches.length>1)cancel();}
+    function cancel(){
+      if(hold===null)return;
+      clearTimeout(hold);hold=null;from=null;
+      view.document.removeEventListener('touchstart',anotherTouch,true);
+    }
     target.addEventListener('touchmove',function(ev){
-      if(!from||!hold)return;var t=ev.touches[0];
+      if(hold===null)return;
+      if(ev.touches.length!==1){cancel();return;}
+      var t=ev.touches[0];
       if(Math.abs(t.clientX-from.clientX)+Math.abs(t.clientY-from.clientY)>10)cancel();
     },{passive:true});
     target.addEventListener('touchend',cancel);
