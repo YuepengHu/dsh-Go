@@ -56,7 +56,8 @@ String _maskWithPunctuation(Match match) => '$redactionMark${_trailingPunctuatio
 
 String _maskContacts(String text) {
   var cleaned = text.replaceAll(_privateKey, redactionMark);
-  if (cleaned.contains('@')) cleaned = cleaned.replaceAll(_email, redactionMark);
+  final at = cleaned.indexOf('@');
+  if (at >= 0 && cleaned.indexOf('.', at + 1) >= 0) cleaned = cleaned.replaceAll(_email, redactionMark);
   if (_urlMarker.hasMatch(cleaned)) cleaned = cleaned.replaceAllMapped(_url, _maskWithPunctuation);
   // A host/path link needs a dot before a slash. A local filename may end in .txt.
   final dot = cleaned.indexOf(_hostDot);
