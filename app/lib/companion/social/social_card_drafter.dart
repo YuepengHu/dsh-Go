@@ -87,7 +87,7 @@ Variation $variant is for the writer only. Keep this number off the card.''';
 String _field(Object? value, int limit) {
   if (value is! String) throw const FormatException('text');
   final clean = socialOutput(value);
-  final folded = clean.replaceAll(RegExp(r'\s+'), ' ');
+  final folded = clean.replaceAll(RegExp(r'[\s\u0085]+'), ' ');
   // Folding can join contact fragments that were separate in the original text.
   final oneLine = (folded == clean ? clean : socialOutput(folded)).trim();
   // The card protocol counts code points. Keep each grapheme whole.
