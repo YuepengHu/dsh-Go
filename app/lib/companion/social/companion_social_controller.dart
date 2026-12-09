@@ -38,7 +38,7 @@ final socialStoreProvider = FutureProvider<SocialStore>((ref) async {
   final store = SocialStore.open(root.path);
   ref.onDispose(store.close);
   return store;
-});
+}, retry: (_, _) => null);
 
 class _SocialActionCancelled implements Exception {
   const _SocialActionCancelled();
@@ -113,6 +113,8 @@ class RealCompanionSocialController extends CompanionSocialController {
   Future<void> _open() async {
     _self = await ref.read(socialIdentityProvider.future);
     _checkLive();
+    final store = ref.read(socialStoreProvider);
+    if (store.hasError && !store.isLoading) ref.invalidate(socialStoreProvider);
     _db = await ref.read(socialStoreProvider.future);
     _checkLive();
     _db.bindIdentity(_self.fishId);
