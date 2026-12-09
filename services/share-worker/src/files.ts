@@ -190,19 +190,17 @@ export async function serveObject(request: Request, env: Env, ctx: Ctx, options:
   const edge = edgeKey && typeof caches !== 'undefined' ? caches.default : null;
   let range = head ? null : parseRange(request.headers.get('Range'));
   const ifRange = range ? request.headers.get('If-Range') : null;
+  const onlyIf = validators(request);
 
   if (edge && edgeKey && !head) {
-    const lookup = new Headers();
-    for (const h of ['Range', 'If-None-Match', 'If-Modified-Since']) {
-      if (h === 'Range' && ifRange !== null) continue;
-      const v = request.headers.get(h);
-      if (v) lookup.set(h, v);
-    }
+    const lookup = new Headers(onlyIf);
+    const rawRange = request.headers.get('Range');
+    if (rawRange && ifRange === null) lookup.set('Range', rawRange);
     let hit = await edge.match(new Request(edgeKey, { headers: lookup }));
     if (hit && hit.status !== 304 && ifRange !== null &&
         matchesIfRange(ifRange, hit.headers.get('ETag'), hit.headers.get('Last-Modified'), true)) {
       await hit.body?.cancel().catch(() => {});
-      lookup.set('Range', request.headers.get('Range')!);
+      lookup.set('Range', rawRange!);
       hit = await edge.match(new Request(edgeKey, { headers: lookup }));
     }
     if (hit) {
@@ -214,7 +212,6 @@ export async function serveObject(request: Request, env: Env, ctx: Ctx, options:
   }
 
   const headers = new Headers({ ...COMMON, ...fileHeaders(name), 'Cache-Control': cacheControl, 'Accept-Ranges': 'bytes' });
-  const onlyIf = validators(request);
   if (head && !onlyIf) {
     const object = await env.BUCKET.head(key);
     if (!object) return plain(404, 'Not found');
