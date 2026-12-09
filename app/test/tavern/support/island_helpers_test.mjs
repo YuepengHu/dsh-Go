@@ -95,6 +95,23 @@ test('global waiters share identities and later initialization replaces only fut
   assert.equal(await early[1], window.first);
 });
 
+for (const name of ['CardState', '__proto__']) {
+  test('global cache keeps ' + name + ' published values across later initialization', async () => {
+    const { run } = island();
+    const key = JSON.stringify(name);
+    const early = run('waitGlobalInitialized(' + key + ')');
+    assert.equal(run('initializeGlobal(' + key + ', 7)'), undefined);
+    assert.equal(await early, 7);
+
+    const late = run('waitGlobalInitialized(' + key + ')');
+    assert.equal(run('initializeGlobal(' + key + ', 11)'), undefined);
+    // A failed late read must not leave a new wait awaiting a third value.
+    assert.equal(await late, 7);
+    assert.equal(await run('waitGlobalInitialized(' + key + ')'), 11);
+    assert.equal(await early, 7);
+  });
+}
+
 for (const name of ['constructor', 'toString', 'hasOwnProperty', '__proto__']) {
   test('custom island events accept the name ' + name, async () => {
     const { run, posted } = island();
