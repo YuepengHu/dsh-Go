@@ -385,21 +385,25 @@ void main() {
         await release.future;
       }
     };
-    final sync = host.actions.sync();
-    await entered.future;
-    final keep = host.actions.keepPostcard(oldest.id);
+    final errors = <Object>[];
+    final operations = <Future<void>>[];
     try {
+      operations.add(host.actions.sync().catchError(errors.add));
+      await entered.future.timeout(const Duration(seconds: 5));
+      operations.add(host.actions.keepPostcard(oldest.id).catchError(errors.add));
       await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
-      await guest.waitStarted.future;
+      await guest.waitStarted.future.timeout(const Duration(seconds: 5));
       guest.finishWait.complete();
       await guest.until((s) => s.homecoming != null);
       await guest.actions.sync();
       expect(worker.mail[host.id], hasLength(1));
     } finally {
-      release.complete();
       worker.beforeRequest = null;
-      await Future.wait([sync, keep]);
+      release.complete();
+      if (!guest.finishWait.isCompleted) guest.finishWait.complete();
+      await Future.wait(operations);
     }
+    expect(errors, isEmpty);
 
     void checkJournal() {
       final cards = host.state.postcards;
