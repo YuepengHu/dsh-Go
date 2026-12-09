@@ -107,8 +107,8 @@ void main() {
     expect(calls.map((call) => call.method), ['readAll']);
   });
 
-  test('recovery is unavailable on Android and explicit Flutter injections without touching their data', () async {
-    const android = AppSecureStorage.forPlatform('android');
+  test('recovery is unavailable on other platforms and explicit Flutter injections without touching their data', () async {
+    const android = AppSecureStorage.forPlatform('linux');
     const injected = AppSecureStorage.forPlatform('ohos', FlutterSecureStorage());
     await android.write(key: 'kept', value: 'original');
     await expectLater(android.recover(confirmed: true), throwsUnsupportedError);
