@@ -2,6 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.runtime
 
 import java.io.File
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Paths
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
@@ -113,6 +114,65 @@ class GuestAgentsModeTest {
             assertTrue(file.readText().contains("`/sdcard/Download/DSH-Go/`"))
             assertArrayEquals(original, obj.readBytes())
             assertEquals("tawcroot:link:123", Files.readSymbolicLink(File(root, "root/agents-backup.md").toPath()).toString())
+        } finally { base.deleteRecursively() }
+    }
+
+    @Test fun l2sManagedInstructionsSkipIdenticalBytesAndKeepTheBackupOnUpdate() {
+        assumeTrue("Linux symlink regression", System.getProperty("os.name").startsWith("Linux"))
+        val base = kotlin.io.path.createTempDirectory("agents-l2s-managed").toFile()
+        val root = File(base, "rootfs")
+        try {
+            GuestSetup.writeAgentsMd(root, phoneStorage = false, directEngine = false)
+            val file = File(root, "root/.dsh/AGENTS.md")
+            val original = file.readBytes()
+            val backup = File(root, "root/agents-backup.md")
+            val pool = File(root, "root/.l2s").apply { assertTrue(mkdirs()) }
+            val intermediate = File(pool, ".l2s.AGENTS.md0001")
+            val backing = File(pool, ".l2s.AGENTS.md0001.0002")
+            Files.move(file.toPath(), backing.toPath())
+            val intermediateTarget = intermediate.toPath().toAbsolutePath()
+            val backingTarget = backing.toPath().toAbsolutePath()
+            Files.createSymbolicLink(intermediate.toPath(), backingTarget)
+            Files.createSymbolicLink(file.toPath(), intermediateTarget)
+            Files.createSymbolicLink(backup.toPath(), intermediateTarget)
+            assertTrue(Files.isRegularFile(backing.toPath(), LinkOption.NOFOLLOW_LINKS))
+            assertArrayEquals(original, file.readBytes())
+            assertArrayEquals(original, backup.readBytes())
+            assertEquals(intermediateTarget, Files.readSymbolicLink(file.toPath()))
+            assertEquals(intermediateTarget, Files.readSymbolicLink(backup.toPath()))
+            assertEquals(backingTarget, Files.readSymbolicLink(intermediate.toPath()))
+            val poolEntries = setOf(intermediate.name, backing.name)
+            val homeEntries = backup.parentFile!!.list()!!.toSet()
+            val agentsEntries = file.parentFile!!.list()!!.toSet()
+            assertEquals(poolEntries, pool.list()!!.toSet())
+            assertTrue(backing.setLastModified(1_234_567_000L))
+            val modified = backing.lastModified()
+
+            GuestSetup.writeAgentsMd(root, phoneStorage = false, directEngine = false)
+            assertEquals(intermediateTarget, Files.readSymbolicLink(file.toPath()))
+            assertEquals(intermediateTarget, Files.readSymbolicLink(backup.toPath()))
+            assertEquals(backingTarget, Files.readSymbolicLink(intermediate.toPath()))
+            assertArrayEquals(original, file.readBytes())
+            assertArrayEquals(original, backup.readBytes())
+            assertArrayEquals(original, backing.readBytes())
+            assertEquals(modified, backing.lastModified())
+            assertEquals(poolEntries, pool.list()!!.toSet())
+            assertEquals(homeEntries, backup.parentFile!!.list()!!.toSet())
+            assertEquals(agentsEntries, file.parentFile!!.list()!!.toSet())
+
+            GuestSetup.writeAgentsMd(root, phoneStorage = true, directEngine = false)
+            val updated = file.readBytes()
+            assertTrue(updated.toString(Charsets.UTF_8).contains("`/sdcard/Download/DSH-Go/`"))
+            assertFalse(original.contentEquals(updated))
+            assertEquals(intermediateTarget, Files.readSymbolicLink(backup.toPath()))
+            assertEquals(backingTarget, Files.readSymbolicLink(intermediate.toPath()))
+            assertEquals(poolEntries, pool.list()!!.toSet())
+            assertEquals(homeEntries, backup.parentFile!!.list()!!.toSet())
+            assertEquals(agentsEntries, file.parentFile!!.list()!!.toSet())
+            assertArrayEquals("updating AGENTS must leave the PRoot backup unchanged", original, backup.readBytes())
+            assertArrayEquals(original, backing.readBytes())
+            assertEquals(modified, backing.lastModified())
+            assertTrue(Files.isRegularFile(file.toPath(), LinkOption.NOFOLLOW_LINKS))
         } finally { base.deleteRecursively() }
     }
 
