@@ -14,26 +14,25 @@ import '../whale_island/whale_island_client.dart' show whaleIslandOriginProvider
 final githubStarsProvider = NotifierProvider<GithubStars, int?>(GithubStars.new);
 
 class GithubStars extends Notifier<int?> {
-  DateTime? _answered;
+  DateTime? _asked;
 
   @override
   int? build() => null;
 
-  /// Asks unless the last answer is under ten minutes old. Offline, or with
-  /// the host out of reach, the last count stays.
+  /// Asks at most once in ten minutes, answered or not. Offline, or with the
+  /// host out of reach, the last count stays.
   Future<void> refresh() async {
-    final answered = _answered;
-    if (answered != null && DateTime.now().difference(answered) < const Duration(minutes: 10)) return;
+    final now = DateTime.now();
+    final asked = _asked;
+    if (asked != null && now.difference(asked) < const Duration(minutes: 10)) return;
+    _asked = now;
     try {
       final response = await http
           .get(ref.read(whaleIslandOriginProvider).resolve('/api/github/stars'))
           .timeout(const Duration(seconds: 10));
       if (response.statusCode != 200) return;
       final stars = (jsonDecode(response.body) as Map<String, Object?>)['stars'];
-      if (stars is int && stars >= 0 && ref.mounted) {
-        _answered = DateTime.now();
-        state = stars;
-      }
+      if (stars is int && stars >= 0 && ref.mounted) state = stars;
     } on Object {
       // Kept as it was.
     }

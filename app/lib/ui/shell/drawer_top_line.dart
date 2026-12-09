@@ -1,7 +1,9 @@
 // The drawer's top line: the whale and how many days you have come by, the
-// figures rolling up when today's bubble is lit (visit_calendar.dart). Before
-// the first bubble it is the wordmark. Tapped, it opens 来过的日子; a dot after
-// it says today's bubble is still to light.
+// calendar's 「一共」, rolling up when today's bubble is lit (visit_calendar.dart).
+// Every day the app was opened counts, whether or not the calendar was looked
+// at; today counts once its bubble is lit, so on the very first day, until then,
+// it is the wordmark. Tapped, it opens 来过的日子; a dot after it says today's
+// bubble is still to light.
 //
 // Only your own count, which never goes down: nothing here is anyone else's.
 
