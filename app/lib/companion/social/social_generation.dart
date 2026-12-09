@@ -153,8 +153,10 @@ String socialWrittenField(String text, [int? limit]) {
   return _writing.hasMatch(shown) ? shown : '';
 }
 
+// The head covers every name the diagnostic redactor masks, so a clipped
+// `password=` with nothing else visible is still a private field.
 final _credentialMarks = RegExp(
-  r'(\b(?:api[_-]?key|authorization)[ \t]*[:=][ \t]*)?'
+  '($diagnosticSecretFieldName' r'"?[ \t]*[:=][ \t]*)?'
   '(?:${diagnosticCredentialPrefixes.map(RegExp.escape).join('|')}|(?:Bearer|Basic)\\s+)?$redactionMark',
   caseSensitive: false,
 );

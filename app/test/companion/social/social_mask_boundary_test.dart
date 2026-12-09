@@ -73,6 +73,7 @@ void main() {
       ('Hi API_KEY=•••x-api_key=••• tail', 25, 'Hi API_KEY=•••x-api_key='),
       ('Hi API_KEY=•••x-api_key=sk-••• tail', 28, 'Hi API_KEY=•••x-api_key='),
       ('Hi API_KEY="sk-•••" tail', 16, 'Hi API_KEY="'),
+      ('Hi password=••• tail', 13, 'Hi password='),
       // The quoted head was already outside the original credential-mask span.
       ('API_KEY="sk-•••" tail', 13, 'API_KEY="'),
       ('Hi \u0600API_KEY=••• tail', 12, 'Hi \u0600API_KEY='),
@@ -110,10 +111,12 @@ void main() {
   test('a clipped mask-only field keeps its original privacy failure before correction or wrap-up', () async {
     expect(() => visitText('API_KEY=••• tail', 9), _privateText);
     expect(() => visitText('API_KEY=sk-••• tail', 12), _privateText);
-    final inputs = <String>[];
-    final budgets = <int>[];
-    final runner = DiplomaticRunner(_replies('${'\u200b' * 28}API_KEY=sk-••• tail', inputs, budgets), () => 'en');
-    await expectLater(runner.run(guest: _guest, host: _host, gift: VisitGift.tea), _privateText);
-    expect(budgets, [1800]);
+    expect(() => visitText('password=••• tail', 10), _privateText);
+    for (final gift in ['${'​' * 28}API_KEY=sk-••• tail', '${'​' * 30}password=••• tail']) {
+      final budgets = <int>[];
+      final runner = DiplomaticRunner(_replies(gift, [], budgets), () => 'en');
+      await expectLater(runner.run(guest: _guest, host: _host, gift: VisitGift.tea), _privateText);
+      expect(budgets, [1800], reason: gift);
+    }
   });
 }
