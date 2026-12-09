@@ -486,8 +486,24 @@ class RealCompanionSocialController extends CompanionSocialController {
       // A preceding hosting or mail request may have crossed this deadline.
       _db.expirePendingPairs(_now);
       if (delayed.contains(item.fishId) || !_db.hasPendingMail(item.id)) continue;
+      var frame = item.frame;
+      if (item.pairToken case final token?) {
+        final to = await _client.codec.verify(_db.neighborWire(item.fishId)!);
+        _checkLive();
+        await _reconcileRoster();
+        final from = _own;
+        if (from == null || !_db.hasPendingMail(item.id)) continue;
+        frame = sealSocialMail(
+          self: _self,
+          from: from,
+          to: to,
+          kind: 'pair_ok',
+          at: _now.millisecondsSinceEpoch,
+          body: {'token': token},
+        );
+      }
       try {
-        await _client.postMail(item.fishId, item.frame);
+        await _client.postMail(item.fishId, frame);
         _checkLive();
         _db.mailSent(item.id);
       } on SocialException catch (e) {
