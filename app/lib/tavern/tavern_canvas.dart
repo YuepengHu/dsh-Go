@@ -93,7 +93,7 @@ final class TavernCanvasLabels {
 String _inScript(Object? value) => jsonEncode(value).replaceAll('<', r'\u003c');
 
 /// A JSON value passed to the canvas's reply and cache consumers.
-String tavernCanvasScriptValue(Object? value) => jsonEncode(value);
+String tavernCanvasScriptValue(Object? value) => 'JSON.parse(${jsonEncode(jsonEncode(value))})';
 
 /// [entries] as our script's render() takes them.
 
