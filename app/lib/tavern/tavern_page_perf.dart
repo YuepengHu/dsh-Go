@@ -100,15 +100,17 @@ function dshScopeSheets(box,styles){
   var seen=dshScope.seen||(dshScope.seen=new WeakSet());
   var id=box.dataset.dshScope||(box.dataset.dshScope=String(dshScope.next=(dshScope.next||0)+1));
   var at='.mes_text[data-dsh-scope="'+id+'"]';
-  // The page's root, as an element name (not a ::part(body) argument), and
-  // `html body` / `html > body` / `:root body`, which are one root here.
-  var chain=/(^|[\s,>+~(])(?:html|:root)\s*>?\s*(?=body(?![\w-]))/gi;
-  var top=/(^|::part\(|[\s,>+~(])(?:html|body|:root)(?=$|[\s,>+~.#:\[)])/gi;
+  // CSSOM escapes a leading digit with hex digits and a terminating space.
+  // Quoted strings, escaped characters and part names are literal.
+  var rootToken=dshScope.rootToken||(dshScope.rootToken=new RegExp(
+    /"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|::part\((?:\\.|[^)\\])*\)/.source+'|'+
+    /\\(?:[\da-f]{1,6}(?:\r\n|[ \t\n\f\r])?|.)/.source+'|'+
+    /(^|[ \t\n\f\r,>+~(])(?:(?:html|:root)(?:[ \t\n\f\r]*>[ \t\n\f\r]*|[ \t\n\f\r]+)body|html|body|:root)(?=$|[ \t\n\f\r,>+~.#:\[)])/.source,'gi'));
   function rules(list){
     for(var i=0;i<list.length;i++){
       var r=list[i],sel=r.selectorText;
       if(sel){
-        var scoped=sel.replace(chain,'$1').replace(top,function(all,lead){return lead.length>1?all:lead+at;});
+        var scoped=sel.replace(rootToken,function(token,lead){return lead===undefined?token:lead+at;});
         if(scoped!==sel)r.selectorText=scoped;
       }
       if(r.cssRules)rules(r.cssRules);
