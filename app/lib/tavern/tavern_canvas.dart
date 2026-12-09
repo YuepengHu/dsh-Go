@@ -14,6 +14,7 @@ import 'dart:ui' show Color;
 
 import 'package:dsh_tavern/dsh_tavern.dart' show PersonaSelection, TavernPersona;
 
+import 'tavern_canvas_answer.dart' show tavernCanvasScriptValue;
 import 'tavern_canvas_frames.dart';
 import 'tavern_canvas_helpers.dart';
 import 'tavern_canvas_host.dart';
@@ -94,9 +95,9 @@ final class TavernCanvasLabels {
   };
 }
 
-/// [value] as JSON written inside our <script>: every `<` escaped, so no
+/// [value] as a script value: every `<` escaped, so no
 /// `</script`, `<!--` or `<script` in a card's text can end or derail it.
-String _inScript(Object? value) => jsonEncode(value).replaceAll('<', r'\u003c');
+String _inScript(Object? value) => tavernCanvasScriptValue(value).replaceAll('<', r'\u003c');
 
 /// The full list sent when a page first draws its story.
 String tavernCanvasJson(List<TavernCanvasEntry> entries) => jsonEncode([for (final e in entries) e.toJson()]);
@@ -139,7 +140,7 @@ Future<bool> tavernCanvasDeliver(
   required Future<Object> Function(String) evaluate,
   required bool Function() current,
 }) async {
-  final result = await evaluate('!!window.dsh&&dsh.page===$page&&(dsh.scripts.deliver(${jsonEncode(delivery)}),true)');
+  final result = await evaluate('!!window.dsh&&dsh.page===$page&&(dsh.scripts.deliver(${tavernCanvasScriptValue(delivery)}),true)');
   return current() && tavernCanvasAcknowledged(result);
 }
 
@@ -1016,7 +1017,13 @@ $tavernPrepareFontStylesJs
     });
     return into;
   }
-  function insertDeep(into,from){for(var k in from){if(!(k in into))into[k]=clone(from[k]);else if(plain(into[k])&&plain(from[k]))insertDeep(into[k],from[k]);}return into;}
+  function insertDeep(into,from){
+    for(var k in from){
+      if(!Object.prototype.hasOwnProperty.call(into,k))Object.defineProperty(into,k,{value:clone(from[k]),enumerable:true,writable:true,configurable:true});
+      else if(plain(into[k])&&plain(from[k]))insertDeep(into[k],from[k]);
+    }
+    return into;
+  }
   function steps(path){
     var out=[];String(path).replace(/[^.[\\]]+|\\[(\\d+)\\]/g,function(m,i){out.push(i===undefined?m:Number(i));return m;});
     if(!out.length)throw new TypeError('An empty variable path');
@@ -1034,9 +1041,9 @@ $tavernPrepareFontStylesJs
   function deleteVariable(path,o){
     return attempt(function(){
       var v=getVariables(o),s=steps(path),at=v;
-      for(var i=0;i<s.length-1;i++){if(at===null||typeof at!=='object'||!(s[i] in at))return Promise.resolve({variables:v,delete_occurred:false});at=at[s[i]];}
+      for(var i=0;i<s.length-1;i++){if(at===null||typeof at!=='object'||!Object.prototype.hasOwnProperty.call(at,s[i]))return Promise.resolve({variables:v,delete_occurred:false});at=at[s[i]];}
       var last=s[s.length-1];
-      if(at===null||typeof at!=='object'||!(last in at))return Promise.resolve({variables:v,delete_occurred:false});
+      if(at===null||typeof at!=='object'||!Object.prototype.hasOwnProperty.call(at,last))return Promise.resolve({variables:v,delete_occurred:false});
       if(Array.isArray(at)&&typeof last==='number')at.splice(last,1);else delete at[last];
       return replaceVariables(v,o).then(function(kept){return {variables:kept,delete_occurred:true};});
     });

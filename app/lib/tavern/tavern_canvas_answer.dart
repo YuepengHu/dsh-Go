@@ -1,9 +1,16 @@
 import 'dart:convert';
 
+/// A JSON value as a JavaScript expression, preserving its own data fields.
+/// A caller embedding the expression in HTML must still escape `<`.
+String tavernCanvasScriptValue(Object? value) {
+  final json = jsonEncode(value);
+  return json.contains('"__proto__":') ? 'JSON.parse(${jsonEncode(json)})' : json;
+}
+
 /// The reply sent back to the canvas page that made the call.
 String tavernCanvasAnswerJs(Object? method, Map<String, Object?> reply) {
   final argument = method == 'snapshot' && reply['ok'] == true ? _snapshotArgument(reply) : null;
-  return 'window.dsh&&dsh.answer(${argument ?? jsonEncode(reply)})';
+  return 'window.dsh&&dsh.answer(${argument ?? tavernCanvasScriptValue(reply)})';
 }
 
 String? _snapshotArgument(Map<String, Object?> reply) {
@@ -49,5 +56,5 @@ String? _snapshotArgument(Map<String, Object?> reply) {
     rows[i] = {...row, 'swipes': swipes};
   }
   final packed = {...reply, 'result': {...result, 'messages': rows}};
-  return '$restore${jsonEncode(packed)})';
+  return '$restore${tavernCanvasScriptValue(packed)})';
 }
