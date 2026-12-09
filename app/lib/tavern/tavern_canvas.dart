@@ -508,6 +508,7 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
   function toBottom(){
     if(waitingForHeight)return;
     window.scrollTo({top:document.body.scrollHeight,behavior:'instant'});streamY=window.scrollY;
+    if(afterStream)afterStream.from=streamY;
   }
   // The renderer cannot be queried after it dies. Keep one floor and its
   // offset in Flutter while reading back; a scroll burst sends its latest
@@ -661,21 +662,91 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
     block.appendChild(name);block.appendChild(text);m.appendChild(block);
     return m;
   }
-  var stream=null,writing=false,followStream=false,streamSize=null,streamY=0;
+  var stream=null,writing=false,followStream=false,streamSize=null,streamY=0,streamViewport=0,readingStreamY=null,resizeFollows=null,afterStream=null;
+  function stopStreamTracking(){
+    if(!window.removeEventListener)return;
+    window.removeEventListener('scroll',streamScrolled);
+    window.removeEventListener('resize',streamResized);
+  }
   function streamScrolled(){
-    // A scroll event can arrive after another layout. A viewport still at
-    // the position we set is following even if the bottom has since moved.
-    if(window.scrollY===streamY)return;
-    streamY=window.scrollY;followStream=nearBottom();
+    var y=window.scrollY,height=window.innerHeight;
+    if(afterStream){
+      if(y!==afterStream.from||height!==afterStream.height){
+        var end=Math.max(0,document.body.scrollHeight-height);
+        var clamped=Math.min(afterStream.from,end);
+        // Removing a row or growing the viewport can clamp the position.
+        // Keep the reader's target until an observed scroll chooses another.
+        if(y!==clamped)afterStream.to=y>clamped&&y>=end-1?null:y;
+        afterStream.from=y;afterStream.height=height;
+      }
+      if(stream){streamY=y;followStream=afterStream.to===null;}
+      return;
+    }
+    if(!stream||y===streamY)return;
+    var extent=document.body.scrollHeight;
+    var near=y+height>=extent-80;
+    // A position change may precede resize. Keep the old reading intent for
+    // that notification; ordinary scrolling still follows the current view.
+    if(height!==streamViewport){
+      if(y<streamY&&y+height>=extent-1){
+        if(resizeFollows===null)resizeFollows=followStream;
+      }else{
+        resizeFollows=(y>streamY&&y+height>=extent-1)||y+Math.min(height,streamViewport)>=extent-80;
+      }
+    }else resizeFollows=null;
+    streamY=y;followStream=near;readingStreamY=null;
+  }
+  function streamReading(){
+    if(afterStream){streamScrolled();return afterStream.to!==null;}
+    if(stream&&window.innerHeight!==streamViewport){
+      streamScrolled();
+      return !(resizeFollows===null?followStream:resizeFollows);
+    }
+    return readingStreamY!==null&&(window.scrollY===readingStreamY||(!stream&&window.scrollY<readingStreamY));
+  }
+  function streamStays(){
+    if(afterStream||(stream&&window.innerHeight!==streamViewport))return !streamReading();
+    return !streamReading()&&nearBottom();
+  }
+  function startStreamIntent(){
+    var reading=streamReading();
+    var stay=!reading&&(!!afterStream||nearBottom());
+    streamViewport=window.innerHeight;streamY=window.scrollY;resizeFollows=null;
+    readingStreamY=reading?streamY:null;
+    return stay;
+  }
+  function streamResized(){
+    var height=window.innerHeight;
+    if(!stream){streamScrolled();return;}
+    if(height===streamViewport)return;
+    streamScrolled();
+    streamViewport=height;
+    if(resizeFollows!==null){followStream=resizeFollows;resizeFollows=null;}
+    // If the old reader is now within 80px, keep their position through
+    // the next render, even if stream(null) arrives before the final reply.
+    readingStreamY=followStream?null:window.scrollY;
+    if(followStream&&window.scrollY+height<document.body.scrollHeight-1){
+      toBottom();
+    }
   }
   // Resize notifications run after layout. Only a growing row that the
   // reader is following moves the viewport; a stable preview does no work.
   function followReply(){if(stream){streamScrolled();if(followStream)toBottom();}}
-  function clearStream(){
-    if(!stream)return;
+  function clearStream(waitForRow){
+    if(!stream){
+      if(!waitForRow&&afterStream)stopStreamTracking();
+      return;
+    }
+    var resized=window.innerHeight!==streamViewport;
+    var readAt=streamReading()?(afterStream?afterStream.to:window.scrollY):null;
     if(streamSize)streamSize.disconnect();
-    window.removeEventListener('scroll',streamScrolled);
     stream.remove();stream=null;
+    var y=window.scrollY;
+    if(readAt!==null)readingStreamY=y;
+    if(afterStream||(readAt===null?resized:y<readAt)){
+      afterStream={from:y,to:readAt,height:window.innerHeight};
+    }
+    if(!waitForRow||!afterStream)stopStreamTracking();
   }
   // What a screen reader is told without moving there (#dsh-live): emptied
   // first, so the same words twice are said twice.
@@ -734,9 +805,10 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
           list[change[0]]=e;
         });
       }
-      var stay=nearBottom()||!chat.firstChild;
+      var stay=streamStays()||!chat.firstChild;
       var anchor=stay&&!(older&&older.disabled)?null:readingAnchor();
       clearStream();
+      var clamp=afterStream;afterStream=null;readingStreamY=null;
       var replied=writing;writing=false;
       // A message drawn as it was is kept, not drawn again: its HTML (and
       // anything a card put in it) stays as it is.
@@ -788,16 +860,18 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
       else{
         if(resume)post({type:'reading',node:null,top:0});
         if(anchor&&!resume)restoreReading(anchor,list);else if(stay)toBottom();
+        if(clamp&&clamp.to!==null&&clamp.to!==clamp.from&&!resume&&window.scrollY===clamp.from)window.scrollTo({top:clamp.to,behavior:'instant'});
       }
     },
     stream:function(name,html){
-      if(html===null){clearStream();return;}
+      if(html===null){clearStream(true);return;}
       writing=true;
       if(!stream){
-        streamY=window.scrollY;followStream=nearBottom();
+        followStream=startStreamIntent();
         stream=mes({mesid:chat.children.length,node:'',name:name,html:'',user:false,system:false});
         stream._preview='';stream.dataset.streaming='1';stream.setAttribute('aria-busy','true');chat.appendChild(stream);
         window.addEventListener('scroll',streamScrolled,{passive:true});
+        window.addEventListener('resize',streamResized);
         if(window.ResizeObserver){if(!streamSize)streamSize=new ResizeObserver(followReply);streamSize.observe(stream);}
       }
       else if(stream.getAttribute('ch_name')!==(name||'')){stream.setAttribute('ch_name',name||'');stream.setAttribute('aria-label',name||'');stream.querySelector('.name_text').textContent=name||'';}
