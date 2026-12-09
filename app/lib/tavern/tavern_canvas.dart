@@ -1065,7 +1065,7 @@ $tavernPrepareFontStylesJs
       if(m){a=floor(m[1]);b=floor(m[2]);}else{a=b=floor(r);}
     }
     var role=o.role||'all',hide=o.hide_state||'all',swipes=!!o.include_swipes;
-    var out=[];
+    var out=[],textKey=swipes?'swipes':'message';
     // The snapshot numbers every row of the selected path before filtering.
     for(var id=Math.max(0,a),last=Math.min(b,msgs.length-1);id<=last;id++){
       var x=msgs[id];
@@ -1073,16 +1073,28 @@ $tavernPrepareFontStylesJs
       if(hide==='hidden'&&!x.hidden)continue;
       if(hide==='unhidden'&&x.hidden)continue;
       var base={message_id:id,name:x.name,role:x.role,is_hidden:!!x.hidden};
+      var onlyText;
       if(swipes){
         var ss=x.swipes&&x.swipes.length?x.swipes:[{text:x.message,data:x.data,info:{}}];
         base.swipe_id=x.swipeId||0;
-        base.swipes=ss.map(function(s){return s.text;});
+        var strings=0;
+        base.swipes=Array.prototype.map.call(ss,function(s){
+          var text=s.text;if(typeof text==='string')strings++;return text;
+        });
+        onlyText=strings===ss.length;
         base.swipes_data=ss.map(function(s,j){return phaseView&&phaseView.id===id&&j===base.swipe_id?phaseView.data:(s.data===undefined?{}:s.data);});
         base.swipes_info=ss.map(function(s){return s.info||{};});
       }else{
-        base.message=x.message;base.data=phaseView&&phaseView.id===id?phaseView.data:(x.data===undefined?{}:x.data);base.extra=x.extra||{};
+        base.message=x.message;onlyText=typeof base.message==='string';
+        base.data=phaseView&&phaseView.id===id?phaseView.data:(x.data===undefined?{}:x.data);base.extra=x.extra||{};
       }
-      out.push(clone(base));
+      // Keep immutable message strings out of the JSON copy of mutable fields.
+      // A placeholder preserves key order. Unusual values keep normal JSON semantics.
+      var words=base[textKey];
+      if(onlyText)base[textKey]=null;
+      var result=clone(base);
+      if(onlyText)result[textKey]=words;
+      out.push(result);
     }
     return out;
   }
@@ -1112,10 +1124,27 @@ $tavernPrepareFontStylesJs
       frame.name='TH-message--'+id+'--'+frame.dataset.dshMessage;
     });
   }
+  function predictedFloor(node,index){
+    var m=msgs[index];
+    if(!m||(m.messageId!==undefined&&m.messageId!==index))return false;
+    var selected=m.ref;if(selected&&selected.nodeId===node)return true;
+    return (m.swipes||[]).some(function(s){return s.ref&&s.ref.nodeId===node;});
+  }
   function renumber(rows){
-    rows=rows||msgs;
     var visible=new Map();
     for(var c=chat.firstElementChild;c;c=c.nextElementSibling)if(c.dataset.node)visible.set(c.dataset.node,c);
+    if(!rows){
+      var start=msgs.length-lastList.length,next=start;
+      for(var node of visible.keys()){
+        if(!predictedFloor(node,next))break;
+        next++;
+      }
+      if(next-start===visible.size){
+        visible.forEach(function(el){number(el,start++);});
+        return;
+      }
+    }
+    rows=rows||msgs;
     function assign(ref,id){
       var node=ref&&ref.nodeId,el=visible.get(node);
       if(el){number(el,id);visible.delete(node);}
@@ -1522,8 +1551,17 @@ $tavernPrepareFontStylesJs
   }
   // Outside a message it throws, as the public page says.
   function getCurrentMessageId(){
-    var m=activeFront?owner(activeFront):callerMessage();
-    var id=m&&m.isConnected?floorOf(m.dataset.node):-1;
+    var m=activeFront?owner(activeFront):callerMessage(),id=-1;
+    if(m&&m.isConnected){
+      var node=m.dataset.node,hint=m.getAttribute('mesid'),i=Number(hint);
+      // The displayed window can be renumbered before the script snapshot changes.
+      // Confirm the selected node; sibling or stale hints use the ordinary lookup.
+      if(node&&Number.isInteger(i)&&i>=0&&i<msgs.length&&String(i)===hint){
+        var row=msgs[i];
+        if(row&&row.ref&&row.ref.nodeId===node&&(row.messageId===undefined||row.messageId===i))return i;
+      }
+      id=floorOf(node);
+    }
     if(id<0)throw new Error('getCurrentMessageId: not called from a message on this page');
     return id;
   }

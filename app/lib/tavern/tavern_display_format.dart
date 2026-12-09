@@ -51,7 +51,7 @@ const tavernDisplayFormatJs = r'''
   }
   function toYaml(v){var flat=yamlValue(v);return (flat!==null?flat:yamlLines(v,'').join('\n')).replace(/\s+$/,'');}
   function substitudeMacros(text){
-    var chat=null,global=null;
+    var chat=null,global=null,message=null;
     return String(text).replace(/\{\{([^{}]*)\}\}/g,function(all,inner){
       var at=inner.indexOf('::'),name=(at<0?inner:inner.slice(0,at)).trim().toLowerCase(),arg=at<0?'':inner.slice(at+2);
       if(name==='user')return getCurrentPersonaName()||'';
@@ -66,7 +66,8 @@ const tavernDisplayFormatJs = r'''
         var g=global[arg.trim()];return g===undefined?'':typeof g==='object'?JSON.stringify(g):String(g);
       }
       if(name==='get_message_variable'||name==='format_message_variable'){
-        var v=dig(displayFloor===null?messageVariables():getVariables({type:'message',message_id:displayFloor}),macroPath(arg));
+        if(!message)message=displayFloor===null?messageVariables():getVariables({type:'message',message_id:displayFloor});
+        var v=dig(message,macroPath(arg));
         if(v===undefined)return all;
         if(name==='format_message_variable')return toYaml(noDollar(v));
         if(typeof v==='string')return v;
