@@ -110,16 +110,18 @@ class RealCompanionSocialController extends CompanionSocialController {
     Error.throwWithStackTrace(e, trace);
   });
 
+  /// Neither provider retries on its own: a failed load is tried again here,
+  /// the next time she opens the porch.
+  Future<T> _load<T>(FutureProvider<T> provider) {
+    final state = ref.read(provider);
+    if (state.hasError && !state.isLoading) ref.invalidate(provider);
+    return ref.read(provider.future);
+  }
+
   Future<void> _open() async {
-    final identityState = ref.read(socialIdentityProvider);
-    if (identityState.hasError && !identityState.isLoading) {
-      ref.invalidate(socialIdentityProvider);
-    }
-    _self = await ref.read(socialIdentityProvider.future);
+    _self = await _load(socialIdentityProvider);
     _checkLive();
-    final store = ref.read(socialStoreProvider);
-    if (store.hasError && !store.isLoading) ref.invalidate(socialStoreProvider);
-    _db = await ref.read(socialStoreProvider.future);
+    _db = await _load(socialStoreProvider);
     _checkLive();
     _db.bindIdentity(_self.fishId);
     await _reconcileRoster();
