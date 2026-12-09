@@ -36,6 +36,48 @@ TavernIslandStory _story({bool current = false}) => TavernIslandStory(
 TavernMessage _physical({String name = 'Speaker', TavernRole role = TavernRole.character, bool hidden = false}) =>
     TavernMessage(nodeId: 'reply', text: _text, speaker: name, role: role, hidden: hidden, at: DateTime.utc(2026));
 
+TavernScriptSnapshot _cardSnapshot({Map<String, Object?> resources = const {}, String? characterId = 'card'}) =>
+    TavernScriptSnapshot(
+      context: TavernScriptContext(
+        id: 'island', engineEpoch: 'epoch', instanceId: 'page', chatId: 'chat', characterId: characterId,
+      ),
+      engineEpoch: 'epoch',
+      lastSeq: 1,
+      pathRevision: 'r1',
+      capabilities: TavernScriptCapabilities(adapterVersion: '', methods: {}, scopes: {}, hostAttached: false),
+      resourceRefs: resources,
+      messages: [
+        TavernScriptMessage(
+          messageId: 2,
+          ref: const TavernScriptMessageRef(chatId: 'chat', nodeId: 'reply'),
+          name: 'Speaker',
+          role: TavernScriptRole.assistant,
+          nativeRole: TavernRole.character,
+          message: _text,
+        ),
+      ],
+    );
+
+Map<String, Object?> _cardResources(String? name) => {
+  if (name != null)
+    'characterData': {
+      'characterId': 'card',
+      'data': {'name': name},
+    },
+};
+
+TavernIslandStory _cardStory(String? name) => TavernIslandStory.of(_cardSnapshot(resources: _cardResources(name)));
+
+Map<String, Object?> _projectCard(TavernScriptSnapshot snapshot) =>
+    TavernIslandStory.of(snapshot).forMessage(_physical(), chatId: 'chat')!;
+
+int _documentPage(String html) => int.parse(RegExp(r'window\.dshIslandPage=(\d+)').firstMatch(html)![1]!);
+
+Map<String, Object?> _updatedStory(String script) {
+  final start = script.indexOf('dshStoryUpdate(') + 'dshStoryUpdate('.length;
+  return jsonDecode(script.substring(start, script.lastIndexOf(');'))) as Map<String, Object?>;
+}
+
 Future<void> _mount(
   WidgetTester tester,
   Stream<TavernIslandStory> Function() stories, {
@@ -87,6 +129,143 @@ void main() {
     // The platform interface forbids restoring null. Keep an unavailable
     // implementation in that case, rather than a working fake for later tests.
     addTearDown(() => WebViewPlatform.instance = previous ?? _UnavailableWebViewPlatform());
+  });
+
+  test('an island projects only its matching captured card name and keeps saved names', () {
+    final cases = <(String, Map<String, Object?>, String?, String?)>[
+      ('matching card', _cardResources('Current card'), 'card', 'Current card'),
+      ('blank name', _cardResources(''), 'card', ''),
+      ('no card', const {}, 'card', null),
+      ('missing name', const {'characterData': {'characterId': 'card', 'data': {}}}, 'card', null),
+      ('different card', const {'characterData': {'characterId': 'other', 'data': {'name': 'Other'}}}, 'card', null),
+      ('no selected character', _cardResources('Current card'), null, null),
+      ('same as saved name', _cardResources('Speaker'), 'card', null),
+    ];
+    for (final (label, resources, characterId, cardName) in cases) {
+      final read = _projectCard(_cardSnapshot(resources: resources, characterId: characterId));
+      expect(read.containsKey('cardName'), cardName != null, reason: label);
+      expect(read['cardName'], cardName, reason: label);
+      expect(read['characterId'], characterId, reason: label);
+      expect(read['name2'], 'Speaker', reason: label);
+      expect(read['name'], 'Speaker', reason: label);
+      expect(read['message'], _text, reason: label);
+      expect((read['floors'] as Map)['2'], containsPair('name', 'Speaker'), reason: label);
+    }
+  });
+
+  test('card-name projections retain the snapshot capture through withState', () {
+    final data = <String, Object?>{'name': 'Captured card'};
+    final resources = <String, Object?>{
+      'characterData': {'characterId': 'card', 'data': data},
+    };
+    final captured = _cardSnapshot(resources: resources);
+    final reader = captured.resourceReader('characterData');
+    data['name'] = 'Changed input';
+    final detached = reader() as Map<String, Object?>;
+    (detached['data'] as Map<String, Object?>)['name'] = 'Changed reader result';
+    final next = TavernScriptSnapshot.withState(
+      captured,
+      lastSeq: 2,
+      pathRevision: 'r2',
+      capabilities: captured.capabilities,
+    );
+    expect(_projectCard(captured)['cardName'], 'Captured card');
+    expect(_projectCard(next)['cardName'], 'Captured card');
+    expect(_projectCard(next)['name2'], 'Speaker');
+    expect(_projectCard(_cardSnapshot(resources: resources))['cardName'], 'Changed input');
+  });
+
+  testWidgets('card renames reach the same island after its latest pending story becomes ready', (tester) async {
+    final feed = _StoryFeed();
+    Future<void> publish(String? name) async {
+      feed.controller.add(_cardStory(name));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+    }
+
+    try {
+      feed.controller.add(_cardStory('First card'));
+      await _mount(tester, () => feed.controller.stream);
+      final controller = platform.controllers.single;
+      final page = _documentPage(controller.documents.single);
+      expect(_loadedStory(controller.documents.single)['cardName'], 'First card');
+      Iterable<String> updates() => controller.scripts.where((script) => script.contains('dshStoryUpdate('));
+
+      await publish('Intermediate card');
+      await publish('Latest card');
+      expect(controller.documents, hasLength(1));
+      expect(updates(), isEmpty);
+      controller.height(0, page: page);
+      await tester.pumpAndSettle();
+      expect(updates(), hasLength(1));
+      expect(_updatedStory(updates().single)['cardName'], 'Latest card');
+
+      for (final name in ['Renamed card', '', null, 'Speaker']) {
+        final count = updates().length;
+        await publish(name);
+        expect(platform.controllers.single, same(controller));
+        expect(controller.documents, hasLength(1));
+        expect(updates(), hasLength(count + 1));
+        expect(updates().last, startsWith('window.dshIslandPage===$page&&'));
+        final read = _updatedStory(updates().last);
+        expect(read, _cardStory(name).forMessage(_physical(), chatId: 'chat'));
+        expect(read['name2'], 'Speaker');
+        expect(read['name'], 'Speaker');
+      }
+    } finally {
+      await _unmount(tester, [feed]);
+    }
+  });
+
+  testWidgets('a stale island page cannot release a newer card-name update', (tester) async {
+    final feed = _StoryFeed();
+    final settings = _Settings(false);
+    try {
+      feed.controller.add(_cardStory('First card'));
+      await _mount(tester, () => feed.controller.stream, settings: settings);
+      final controller = platform.controllers.single;
+      final old = _documentPage(controller.documents.single);
+      controller.reportHeight(old);
+      await tester.pumpAndSettle();
+      final retained = controller.delegate!;
+      controller.keepDelegate = true;
+      settings.enableLowPower();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+      expect(controller.documents, hasLength(2));
+      final current = _documentPage(controller.documents.last);
+      expect(current, isNot(old));
+      expect(_loadedStory(controller.documents.last)['cardName'], 'First card');
+
+      for (final name in ['Intermediate card', 'Latest card']) {
+        feed.controller.add(_cardStory(name));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
+      }
+      Iterable<String> updates() => controller.scripts.where((script) => script.contains('dshStoryUpdate('));
+      expect(updates(), isEmpty);
+      controller.reportHeight(old);
+      controller.post('48');
+      retained.finished!('about:blank');
+      await tester.pumpAndSettle();
+      expect(updates(), isEmpty);
+      controller.height(0, page: current);
+      await tester.pumpAndSettle();
+      expect(updates(), hasLength(1));
+      expect(updates().single, startsWith('window.dshIslandPage===$current&&'));
+      expect(_updatedStory(updates().single)['cardName'], 'Latest card');
+      controller.reportHeight(old);
+      controller.reportHeight(current);
+      await tester.pumpAndSettle();
+      expect(updates(), hasLength(1));
+      expect(controller.documents, hasLength(2));
+      expect(platform.controllers.single, same(controller));
+    } finally {
+      await _unmount(tester, [feed]);
+    }
   });
 
   testWidgets('a delayed platform setup cannot reload the previous island mode', (tester) async {
