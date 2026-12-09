@@ -1611,7 +1611,7 @@ $tavernPrepareFontStylesJs
   // CHAT_CHANGED). An event from the engine is answered once its handlers
   // are done and every engine call made meanwhile has come back.
   var on={},inflight=[],runningListener=null;
-  function evName(n){var u=String(n).toUpperCase();return u==='CHAT_ID_CHANGED'?'CHAT_CHANGED':u;}
+  function evName(n){var u=String(n);if(u.indexOf('dsh_button__')===0)return u;u=u.toUpperCase();return u==='CHAT_ID_CHANGED'?'CHAT_CHANGED':u;}
   // A listener already there for the event is not added again (酒馆助手's
   // 监听和发送事件 page); first and last move it to that end.
   function listen(n,fn,once,where){

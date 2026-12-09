@@ -306,7 +306,7 @@ const _js = r'''
     var owner=b===undefined?buttonList():buttonList(a);return setButtons(owner,asButtons(b===undefined?a:b));
   });}
   function appendInexistentScriptButtons(a,b){return attempt(function(){
-    var owner=b===undefined?buttonList():buttonList(a),now=owner.shown.slice(),have={};
+    var owner=b===undefined?buttonList():buttonList(a),now=owner.shown.slice(),have=Object.create(null);
     now.forEach(function(x){have[x.name]=true;});
     asButtons(b===undefined?a:b).forEach(function(x){if(!have[x.name]){have[x.name]=true;now.push(x);}});
     return setButtons(owner,now);
