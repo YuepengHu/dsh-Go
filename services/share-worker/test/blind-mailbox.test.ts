@@ -331,6 +331,20 @@ describe('fish cards and blind mail', () => {
     expect((await (await get()).json()).frames).toEqual([]);
   });
 
+  it('expires a frame at its exact deadline on a warm object without an alarm', async () => {
+    let now = START - WEEK;
+    const { fish, post, boxes, get } = setup(() => now);
+    expect((await post(Uint8Array.of(7))).status).toBe(204);
+    const { storage } = boxes.entry(fish.id);
+    expect(storage.alarm).toBe(START);
+
+    now = START;
+    const response = await get();
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ frames: [] });
+    expect(storage.alarm).toBe(START + FIVE_MIN + 1);
+  });
+
   it('rearms a consumed alarm at the same deadline after the clock moves backward', async () => {
     const { fish, post, boxes, get } = setup();
     expect((await post(Uint8Array.of(7))).status).toBe(204);
