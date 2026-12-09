@@ -486,6 +486,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       if (item.pairToken case final token?) {
         final to = await _client.codec.verify(_db.neighborWire(item.fishId)!);
         _checkLive();
+        await _reconcileRoster();
         final from = _own;
         if (from == null || !_db.hasPendingMail(item.id)) continue;
         frame = sealSocialMail(
