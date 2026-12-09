@@ -447,6 +447,8 @@ class RealCompanionSocialController extends CompanionSocialController {
         ack.add(item.id);
         continue;
       }
+      // A handoff may have persisted while the frame was being authenticated.
+      await _reconcileRoster();
       _checkLive();
       if (_receive(mail)) ack.add(item.id);
     }
