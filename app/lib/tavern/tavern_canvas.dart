@@ -413,7 +413,8 @@ ${lowPower ? tavernCalmJs : ''}
   function ask(method,params){
     return new Promise(function(ok,no){
       var id=++callSeq;calls[id]={ok:ok,no:no};
-      post({type:'call',id:id,method:method,params:params===undefined?{}:params});
+      try{post({type:'call',id:id,method:method,params:params===undefined?{}:params});}
+      catch(e){delete calls[id];throw e;}
     });
   }
   function call(method,params){
