@@ -68,10 +68,12 @@ void main() {
       'java.security.UnrecoverableKeyException: key is unusable\n\tat $_rsa.createRSAKeysIfNeeded(KeyCipherImplementationRSAOAEP.java:123)',
       'android.security.keystore.KeyPermanentlyInvalidatedException: key invalidated',
       'java.lang.IllegalArgumentException: bad base-64\n\tat android.util.Base64.decode(Base64.java:161)\n\tat $_cipher.<init>(StorageCipherImplementationGCM.java:48)',
+      'java.lang.IllegalArgumentException: bad base-64\n\tat android.util.Base64.decode(Base64.java:161)\n\tat com.it_nomads.fluttersecurestorage.FlutterSecureStorage.decodeRawValue(FlutterSecureStorage.java:1364)',
       'java.lang.ArrayIndexOutOfBoundsException: length=0; index=12\n\tat $_cipher.decrypt(StorageCipherImplementationGCM.java:104)',
       'java.lang.Exception: No key found under alias: app.FlutterSecureStoragePluginKeyOAEP\n\tat $_rsa.getPrivateKey(KeyCipherImplementationRSAOAEP.java:85)',
       'java.lang.Exception: No certificate found under alias: app.FlutterSecureStoragePluginKeyOAEP\n\tat $_rsa.getPublicKey(KeyCipherImplementationRSAOAEP.java:101)',
       'java.lang.Exception: Not an instance of a PrivateKey\n\tat $_rsa.getPrivateKey(KeyCipherImplementationRSAOAEP.java:88)',
+      'java.lang.Exception: Non-biometric migration failed\nCaused by: java.lang.Exception: No key found under alias: app.FlutterSecureStoragePluginKeyOAEP\n\tat $_rsa.getPrivateKey(KeyCipherImplementationRSAOAEP.java:85)',
     ];
     for (final details in unreadable) {
       expect(credentialsUnreadable(_androidError(details)), isTrue, reason: details);
