@@ -135,19 +135,6 @@ class ModeSheet extends ConsumerWidget {
                 ),
             ],
           ),
-          SheetGroup(
-            margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
-            children: [
-              SettingsSegmentTile<AppMode>(
-                key: const ValueKey('mode-startup'),
-                title: l10n.modeStartup,
-                tinted: false,
-                segments: [for (final mode in AppMode.values) PillSegment(mode, appModeShortLabel(l10n, mode))],
-                selected: startup,
-                onChanged: (mode) => unawaited(ref.read(appModeProvider.notifier).setStartup(mode)),
-              ),
-            ],
-          ),
           // 网页界面 is how the home looks rather than a fourth mode: one row
           // under them, so the drawer needs no key of its own for it.
           SheetGroup(
@@ -163,6 +150,19 @@ class ModeSheet extends ConsumerWidget {
                   Navigator.of(context).popUntil((route) => route.isFirst);
                   unawaited(ref.read(uiModeProvider.notifier).set(UiMode.web));
                 },
+              ),
+            ],
+          ),
+          SheetGroup(
+            margin: const EdgeInsets.fromLTRB(SheetTitleBar.inset, 0, SheetTitleBar.inset, 12),
+            children: [
+              SettingsSegmentTile<AppMode>(
+                key: const ValueKey('mode-startup'),
+                title: l10n.modeStartup,
+                tinted: false,
+                segments: [for (final mode in AppMode.values) PillSegment(mode, appModeShortLabel(l10n, mode))],
+                selected: startup,
+                onChanged: (mode) => unawaited(ref.read(appModeProvider.notifier).setStartup(mode)),
               ),
             ],
           ),

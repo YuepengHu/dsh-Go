@@ -40290,6 +40290,24 @@ abstract class L10n {
   /// **'此刻 {online} 位同频 · 今天 {today} 位来过海边'**
   String porchPulse(int online, int today);
 
+  /// No description provided for @pulseOnline.
+  ///
+  /// In zh, this message translates to:
+  /// **'人在线'**
+  String get pulseOnline;
+
+  /// No description provided for @pulseOnlineToday.
+  ///
+  /// In zh, this message translates to:
+  /// **'今天 {today} 人来过'**
+  String pulseOnlineToday(int today);
+
+  /// No description provided for @pulseOnlineSemantics.
+  ///
+  /// In zh, this message translates to:
+  /// **'此刻 {online} 人在线，今天 {today} 人来过'**
+  String pulseOnlineSemantics(int online, int today);
+
   /// No description provided for @porchPulseHidden.
   ///
   /// In zh, this message translates to:
@@ -51969,7 +51987,7 @@ abstract class L10n {
   /// No description provided for @usageStatsFooter.
   ///
   /// In zh, this message translates to:
-  /// **'仅统计功能次数、token 用量和设备/版本信息，不含对话、角色卡、文件和账号。不影响 Google ML Kit SDK 的统计。'**
+  /// **'仅统计功能次数、token 用量和设备/版本信息，不含对话、角色卡、文件和账号；App 开着时每几分钟发一次匿名在线心跳（每天换号，不记 IP）。不影响 Google ML Kit SDK 的统计。'**
   String get usageStatsFooter;
 
   /// No description provided for @usageNoticeBody.
@@ -52011,7 +52029,7 @@ abstract class L10n {
   /// No description provided for @usageStatsAndroidFooter.
   ///
   /// In zh, this message translates to:
-  /// **'上报匿名功能统计（不含对话、文件和账号）。关闭后 Android 仅统计基础日活。'**
+  /// **'上报匿名功能统计（不含对话、文件和账号），App 开着时每几分钟发一次匿名在线心跳。关闭后 Android 仅统计基础日活。'**
   String get usageStatsAndroidFooter;
 
   /// No description provided for @viewArtifactSaved.

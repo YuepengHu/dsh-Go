@@ -23126,6 +23126,27 @@ class L10nEn extends L10n {
   }
 
   @override
+  String get pulseOnline => 'online';
+
+  @override
+  String pulseOnlineToday(int today) {
+    final intl.NumberFormat todayNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String todayString = todayNumberFormat.format(today);
+
+    return '$todayString came by today';
+  }
+
+  @override
+  String pulseOnlineSemantics(int online, int today) {
+    final intl.NumberFormat onlineNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String onlineString = onlineNumberFormat.format(online);
+    final intl.NumberFormat todayNumberFormat = intl.NumberFormat.decimalPattern(localeName);
+    final String todayString = todayNumberFormat.format(today);
+
+    return '$onlineString online now, $todayString came by today';
+  }
+
+  @override
   String get porchPulseHidden => 'Diving · neighbors can\'t find your home for now';
 
   @override
@@ -29789,7 +29810,7 @@ class L10nEn extends L10n {
 
   @override
   String get usageStatsFooter =>
-      'Covers only dsh-go feature counts, token usage, and device/version info—no chats, cards, files, or accounts. Does not control Google ML Kit SDK.';
+      'Covers only dsh-go feature counts, token usage, and device/version info—no chats, cards, files, or accounts—plus an anonymous online heartbeat every few minutes while the app is open (renewed daily, no IP kept). Does not control Google ML Kit SDK.';
 
   @override
   String get usageNoticeBody => 'No chats or personal info.\nTurn off anytime.';
@@ -29811,7 +29832,7 @@ class L10nEn extends L10n {
 
   @override
   String get usageStatsAndroidFooter =>
-      'Sends anonymous feature stats (no chats, files, or accounts). When off, Android collects daily active counts only.';
+      'Sends anonymous feature stats (no chats, files, or accounts) and an anonymous online heartbeat every few minutes while the app is open. When off, Android collects daily active counts only.';
 
   @override
   String viewArtifactSaved(String value) {
