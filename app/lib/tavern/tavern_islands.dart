@@ -321,7 +321,7 @@ String tavernIslandDocument(
       : [
           for (final code in libraries) '<script nonce="$nonce">${code.replaceAll('</script', r'<\/script')}</script>',
           if (story != null)
-            '<script nonce="$nonce">var dshStory=${jsonEncode(story).replaceAll('<', r'\u003c')};$_storyJs</script>',
+            '<script nonce="$nonce">var dshStory=${_storyArgument(story).replaceAll('<', r'\u003c')};$_storyJs</script>',
         ].join('\n');
   final policy = noScripts || offline
       ? [
@@ -371,9 +371,45 @@ ${fonts ? "$tavernFontStylesJs document.addEventListener('DOMContentLoaded',func
 </script>${lowPower ? '\n<script nonce="$nonce">(function(){$tavernCalmJs  dshCalm();})();</script>' : ''}${perf ? '\n<script nonce="$nonce">(function(){$tavernPerfJs  dshPerf(function(o){TavernIsland.postMessage(JSON.stringify(o));},function(){return {};});})();</script>' : ''}</body></html>''';
 }
 
-/// Delayed platform evaluations can land after a navigation on the same controller.
-String tavernIslandStoryUpdateJs(int page, Map<String, Object?> story) =>
-    'window.dshIslandPage===$page&&window.dshStoryUpdate&&dshStoryUpdate(${jsonEncode(story)});';
+String _storyArgument(Map<String, Object?> story) {
+  final json = jsonEncode(story);
+  return json.contains('"__proto__":') ? 'JSON.parse(${jsonEncode(json)})' : json;
+}
+
+/// Only the initial document supplies omitted text. An update can arrive after
+/// an earlier platform call failed or after an edit restored the original text.
+Map<String, String> tavernIslandInitialWords(Map<String, Object?>? story) {
+  final floors = story?['floors'];
+  return {
+    if (floors is Map<String, Object?>)
+      for (final MapEntry(:key, :value) in floors.entries)
+        if (value case {'message': final String text}) key: text,
+  };
+}
+
+String tavernIslandStoryUpdateJs(int page, Map<String, Object?> story, [Map<String, String> words = const {}]) {
+  // Null names the island's own text. Every string names a row in floors.
+  final reused = <String?>[];
+  Map<String, Object?> compact(String? floor, Map<String, Object?> row) {
+    final text = row['message'];
+    if (text is! String || text != words[floor ?? '${story['messageId']}']) return row;
+    reused.add(floor);
+    return {...row}..remove('message');
+  }
+
+  final floors = story['floors'];
+  final update = words.isEmpty || floors is! Map<String, Object?>
+      ? story
+      : {
+          ...compact(null, story),
+          'floors': {
+            for (final MapEntry(:key, :value) in floors.entries)
+              key: value is Map<String, Object?> ? compact(key, value) : value,
+          },
+        };
+  final references = reused.isEmpty ? '' : ',${jsonEncode(reused)}';
+  return 'window.dshIslandPage===$page&&window.dshStoryUpdate&&dshStoryUpdate(${_storyArgument(update)}$references);';
+}
 
 /// An island's helpers over dshStory, as 酒馆助手's pages have them: its
 /// getters (variables, floors, SillyTavern's context) and MVU's, its events
@@ -383,7 +419,10 @@ String tavernIslandStoryUpdateJs(int page, Map<String, Object?> story) =>
 /// done.
 const _storyJs = r'''
 (function(){
-  var d=dshStory;
+  var d=dshStory,initialWords=Object.create(null);
+  Object.keys(d.floors||{}).forEach(function(k){
+    var row=d.floors[k];if(row&&typeof row.message==='string')initialWords[k]=row.message;
+  });
   function clone(v){return v===undefined?undefined:JSON.parse(JSON.stringify(v));}
   function refusal(){
     var e=new Error('Read only in an island: writing to the story is 整页画布\'s');
@@ -546,7 +585,11 @@ const _storyJs = r'''
   // values of its own update, even when another snapshot arrives mid-handler.
   var updates=Promise.resolve();
   function sharedVars(s){return JSON.stringify([s.latest,s.chat,s.global,s.character]);}
-  window.dshStoryUpdate=function(next){
+  window.dshStoryUpdate=function(next,reused){
+    if(Array.isArray(reused))reused.forEach(function(k){
+      if(k===null)next.message=initialWords[next.messageId];
+      else next.floors[k].message=initialWords[k];
+    });
     var prev=d;d=next;
     var shared=sharedVars(prev)!==sharedVars(next);
     if(!shared&&JSON.stringify(prev.data)===JSON.stringify(next.data))return;

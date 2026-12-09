@@ -252,13 +252,16 @@ class _IslandPage extends ConsumerStatefulWidget {
   ConsumerState<_IslandPage> createState() => _IslandPageState();
 }
 
+// The original message is already a string; avoid encoding it into every reload key.
+typedef _IslandStoryKey = ({String text, String metadata});
+
 class _IslandPageState extends ConsumerState<_IslandPage> {
   WebViewController? _controller;
   late final WebViewGuard _guard = WebViewGuard(onGone: _onGone);
   late double _height = widget.height;
   bool _gone = false;
   int _generation = 0;
-  (String, bool, bool, bool, int, String?)? _loaded;
+  (String, bool, bool, bool, int, _IslandStoryKey?)? _loaded;
 
   /// Its turn to load came ([_IslandQueue]).
   bool _turn = false;
@@ -269,12 +272,13 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
   List<String> _libraries = const [];
   ({TavernOptionalLibraries? libraries, bool readsStory})? _needs;
   Map<String, Object?>? _story;
+  Map<String, String> _initialWords = const {};
 
   /// What of [_story] is this island's own (its floor, its words): the
   /// floor variables, the latest floor's and the chat's go along but, as in
   /// 酒馆助手, an island already drawn is not loaded again for them — its
   /// page is told them (dshStoryUpdate), and MVU's update events fire.
-  String? _storyKey;
+  _IslandStoryKey? _storyKey;
   (TavernIslandStory?, _IslandInputs?, String?, bool)? _storyFrom;
   bool _waiting = true;
 
@@ -329,7 +333,7 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
   }
 
   /// Loads the page, again when what it shows or how it is guarded changes.
-  void _open() {
+  void _open({bool tellRetained = false}) {
     if (_gone || _waiting) return;
     final theme = Theme.of(context);
     final (noScripts, offline, lowPower) = ref.read(
@@ -349,6 +353,13 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
     final key = (widget.html, noScripts, offline, lowPower, _libraries.length, _storyKey);
     if (key == _loaded) {
       _pushColors();
+      if (tellRetained) {
+        if (_live) {
+          _tell();
+        } else {
+          _untold = true;
+        }
+      }
       return;
     }
     // Islands that come at once (a chat opened) load one after another.
@@ -360,6 +371,7 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
     _shown = null;
     _loaded = key;
     final generation = ++_generation;
+    _initialWords = tavernIslandInitialWords(_story);
     final document = tavernIslandDocument(
       widget.html,
       text: text,
@@ -469,7 +481,9 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
     final story = _story;
     final controller = _controller;
     if (story == null || controller == null) return;
-    unawaited(controller.runJavaScript(tavernIslandStoryUpdateJs(_generation, story)).catchError((_) {}));
+    unawaited(
+      controller.runJavaScript(tavernIslandStoryUpdateJs(_generation, story, _initialWords)).catchError((_) {}),
+    );
   }
 
   /// The page itself stays put; a link opens outside the app.
@@ -527,7 +541,15 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
     _storyFrom = from;
     // What else moves without loading the page again.
     const told = ['data', 'display', 'latest', 'chat', 'last', 'global', 'character', 'floors'];
-    final own = read == null ? null : jsonEncode([at!.message.nodeId, {...read}..removeWhere((k, _) => told.contains(k))]);
+    final own = read == null
+        ? null
+        : (
+            text: read['message'] as String,
+            metadata: jsonEncode([
+              at!.message.nodeId,
+              {...read}..removeWhere((k, _) => k == 'message' || told.contains(k)),
+            ]),
+          );
     final moved = read != null && _loaded?.$6 == own;
     // Kept for whenever it loads again (a theme change), though not a reason to.
     _story = read;
@@ -536,12 +558,16 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
       if (moved) _live ? _tell() : _untold = true;
       return missing;
     }
+    // A read error can hide the surface while the same document remains installed.
+    final retained = _waiting && !waiting && read != null ? _loaded : null;
     _storyKey = own;
     _waiting = waiting;
     _libraries = libs;
     // Built since: the page loads, and the view it is in is drawn.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) setState(_open);
+      if (mounted) {
+        setState(() => _open(tellRetained: retained != null && retained == _loaded && identical(read, _story)));
+      }
     });
     return missing;
   }
