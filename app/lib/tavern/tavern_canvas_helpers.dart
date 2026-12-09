@@ -358,7 +358,7 @@ const _js = r'''
     var s=b===undefined?buttonScript():buttonScript(a);return setButtons(s,asButtons(b===undefined?a:b));
   });}
   function appendInexistentScriptButtons(a,b){return attempt(function(){
-    var s=b===undefined?buttonScript():buttonScript(a),now=buttons[s.key].slice(),have={};
+    var s=b===undefined?buttonScript():buttonScript(a),now=buttons[s.key].slice(),have=Object.create(null);
     now.forEach(function(x){have[x.name]=true;});
     asButtons(b===undefined?a:b).forEach(function(x){if(!have[x.name]){have[x.name]=true;now.push(x);}});
     return setButtons(s,now);
