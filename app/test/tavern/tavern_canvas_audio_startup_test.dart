@@ -311,6 +311,63 @@ void main() {
     await tester.pumpAndSettle();
     expect(draws, hasLength(2));
   });
+  for (final ackDuringRestore in [false, true]) {
+    testWidgets(
+      'a repeated ready retains its draw and reading position (old ACK during restore: $ackDuringRestore)',
+      (tester) async {
+        final (first, _, _, web) = await _open(tester);
+        final native = IslandPlatform.instance as FakeIslandPlatform;
+        void ready(_Page page, int number) {
+          page.post('DshTavern', jsonEncode({'page': number, 'type': 'ready'}));
+        }
+
+        first.results = (_) => true;
+        ready(first, 1);
+        await tester.pumpAndSettle();
+        first.post('DshTavern', '{"page":1,"type":"reading","node":"first","top":34}');
+        native.gone(webViewId: first.webViewIdentifier);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 110));
+        await tester.pumpAndSettle();
+
+        final page = web.controllers.last as _Page;
+        expect(page, isNot(same(first)));
+        final oldDraw = Completer<Object>();
+        final draws = <String>[];
+        page.results = (command) {
+          if (!command.contains('dsh.render(')) return true;
+          draws.add(command);
+          return draws.length == 1 ? oldDraw.future : true;
+        };
+        ready(page, 2);
+        await tester.pumpAndSettle();
+        expect(draws, hasLength(1));
+        expect(draws.single, contains('"top":34'));
+
+        final restore = page.holdAudio = Completer<void>();
+        ready(page, 2);
+        await tester.pumpAndSettle();
+        expect(draws, hasLength(1));
+        if (ackDuringRestore) {
+          oldDraw.complete(true);
+          await tester.pump();
+        }
+        restore.complete();
+        await tester.pumpAndSettle();
+        final beforeOldAck = [...draws];
+        if (!ackDuringRestore) {
+          oldDraw.complete(true);
+          await tester.pumpAndSettle();
+        }
+        expect(beforeOldAck, hasLength(2));
+        expect(beforeOldAck.last, contains('dsh.render(['));
+        expect(beforeOldAck.last, contains('"top":34'));
+        expect(beforeOldAck.last, contains('"first"'));
+        expect(draws, beforeOldAck);
+      },
+    );
+  }
+
   for (final failures in [1, 2]) {
     testWidgets('a saved player survives failed startup delivery ($failures)', (tester) async {
       final (controller, _, _, _) = await _open(tester);
