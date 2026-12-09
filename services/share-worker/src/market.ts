@@ -315,7 +315,8 @@ export async function market(request: Request, env: Env, ctx: Ctx): Promise<Resp
         'Access-Control-Allow-Origin': '*',
       },
     });
-  const p = (JSON.parse(result.value.sidecar) as Sidecar).plugins[name!];
+  const plugins = (JSON.parse(result.value.sidecar) as Sidecar).plugins;
+  const p = Object.hasOwn(plugins, name!) ? plugins[name!] : undefined;
   if (!p)
     return html(
       404,
