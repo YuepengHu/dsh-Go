@@ -48,6 +48,7 @@ class SocialStore {
         seen INTEGER NOT NULL, kept INTEGER NOT NULL
       );
       CREATE INDEX IF NOT EXISTS postcards_at ON postcards(at DESC);
+      CREATE INDEX IF NOT EXISTS postcards_recent ON postcards(kept) WHERE kept=0;
       -- Receipts survive trimming a postcard, disconnection and re-pairing.
       CREATE TABLE IF NOT EXISTS receipts (
         id TEXT PRIMARY KEY, peer TEXT NOT NULL, sent_at INTEGER
