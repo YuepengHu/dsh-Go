@@ -250,9 +250,7 @@ class _TavernHtmlIslandState extends ConsumerState<TavernHtmlIsland> {
     final story = _story;
     final controller = _controller;
     if (story == null || controller == null) return;
-    unawaited(
-      controller.runJavaScript('window.dshStoryUpdate&&dshStoryUpdate(${jsonEncode(story)});').catchError((_) {}),
-    );
+    unawaited(controller.runJavaScript(tavernIslandStoryUpdateJs(story)).catchError((_) {}));
   }
 
   /// The page itself stays put; a link opens outside the app.
