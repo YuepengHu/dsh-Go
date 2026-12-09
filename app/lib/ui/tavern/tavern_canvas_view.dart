@@ -670,7 +670,7 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
     if (!_ready || controller == null || _rendering) return;
     final entries = widget.entries;
     final previous = _rendered;
-    final json = tavernCanvasUpdate(previous, entries);
+    final json = tavernCanvasUpdateJs(previous, entries);
     if (json == null) return;
     final document = _document;
     bool current() => mounted && document == _document && identical(controller, _controller);

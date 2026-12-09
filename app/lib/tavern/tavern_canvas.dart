@@ -106,8 +106,24 @@ bool tavernCanvasAcknowledged(Object result) => result == true || result == 'tru
 
 /// Subsequent draws carry the positions that changed. A relocated entry can
 /// refer to its previous position even when its floor number also changed.
-String? tavernCanvasUpdate(List<TavernCanvasEntry>? previous, List<TavernCanvasEntry> entries) {
+String? tavernCanvasUpdate(List<TavernCanvasEntry>? previous, List<TavernCanvasEntry> entries) =>
+    _canvasUpdate(previous, entries, shareHtml: false);
+
+/// A render argument that restores repeated HTML before calling the page's
+/// existing receiver. [tavernCanvasUpdate] continues to return plain JSON.
+String? tavernCanvasUpdateJs(List<TavernCanvasEntry>? previous, List<TavernCanvasEntry> entries) =>
+    _canvasUpdate(previous, entries, shareHtml: true);
+
+String? _canvasUpdate(List<TavernCanvasEntry>? previous, List<TavernCanvasEntry> entries, {required bool shareHtml}) {
   if (previous == null) return tavernCanvasJson(entries);
+  const restore =
+      '(function(p){var a=p.changes;for(var i=0;i<a.length;i++){var c=a[i];'
+      'if(c.length===2){var r=c[1];if(typeof r.html==="number")r.html=a[r.html][1].html}}return p})(';
+  // There is at most one change per destination. One reused string pays
+  // for the wrapper and any possible source change index.
+  late final minimum = restore.length + 1 + entries.length.toString().length;
+  Map<int, ({String html, int index})>? byLength;
+  var shared = false;
   Map<String, int>? positions;
   final changes = <List<Object>>[];
   for (var i = 0; i < entries.length; i++) {
@@ -121,13 +137,25 @@ String? tavernCanvasUpdate(List<TavernCanvasEntry>? previous, List<TavernCanvasE
     }
     final old = from == null ? null : previous[from];
     if (old == null || old.html != e.html || old.name != e.name || old.isUser != e.isUser || old.isSystem != e.isSystem) {
-      changes.add([i, e.toJson()]);
+      final row = e.toJson();
+      if (shareHtml && e.html.length >= minimum) {
+        final candidates = byLength ??= {};
+        final earlier = candidates[e.html.length];
+        if (earlier != null && earlier.html == e.html) {
+          row['html'] = earlier.index;
+          shared = true;
+        } else {
+          candidates[e.html.length] = (html: e.html, index: changes.length);
+        }
+      }
+      changes.add([i, row]);
     } else if (from != i || old.mesid != e.mesid) {
       changes.add([i, from!, e.mesid]);
     }
   }
   if (changes.isEmpty && previous.length == entries.length) return null;
-  return jsonEncode({'length': entries.length, 'changes': changes});
+  final json = jsonEncode({'length': entries.length, 'changes': changes});
+  return shared ? '$restore$json)' : json;
 }
 
 /// Delivers only into the document that accepted this request. The platform
