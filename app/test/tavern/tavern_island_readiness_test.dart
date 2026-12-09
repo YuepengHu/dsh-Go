@@ -509,6 +509,41 @@ void main() {
     }
   });
 
+  testWidgets('printed handler examples show without loading helpers until a real control is present', (tester) async {
+    const example = '<code>&lt;button onclick="Mvu.getMvuData()"&gt;查看&lt;/button&gt;</code>';
+    const control = '<button onclick="this.textContent=Mvu.getCurrentMvuData().stat_data.count">查看</button>';
+    for (final (source, needsHelpers) in [
+      ('<div>$example</div>', false),
+      ('<div><pre>$example</pre></div>', false),
+      ('<div>$example$control</div>', true),
+    ]) {
+      var storyReads = 0;
+      try {
+        final html = tavernParts(source).whereType<TavernIslandPart>().single.html;
+        await _mount(
+          tester,
+          () {
+            storyReads++;
+            return Stream.value(_story(current: true));
+          },
+          html: html,
+        );
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.pumpAndSettle();
+        expect(storyReads, needsHelpers ? 1 : 0);
+        final container = ProviderScope.containerOf(tester.element(find.byType(TavernHtmlIsland)), listen: false);
+        expect(container.exists(tavernLibrariesProvider((zod: true, yaml: true))), needsHelpers);
+        expect(container.exists(tavernLibrariesProvider((zod: false, yaml: false))), isFalse);
+        final document = platform.controllers.last.documents.single;
+        expect(document, contains(html));
+        expect(document.contains('<body><div id="dsh-island">'), !needsHelpers);
+        expect(document.contains('var dshStory='), needsHelpers);
+      } finally {
+        await _unmount(tester, []);
+      }
+    }
+  });
+
   testWidgets('ordinary HTML and the no-scripts choice do not wait for a story', (tester) async {
     for (final noScripts in [false, true]) {
       try {
