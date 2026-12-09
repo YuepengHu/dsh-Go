@@ -76,13 +76,14 @@ class TavernScriptWire {
       case 'snapshot':
         // What a page keeps for its synchronous getters (P2 §4.3): the
         // path's messages and the variables the context sees, as of lastSeq.
+        final includeRawData = !p.boolOr('canvasMessages', false);
         final s = await bridge.snapshot(p.string('contextId'));
         return {
           'context': _context(s.context),
           'engineEpoch': s.engineEpoch,
           'lastSeq': s.lastSeq,
           'pathRevision': s.pathRevision,
-          'messages': [for (final m in s.messages) tavernScriptMessageJson(m)],
+          'messages': [for (final m in s.messages) tavernScriptMessageJson(m, includeRawData: includeRawData)],
           'variables': [for (final v in s.variableSnapshots) tavernScriptVariablesJson(v)],
           'presetId': s.presetId,
           'personaId': s.personaId,
@@ -796,7 +797,7 @@ Map<String, Object?> tavernScriptVariablesJson(TavernVariableSnapshot s) => {
 Map<String, Object?>? _issue(TavernScriptShapeIssue? i) =>
     i == null ? null : {'fieldPath': i.fieldPath, 'actualKind': i.actualKind, 'message': i.message};
 
-Map<String, Object?> tavernScriptMessageJson(TavernScriptMessage m) => {
+Map<String, Object?> tavernScriptMessageJson(TavernScriptMessage m, {bool includeRawData = true}) => {
   'messageId': m.messageId,
   'ref': tavernScriptRefJson(m.ref),
   'name': m.name,
@@ -807,7 +808,7 @@ Map<String, Object?> tavernScriptMessageJson(TavernScriptMessage m) => {
   'speakerCharacterId': m.speakerCharacterId,
   'hasData': m.hasData,
   'data': m.data,
-  'rawData': m.rawData,
+  if (includeRawData) 'rawData': m.rawData,
   'dataIssue': _issue(m.dataIssue),
   'extra': m.extra,
   'swipeId': m.swipeId,
@@ -819,7 +820,7 @@ Map<String, Object?> tavernScriptMessageJson(TavernScriptMessage m) => {
         'text': s.text,
         'hasData': s.hasData,
         'data': s.data,
-        'rawData': s.rawData,
+        if (includeRawData) 'rawData': s.rawData,
         'dataIssue': _issue(s.dataIssue),
         'info': s.info,
       },

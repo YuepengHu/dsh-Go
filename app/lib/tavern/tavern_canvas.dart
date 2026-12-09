@@ -952,7 +952,7 @@ $tavernPrepareFontStylesJs
   }
   dsh.scripts={
     ready:function(){
-      if(!loading)loading=call('snapshot').then(function(s){
+      if(!loading)loading=call('snapshot',{canvasMessages:true}).then(function(s){
         var previous=msgs;msgs=s.messages||[];
         for(var k in vars){
           var latest=k==='message';
