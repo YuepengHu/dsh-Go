@@ -409,6 +409,7 @@ html,body{margin:0;padding:0;background:transparent;}
 body{color:var(--dsh-text);font:var(--mainFontSize)/$lineHeight system-ui,-apple-system,"Noto Sans CJK SC",sans-serif;overflow-wrap:anywhere;}
 #chat{display:flex;flex-direction:column;gap:14px;padding:12px 16px 24px;}
 .mes{display:flex;flex-direction:column;contain-intrinsic-size:auto 160px;}
+.mes.dsh-jump{outline:2px solid var(--dsh-accent);outline-offset:-2px;}
 .mes.dsh-off{content-visibility:auto;}
 .mes.dsh-off *{animation-play-state:paused!important;}
 .mes[data-streaming]{contain:content;}
@@ -704,8 +705,66 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
     p.then(gone,gone);
     return p;
   }
+  var jumpNode=null,jumpRequest=0,jumpDelivery=0,jumpCount=0,jumpIndex=0,jumpMark=null,jumpY=null,jumpTimer=null;
+  function stopJumpFollow(){
+    if(jumpY!==null&&window.removeEventListener)window.removeEventListener('scroll',jumpScrolled);
+    jumpY=null;
+  }
+  function jumpScrolled(){
+    if(jumpY===null||window.scrollY===jumpY)return;
+    var end=Math.max(0,document.body.scrollHeight-window.innerHeight);
+    if(window.scrollY===Math.min(jumpY,end))jumpY=window.scrollY;
+    else stopJumpFollow();
+  }
+  function clearJumpMark(){
+    stopJumpFollow();
+    if(jumpMark)jumpMark.classList.remove('dsh-jump');
+    jumpMark=null;
+    clearTimeout(jumpTimer);jumpTimer=null;
+    if(window.removeEventListener)window.removeEventListener('pagehide',clearJumpMark);
+  }
+  function placeJump(row){
+    stopReadingWait();
+    if(row.classList.contains('dsh-off'))sight.reveal(row);
+    var rect=row.getBoundingClientRect();
+    var top=Math.max(headerInset,(window.innerHeight+headerInset-rect.height)/2);
+    var shift=rect.top-top;
+    if(Math.abs(shift)>=0.5)window.scrollTo({top:window.scrollY+shift,behavior:'instant'});
+    if(jumpY===null&&window.addEventListener)window.addEventListener('scroll',jumpScrolled,{passive:true});
+    jumpY=window.scrollY;reportReading();
+  }
+  function showRequestedMessage(keep){
+    if(jumpNode===null){
+      if(!jumpMark)return;
+      if(jumpMark.parentNode!==chat){
+        var id=jumpMark.dataset.node;
+        jumpMark.classList.remove('dsh-jump');
+        jumpMark=Array.prototype.find.call(chat.children,function(row){return row.dataset.node===id;});
+        if(!jumpMark){clearJumpMark();return;}
+        jumpMark.classList.add('dsh-jump');
+      }
+      if(keep)placeJump(jumpMark);
+      return;
+    }
+    var row=chat.children[jumpIndex];
+    if(lastList.length!==jumpCount||!row||row.dataset.node!==jumpNode)return;
+    clearJumpMark();
+    jumpMark=row;row.classList.add('dsh-jump');
+    placeJump(row);
+    if(window.addEventListener)window.addEventListener('pagehide',clearJumpMark);
+    jumpTimer=setTimeout(clearJumpMark,1600);
+    var node=jumpNode;jumpNode=null;
+    post({type:'jumped',node:node,request:jumpRequest,delivery:jumpDelivery});
+  }
   window.dsh={
     page:$page,
+    showMessage:function(node,request,page,count,index,delivery){
+      if(page!==$page||delivery<=jumpDelivery)return;
+      jumpDelivery=delivery;jumpRequest=request;jumpNode=node;jumpCount=count;jumpIndex=index;
+      if(node===null){clearJumpMark();return;}
+      stopReadingWait();
+      showRequestedMessage(false);
+    },
     call:function(method,params){return track(call(method,params));},
     answer:function(r){
       var c=r&&calls[r.id];if(!c)return;delete calls[r.id];
@@ -726,6 +785,9 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
       if(complete)older.disabled=false;
     },
     render:function(list,resume){
+      // Only an explicit search owns this short follow; ordinary reading keeps its anchor.
+      jumpScrolled();
+      var keepJump=jumpMark&&jumpY!==null;
       if(!Array.isArray(list)){
         var patch=list;list=lastList.slice(0,patch.length);
         patch.changes.forEach(function(change){
@@ -789,6 +851,7 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
         if(resume)post({type:'reading',node:null,top:0});
         if(anchor&&!resume)restoreReading(anchor,list);else if(stay)toBottom();
       }
+      showRequestedMessage(keepJump);
     },
     stream:function(name,html){
       if(html===null){clearStream();return;}

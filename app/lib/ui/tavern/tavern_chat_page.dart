@@ -654,25 +654,43 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
 
   /// The message being gone to (a search hit), marked a moment once there.
   String? _jumpTarget;
+  int _jumpRequest = 0;
   final _jumpKey = GlobalKey();
 
   /// Goes to [nodeId] in the story, already on the current path: loads back
   /// a page at a time until it is in the transcript, then scrolls back until
   /// it is built and brings it to the middle. Gives up quietly after a while.
   Future<void> _jumpTo(String nodeId) async {
+    final request = ++_jumpRequest;
+    _calls?.messageToShow.value = null;
+    bool current() => mounted && request == _jumpRequest;
     ref.read(tavernJumpProvider(widget.chatId).notifier).done();
+    if (_jumpTarget != null) setState(() => _jumpTarget = null);
     bool loaded() => _messages?.any((m) => m.nodeId == nodeId) ?? false;
     // Its branch was just switched to: read the path again, then page back.
     await _reload();
-    for (var i = 0; i < 40 && mounted && !loaded() && _hasOlder; i++) {
+    for (var i = 0; i < 40 && current() && !loaded() && _hasOlder; i++) {
       _window += _page;
       await _reload();
     }
-    if (!mounted || !loaded()) return;
+    if (!current() || !loaded()) return;
+    if (_canvasOn) {
+      await WidgetsBinding.instance.endOfFrame;
+      if (!current()) return;
+      if (_canvasOn) {
+        _canvasCalls.messageToShow.value = (node: nodeId, request: request);
+        return;
+      }
+    }
     setState(() => _jumpTarget = nodeId);
     for (var i = 0; i < 60; i++) {
       await WidgetsBinding.instance.endOfFrame;
-      if (!mounted) return;
+      if (!current()) return;
+      if (_canvasOn) {
+        setState(() => _jumpTarget = null);
+        _canvasCalls.messageToShow.value = (node: nodeId, request: request);
+        return;
+      }
       if (_jumpKey.currentContext case final row? when row.mounted) {
         await Scrollable.ensureVisible(row, alignment: 0.5, duration: const Duration(milliseconds: 280));
         break;
@@ -688,7 +706,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     }
     // The mark fades after a moment.
     await Future<void>.delayed(const Duration(milliseconds: 1600));
-    if (mounted && _jumpTarget == nodeId) setState(() => _jumpTarget = null);
+    if (current() && _jumpTarget == nodeId) setState(() => _jumpTarget = null);
   }
 
   /// Near the oldest loaded message: load another page before it.

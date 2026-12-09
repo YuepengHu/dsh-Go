@@ -144,6 +144,8 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
   int _document = 0;
   List<TavernCanvasEntry>? _rendered;
   bool _rendering = false;
+  int _jumpDelivery = 0;
+  ({int request, int count, int index})? _sentJump;
   Map<String, Object>? _reading, _resumeReading;
   Timer? _streamTimer;
   (String, String)? _streamSent;
@@ -157,6 +159,7 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
       _ => null,
     };
     widget.streaming.addListener(_onStream);
+    widget.calls?.messageToShow.addListener(_targetChanged);
     widget.calls?.deliver = _deliver;
     _audioLifecycle = TavernCanvasAudioLifecycle(_suspendAudio);
     if (widget.calls?.chatId case final chat?) {
@@ -216,6 +219,45 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
     );
   }
 
+  void _targetChanged() {
+    if (widget.calls?.messageToShow.value != null) {
+      _resumeReading = null;
+      _showRequestedMessage();
+      return;
+    }
+    if (_sentJump == null) return;
+    _sentJump = null;
+    final delivery = ++_jumpDelivery;
+    final controller = _controller;
+    if (_ready && controller != null) {
+      unawaited(controller.runJavaScript(
+        'window.dsh&&dsh.page===$_document&&dsh.showMessage(null,0,$_document,0,0,$delivery)',
+      ).catchError((_) {}));
+    }
+  }
+
+  void _showRequestedMessage() {
+    final target = widget.calls?.messageToShow.value;
+    final controller = _controller;
+    final entries = widget.entries;
+    // Only the latest acknowledged window can locate this physical node.
+    if (target == null || !_ready || controller == null || _rendering || !identical(_rendered, entries)) return;
+    final index = entries.indexWhere((entry) => entry.nodeId == target.node);
+    if (index < 0) return;
+    final sent = (request: target.request, count: entries.length, index: index);
+    if (sent == _sentJump) return;
+    _sentJump = sent;
+    final document = _document;
+    final delivery = ++_jumpDelivery;
+    final command = 'window.dsh&&dsh.page===$document&&dsh.showMessage(${jsonEncode(target.node)},${target.request},'
+        '$document,${sent.count},$index,$delivery)';
+    unawaited(controller.runJavaScript(command).catchError((_) {
+      if (mounted && document == _document && identical(controller, _controller) && delivery == _jumpDelivery) {
+        _sentJump = null;
+      }
+    }));
+  }
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -227,6 +269,9 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
     super.didUpdateWidget(old);
     if (old.calls?.chatId != widget.calls?.chatId) _reading = _resumeReading = null;
     if (!identical(old.calls, widget.calls)) {
+      old.calls?.messageToShow.removeListener(_targetChanged);
+      widget.calls?.messageToShow.addListener(_targetChanged);
+      _sentJump = null;
       if (old.calls?.deliver == _deliver) old.calls?.deliver = null;
       widget.calls?.deliver = _deliver;
     }
@@ -340,6 +385,7 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
     if (_controller != null) _resumeReading = null;
     _reading = null;
     _document++;
+    _sentJump = null;
     _ready = false;
     _rendering = false;
     _rendered = null;
@@ -455,6 +501,22 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
     switch (data['type']) {
       case 'ready':
         unawaited(_startPage());
+      case 'jumped':
+        final pending = widget.calls?.messageToShow;
+        if (!_ready || pending == null) return;
+        final target = pending.value, sent = _sentJump;
+        if (target == null || sent == null || target.request != sent.request ||
+            data['request'] != target.request || data['delivery'] != _jumpDelivery || data['node'] != target.node) {
+          return;
+        }
+        final entries = widget.entries;
+        _sentJump = null;
+        if (_rendering || !identical(_rendered, entries) ||
+            entries.length != sent.count || entries[sent.index].nodeId != target.node) {
+          _showRequestedMessage();
+        } else {
+          pending.value = null;
+        }
       case 'older':
         if (!_ready || _olderDocument == _document) return;
         if (widget.onOlder case final load?) {
@@ -560,6 +622,7 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
     }
     // A real reload can announce the same document again after startup.
     _starting = null;
+    _sentJump = null;
     _ready = true;
     _pushed = null;
     _pushColors();
@@ -671,7 +734,12 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
     final entries = widget.entries;
     final previous = _rendered;
     final json = tavernCanvasUpdate(previous, entries);
-    if (json == null) return;
+    if (json == null) {
+      // Equal content is still the acknowledged window, including a new list identity.
+      _rendered = entries;
+      _showRequestedMessage();
+      return;
+    }
     final document = _document;
     bool current() => mounted && document == _document && identical(controller, _controller);
     _rendering = true;
@@ -695,6 +763,7 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
         if (!identical(entries, widget.entries) || (previous != null && _rendered == null)) {
           unawaited(_render());
         }
+        _showRequestedMessage();
         if (widget.streaming.value != null) _onStream();
       }
     }
@@ -759,7 +828,9 @@ class _TavernCanvasViewState extends ConsumerState<_ChatCanvas> {
 
   @override
   void dispose() {
+    widget.calls?.messageToShow.removeListener(_targetChanged);
     if (widget.calls?.deliver == _deliver) {
+      widget.calls?.messageToShow.value = null;
       widget.calls?.deliver = null;
       _pageGone();
     }
