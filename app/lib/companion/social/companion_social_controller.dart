@@ -75,7 +75,18 @@ class RealCompanionSocialController extends CompanionSocialController {
     // Start measuring elapsed time before the room's first pulse subscription.
     ref.read(socialPulseCadenceProvider);
     syncWhenRoomReopens(ref, _backgroundSync);
-    final listener = AppLifecycleListener(onResume: _backgroundSync);
+    final listener = AppLifecycleListener(
+      onResume: () {
+        // Historical local dates can change even when today's bounds agree.
+        _day = null;
+        unawaited(
+          _local(() async {
+            _render();
+            _backgroundSync();
+          }).catchError((Object _) {}),
+        );
+      },
+    );
     ref.onDispose(listener.dispose);
     ref.onDispose(_cancelVisit);
     ref.listen(socialRosterChangeProvider, (_, _) {
