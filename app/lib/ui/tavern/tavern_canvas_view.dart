@@ -146,7 +146,7 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
   Future<bool> _deliver(Map<String, Object?> delivery) async {
     final controller = _controller;
     if (!mounted || !_ready || controller == null) return false;
-    await controller.runJavaScript('window.dsh&&dsh.scripts.deliver(${jsonEncode(delivery)})');
+    await controller.runJavaScript('window.dsh&&dsh.scripts.deliver(${tavernCanvasScriptValue(delivery)})');
     return true;
   }
 
@@ -471,7 +471,7 @@ class _TavernCanvasViewState extends ConsumerState<TavernCanvasView> {
           }
         : await calls.handle(request);
     if (!mounted || controller == null || !identical(controller, _controller) || document != _document) return;
-    await controller.runJavaScript('window.dsh&&dsh.answer(${jsonEncode(reply)})').catchError((_) {});
+    await controller.runJavaScript('window.dsh&&dsh.answer(${tavernCanvasScriptValue(reply)})').catchError((_) {});
   }
 
   /// The user's personas and this chat's, for the card scripts that ask

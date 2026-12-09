@@ -92,6 +92,9 @@ final class TavernCanvasLabels {
 /// `</script`, `<!--` or `<script` in a card's text can end or derail it.
 String _inScript(Object? value) => jsonEncode(value).replaceAll('<', r'\u003c');
 
+/// A JSON value passed to the canvas's reply and cache consumers.
+String tavernCanvasScriptValue(Object? value) => jsonEncode(value);
+
 /// [entries] as our script's render() takes them.
 
 String tavernCanvasJson(List<TavernCanvasEntry> entries) => jsonEncode([for (final e in entries) e.toJson()]);
