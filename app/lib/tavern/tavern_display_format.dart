@@ -83,21 +83,43 @@ const tavernDisplayFormatJs = r'''
   var placements={user_input:1,ai_output:2,slash_command:3,world_info:5,reasoning:6};
   var regexPlans=new WeakMap();
   function regexFrom(s){
+    if(s==='')return null;
     var m=/^\/([\s\S]+)\/([dgimsuvy]*)$/.exec(String(s));
+    if(!m&&/[\r\n\u2028\u2029]/.test(s)){
+      var literal=/(\/?)(.+)\1([a-z]*)/i.exec(String(s));
+      if(!literal)return null;
+      if(literal[1]==='')s=literal[2];
+      else if(!literal[3]||/^(?!.*?(.).*?\1)[gmixXsuUAJ]+$/.test(literal[3])){
+        if(/[xXUAJ]/.test(literal[3]))return null;
+        m=[null,literal[2],literal[3]];
+      }
+    }
     try{return m?new RegExp(m[1],m[2]):new RegExp(String(s));}catch(e){return null;}
   }
-  function trimmed(s,trims){
-    [].concat(trims||[]).forEach(function(t){if(t)s=s.split(substitudeMacros(t)).join('');});
-    return s;
+  var invalidDisplayTrim={};
+  function trimmed(value,trims,display){
+    // A numbered reference can select the replace callback's numeric offset.
+    var offset=display&&typeof value==='number';
+    var text=String(value);
+    [].concat(trims||[]).forEach(function(t){
+      var trim=t||offset?substitudeMacros(t):'';
+      if(offset)throw invalidDisplayTrim;
+      if(t)text=text.split(trim).join('');
+    });
+    return text;
   }
   function formatAsTavernRegexedString(text,source,destination,o){
     var place=placements[source],depth=o&&typeof o.depth==='number'?o.depth:null,out=String(text);
     if(!place)throw new TypeError('source is one of '+Object.keys(placements).join(', '));
     if(destination!=='display'&&destination!=='prompt')throw new TypeError('destination is display or prompt');
+    if(!out)return out;
     displayRules().forEach(function(rule){
       var x=rule.raw||{},pl=[].concat(x.placement||[]),legacy=pl.indexOf(0)>=0;
-      if(!rule.effective||(!legacy&&pl.indexOf(place)<0))return;
+      if(!out||!rule.effective||(!legacy&&pl.indexOf(place)<0))return;
       if(!legacy&&(destination==='display'?!x.markdownOnly:!x.promptOnly))return;
+      // Sparse island rules carry the raw fields without the engine's diagnostics.
+      if(destination==='display'&&x.trimStrings!=null&&(!Array.isArray(x.trimStrings)||
+        x.trimStrings.some(function(t){return typeof t!=='string';})))return;
       if(depth!==null&&((typeof x.minDepth==='number'&&x.minDepth>=-1&&depth<x.minDepth)||
         (typeof x.maxDepth==='number'&&x.maxDepth>=0&&depth>x.maxDepth)))return;
       var pattern=x.substituteRegex?substitudeMacros(x.findRegex||''):x.findRegex||'';
@@ -107,7 +129,7 @@ const tavernDisplayFormatJs = r'''
       if(!plan.find)return;
       // Sticky matches keep lastIndex, even without the global flag.
       plan.find.lastIndex=0;
-      out=out.replace(plan.find,function(){
+      function replaceMatch(){
         if(plan.template===undefined||plan.source!==x.replaceString){
           plan.source=x.replaceString;
           plan.template=String(x.replaceString||'').replace(/\{\{match\}\}/gi,'$0');
@@ -118,9 +140,11 @@ const tavernDisplayFormatJs = r'''
         var args=[].slice.call(arguments),groups=typeof args[args.length-1]==='object'?args[args.length-1]:{};
         return substitudeMacros(plan.template.replace(/\$(\d+)|\$<([^>]+)>/g,function(all,n,name){
           var m=n!==undefined?args[+n]:(groups||{})[name];
-          return m?trimmed(String(m),x.trimStrings):'';
+          return m?trimmed(m,x.trimStrings,destination==='display'):'';
         }));
-      });
+      }
+      try{out=out.replace(plan.find,replaceMatch);}
+      catch(error){if(error!==invalidDisplayTrim)throw error;}
     });
     return out;
   }
