@@ -351,6 +351,69 @@ void main() {
     return invite;
   }
 
+  test('keeping a postcard during inbox fetch preserves it when the next postcard arrives', () async {
+    await pair();
+    final store = await host.container.read(socialStoreProvider.future);
+    for (var i = 0; i < SocialStore.recentPostcards; i++) {
+      expect(
+        store.receivePostcard(
+          VisitPostcard(
+            id: 'history-$i',
+            kind: PostcardKind.received,
+            guest: guest.state.card!,
+            host: host.state.card!,
+            at: worker.now.subtract(Duration(minutes: SocialStore.recentPostcards - i)),
+            report: 'Earlier visit $i',
+            guestGift: '茶',
+            hostGift: '贝壳',
+          ),
+        ),
+        isTrue,
+      );
+    }
+    await host.actions.sync();
+    expect(host.state.postcards.where((p) => !p.kept), hasLength(SocialStore.recentPostcards));
+    final oldest = host.state.postcards.last;
+    expect(oldest.report, 'Earlier visit 0');
+
+    final inbox = '/api/fish/v1/${host.id}/mail';
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    worker.beforeRequest = (request) async {
+      if (request.method == 'GET' && request.url.path == inbox && !entered.isCompleted) {
+        entered.complete();
+        await release.future;
+      }
+    };
+    final sync = host.actions.sync();
+    await entered.future;
+    final keep = host.actions.keepPostcard(oldest.id);
+    try {
+      await guest.actions.sendVisit(host.id, gift: VisitGift.tea);
+      await guest.waitStarted.future;
+      guest.finishWait.complete();
+      await guest.until((s) => s.homecoming != null);
+      await guest.actions.sync();
+      expect(worker.mail[host.id], hasLength(1));
+    } finally {
+      release.complete();
+      worker.beforeRequest = null;
+      await Future.wait([sync, keep]);
+    }
+
+    void checkJournal() {
+      final cards = host.state.postcards;
+      expect(cards.first.report, '客人带来了茶。');
+      expect(cards.where((p) => p.kept).map((p) => p.id), [oldest.id]);
+      expect(cards.where((p) => !p.kept), hasLength(SocialStore.recentPostcards));
+    }
+
+    checkJournal();
+    host.restart();
+    await host.actions.sync();
+    checkJournal();
+  });
+
   test('creating or accepting an invitation requires a published local card', () async {
     final newcomer = _Phone(worker, '新邻居');
     addTearDown(newcomer.dispose);
