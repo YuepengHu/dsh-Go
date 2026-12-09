@@ -1,17 +1,32 @@
+import 'dart:typed_data';
+
 import 'package:dsh_app/companion/companion_roster.dart';
 import 'package:dsh_app/companion/companion_state.dart';
 import 'package:dsh_app/companion/social/companion_social_roster.dart';
+import 'package:dsh_app/companion/social/social_store.dart';
+import 'package:dsh_app/companion/social/social_types.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+import 'package:sqlite3/sqlite3.dart';
 
 /// Reject a single write without changing the platform's stored values.
 class _Disk extends InMemorySharedPreferencesStore {
   _Disk() : super.empty();
 
   String? failNext;
+  bool failNextRead = false;
+
+  @override
+  Future<Map<String, Object>> getAll() async {
+    if (failNextRead) {
+      failNextRead = false;
+      throw StateError('storage unavailable');
+    }
+    return super.getAll();
+  }
 
   bool _failed(String operation) {
     if (failNext != operation) return false;
@@ -62,6 +77,53 @@ void main() {
   tearDown(() {
     SharedPreferences.resetStatic();
     SharedPreferencesStorePlatform.instance = previous;
+  });
+
+  testWidgets('a rejected handoff marker keeps the current card and pending request', (tester) async {
+    final ref = await _restart(tester);
+    await companionAdoptIdentity(ref, 'A');
+    final owner = await currentSocialRosterOwner();
+    final store = SocialStore(sqlite3.openInMemory());
+    addTearDown(store.close);
+    store.reconcileRoster(owner);
+    const card = SocialCard(fishId: 'me', fishName: '阿蓝', ownerAlias: '');
+    const peer = SocialCard(fishId: 'peer', fishName: '阿白', ownerAlias: '');
+    const wire = {'updatedAtMs': 1};
+    final now = DateTime(2026, 12, 9);
+    store.savePublished(card, wire);
+    store.hostingApplied(store.pendingHosting!);
+    store.stagePair(peer, wire, now, Uint8List.fromList([1]), token: 'code');
+
+    disk.failNext = 'set flutter.companion_identity_handoff_v1';
+    expect(await companionAdoptIdentity(ref, 'B'), isFalse);
+    store.reconcileRoster(await currentSocialRosterOwner());
+    final state = store.snapshot(now);
+    expect([state.card?.fishId, ...state.pendingPairs.map((p) => p.card.fishId)], ['me', 'peer']);
+    expect(store.pendingHosting, isNull);
+    expect(await currentSocialRosterOwner(), owner);
+  });
+
+  testWidgets('a rejected owner commit can be retried without restarting', (tester) async {
+    final ref = await _restart(tester);
+    await companionAdoptIdentity(ref, 'A');
+    disk.failNext = 'set $_owner';
+    expect(await companionAdoptIdentity(ref, 'B'), isFalse);
+    expect((await disk.getAll())[_owner], 'A');
+    disk.failNextRead = true;
+    await expectLater(currentSocialRosterOwner(), throwsStateError);
+    expect(await currentSocialRosterOwner(), isNull);
+    expect(await companionAdoptIdentity(ref, 'B'), isTrue);
+    expect((await disk.getAll())[_owner], 'B');
+  });
+
+  testWidgets('a rejected owner removal can be retried without restarting', (tester) async {
+    final ref = await _restart(tester);
+    await companionAdoptIdentity(ref, 'A');
+    disk.failNext = 'remove $_owner';
+    await companionForgetIdentity(ref, 'A');
+    expect((await disk.getAll())[_owner], 'A');
+    await companionForgetIdentity(ref, 'A');
+    expect((await disk.getAll())[_owner], isNull);
   });
 
   for (final operation in ['set $_name', 'remove $_name', 'set $_persona']) {
