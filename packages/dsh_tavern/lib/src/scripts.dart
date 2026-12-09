@@ -485,6 +485,12 @@ class TavernScriptSnapshot {
   final TavernScriptCapabilities capabilities;
   TavernJsonObject get resourceRefs => _scriptObject(_resourceRefs);
 
+  /// The captured card's display name, without copying its other resources.
+  String? get characterName => switch (_resourceRefs['characterData']) {
+    {'characterId': final String id, 'data': {'name': final String name}} when id == context.characterId => name,
+    _ => null,
+  };
+
   /// A deferred copy of one resource. Clients need not retain the full
   /// message path or clone unrelated resources to read it later.
   Object? Function() resourceReader(String key) {

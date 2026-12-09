@@ -526,7 +526,7 @@ class _IslandPageState extends ConsumerState<_IslandPage> {
     if (waiting == _waiting && identical(libs, _libraries) && from == _storyFrom) return missing;
     _storyFrom = from;
     // What else moves without loading the page again.
-    const told = ['data', 'display', 'latest', 'chat', 'last', 'global', 'character', 'floors'];
+    const told = ['data', 'display', 'latest', 'chat', 'last', 'global', 'character', 'floors', 'cardName'];
     final own = read == null ? null : jsonEncode([at!.message.nodeId, {...read}..removeWhere((k, _) => told.contains(k))]);
     final moved = read != null && _loaded?.$6 == own;
     // Kept for whenever it loads again (a theme change), though not a reason to.

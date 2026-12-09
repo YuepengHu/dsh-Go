@@ -499,7 +499,7 @@ const _storyJs = r'''
     }},
     chatId:{enumerable:true,get:function(){return d.chatId||undefined;}},
     name1:{enumerable:true,get:function(){return d.name1||undefined;}},
-    name2:{enumerable:true,get:function(){return d.name2||undefined;}},
+    name2:{enumerable:true,get:function(){return (d.cardName==null?d.name2:d.cardName)||undefined;}},
     characterId:{enumerable:true,get:function(){return d.characterId==null?undefined:d.characterId;}},
     chatMetadata:{enumerable:true,get:function(){return {variables:clone(d.chat)||{}};}}
   });
