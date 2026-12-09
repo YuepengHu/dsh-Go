@@ -296,7 +296,8 @@ export function validateTheme(bytes: Uint8Array, meta: SubmissionMeta): PackSumm
     need(validFontMagic(data), 'theme_font_invalid');
   }
   if (meta.previewSource === 'theme-preview') need(zip.files.has('preview.png'), 'preview_missing');
-  const previewBytes = meta.previewSource === 'theme-preview' ? zip.files.get('preview.png')!.size : 0;
+  const previewBytes = meta.previewSource === 'theme-preview' && (prefix !== '' || !images.has('preview.png'))
+    ? zip.files.get('preview.png')!.size : 0;
   return { validator: VALIDATOR_VERSION, files: zip.files.size, expandedBytes: raw.length + total + previewBytes };
 }
 export function validatePet(bytes: Uint8Array, meta: SubmissionMeta): PackSummary {
