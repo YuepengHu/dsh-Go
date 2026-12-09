@@ -21,7 +21,7 @@ import 'tavern_font_styles.dart';
 import 'tavern_card_scripts.dart' show tavernUsesMvu;
 import 'tavern_code_spans.dart';
 import 'tavern_front_bounds.dart';
-import 'tavern_islands.dart' show tavernFenceIsHtml, tavernHtmlBlocks, tavernPageColors;
+import 'tavern_islands.dart' show tavernFenceIsHtml, tavernFormatInlineText, tavernHtmlBlocks, tavernPageColors;
 import 'tavern_page_perf.dart';
 
 /// One message on the canvas.
@@ -146,8 +146,6 @@ Future<bool> tavernCanvasDeliver(
 String _escape(String text) =>
     text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 
-final _inlineMarkup = RegExp(r'''<(?:[^<>"']|"[^"]*"|'[^']*')*>''');
-
 /// What is said, as ST marks it: the quote marks kept, inside a <q>.
 final _said = RegExp('"[^"\\n]*"|\u201C[^\u201D\\n]*\u201D|\u00AB[^\u00BB\\n]*\u00BB|「[^」\\n]*」|『[^』\\n]*』|＂[^＂\\n]*＂');
 final _strong = RegExp(r'\*\*(?!\s)([^*\n]+?)(?<!\s)\*\*');
@@ -158,23 +156,13 @@ final _emUnderscore = RegExp(r'(?<![\w_])_(?![\s_])([^_\n]+?)(?<!\s)_(?![\w_])')
 /// attributes say) as written.
 String _inline(String text) {
   final out = StringBuffer();
-  void prose(String part) {
-    var at = 0;
-    for (final mark in _inlineMarkup.allMatches(part)) {
-      out.write(_words(part.substring(at, mark.start)));
-      out.write(mark[0]!);
-      at = mark.end;
-    }
-    out.write(_words(part.substring(at)));
-  }
-
   var at = 0;
   for (final span in tavernCodeSpans(text)) {
-    prose(text.substring(at, span.start));
+    out.write(tavernFormatInlineText(text.substring(at, span.start), _words));
     out.write('<code>${_escape(tavernCodeText(text, span))}</code>');
     at = span.end;
   }
-  prose(text.substring(at));
+  out.write(tavernFormatInlineText(text.substring(at), _words));
   return out.toString();
 }
 
@@ -182,7 +170,8 @@ String _words(String text) => text
     .replaceAllMapped(_strong, (m) => '<strong>${m[1]}</strong>')
     .replaceAllMapped(_em, (m) => '<em>${m[1]}</em>')
     .replaceAllMapped(_emUnderscore, (m) => '<em>${m[1]}</em>')
-    .replaceAllMapped(_said, (m) => '<q>${m[0]}</q>');
+    .replaceAllMapped(_said, (m) => '<q>${m[0]}</q>')
+    .replaceAll('\n', '<br>');
 
 final _blockTag = RegExp(
   r'^<(!doctype|html|head|body|link|meta|title|div|p|style|script|table|details|section|article|center|ul|ol|blockquote|pre|textarea|h[1-6]|hr|img|svg|iframe|form|figure|dsh-[a-z-]+)\b',
@@ -213,9 +202,9 @@ String tavernStoryHtml(String text, {bool streaming = false}) {
         out.add('<h$level>${_inline(h[2]!)}</h$level>');
       } else if (trimmed.split('\n').every((l) => l.trimLeft().startsWith('>'))) {
         final inner = [for (final l in trimmed.split('\n')) l.trimLeft().substring(1).trimLeft()].join('\n');
-        out.add('<blockquote><p>${_inline(inner).replaceAll('\n', '<br>')}</p></blockquote>');
+        out.add('<blockquote><p>${_inline(inner)}</p></blockquote>');
       } else {
-        out.add('<p>${_inline(trimmed).replaceAll('\n', '<br>')}</p>');
+        out.add('<p>${_inline(trimmed)}</p>');
       }
     }
   }

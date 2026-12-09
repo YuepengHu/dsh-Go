@@ -112,40 +112,126 @@ bool tavernFenceIsHtml(String info, String body) =>
 /// 酒馆助手's test for a front end (its isFrontend).
 bool tavernIsFrontend(String code) => code.contains('html>') || code.contains('<head>') || code.contains('<body');
 
-/// Elements whose text a blank line does not end: style and script (their
-/// CSS and code), pre and textarea (their text as written), and comments.
-final _rawBound = RegExp(
-  r'<(style|script|pre|textarea)\b[^>]*>|</(style|script|pre|textarea)\s*>|<!--|-->',
+// Blank lines separate prose. Consume complete tags so examples in quoted
+// attributes cannot start or end a preformatted block.
+final _blankLine = RegExp(r'\n[ \t]*\n');
+const _oneParagraphInTag = r'''(?:[^<>"'\n]|\n(?![ \t]*\n)|"[^"]*"|'[^']*')*''';
+final _blockToken = RegExp(
+  r'''(\n[ \t]*\n)|<!--|<(/?)([a-z][^ \t\n\f\r/'"<>]*)(?=[ \t\n\f\r/>])'''
+  '(?:$_oneParagraphInTag|' r'''((?:[^<>"']|"[^"]*"|'[^']*')*))>''',
   caseSensitive: false,
 );
+final _assignedAttribute = RegExp(
+  r'''^[ \t\n\f\r]+(?:[^ \t\n\f\r/'"=<>]+[ \t\n\f\r]+)*[^ \t\n\f\r/'"=<>]+[ \t\n\f\r]*=[ \t\n\f\r]*''',
+);
+final _quotedTail = RegExp(r'''(?:"[^"]*"|'[^']*')''' '$_oneParagraphInTag' r'$');
 
-/// [text]'s blocks, as blank lines part them; never inside a style, script,
-/// pre, textarea or comment, whose blank lines are its own.
+bool _inBlockProse(String text, int start) {
+  while (start > 0) {
+    final c = text.codeUnitAt(--start);
+    if (c == 32 || c == 9 || c == 13) continue;
+    return c != 10 && c != 62; // A line start or a preceding > can introduce markup.
+  }
+  return false;
+}
+
+bool _hasInlineAttribute(String attributes) {
+  final match = _assignedAttribute.matchAsPrefix(attributes);
+  if (match == null) return false;
+  // After a paragraph break 'x = 3' may still be an ordinary comparison.
+  return !_blankLine.hasMatch(match[0]!) || _quotedTail.matchAsPrefix(attributes, match.end) != null;
+}
+
+bool _followedByClose(String text, RegExpMatch token) {
+  final name = token[3]!.toLowerCase();
+  var depth = 1;
+  var marks = _blockToken.allMatches(text, token.end).iterator;
+  while (marks.moveNext()) {
+    final mark = marks.current;
+    // A new prose paragraph ends the lookahead, including another ambiguous
+    // tag that already crosses a blank outside its quotes.
+    if (mark[1] != null || mark[4] != null) return false;
+    if (mark[0] == '<!--') {
+      final end = text.indexOf('-->', mark.end);
+      if (end < 0) return false;
+      marks = _blockToken.allMatches(text, end + 3).iterator;
+      continue;
+    }
+    final child = mark[3]!.toLowerCase();
+    if (mark[2] == '/') {
+      if (child == name && --depth == 0) return true;
+    } else if (child == 'plaintext') {
+      return false;
+    } else if (_lookaheadTextEnd[child] case final raw?) {
+      final end = raw.allMatches(text, mark.end).firstOrNull;
+      if (end == null) return false;
+      marks = _blockToken.allMatches(text, end.end).iterator;
+    } else if (child == name) {
+      depth++;
+    }
+  }
+  return false;
+}
+
+final _blockTextEnd = {
+  for (final name in ['style', 'script', 'textarea']) name: RegExp('</$name\\s*>', caseSensitive: false),
+};
+
+// A later end tag can only establish markup when the HTML parser can see it.
+// Keep this distinct from the elements whose blank lines the story preserves.
+final _lookaheadTextEnd = {
+  ..._blockTextEnd,
+  for (final name in ['title', 'iframe', 'xmp', 'noembed', 'noframes', 'noscript'])
+    name: RegExp('</$name\\s*>', caseSensitive: false),
+};
+
+/// [text]'s blocks, keeping a preformatted element or comment intact.
 List<String> tavernHtmlBlocks(String text) {
+  if (!_blankLine.hasMatch(text)) return [text];
+  if (!text.contains('<')) return text.split(_blankLine);
   final blocks = <String>[];
-  String? open;
   var start = 0;
-  var at = 0;
-  for (final blank in RegExp(r'\n[ \t]*\n').allMatches(text)) {
-    final part = text.substring(at, blank.start);
-    for (final m in _rawBound.allMatches(part)) {
-      final tag = m[0]!;
-      if (open == null) {
-        if (tag == '<!--') {
-          open = '-->';
-        } else if (m[1] != null) {
-          open = m[1]!.toLowerCase();
+  var preDepth = 0;
+  var tokens = _blockToken.allMatches(text).iterator;
+  while (tokens.moveNext()) {
+    final token = tokens.current;
+    if (token[1] != null) {
+      if (preDepth == 0) {
+        blocks.add(text.substring(start, token.start));
+        start = token.end;
+      }
+    } else if (token[0] == '<!--') {
+      final end = text.indexOf('-->', token.end);
+      if (end < 0) break;
+      tokens = _blockToken.allMatches(text, end + 3).iterator;
+    } else {
+      // Only group four crosses a paragraph outside an attribute string.
+      // In ordinary prose, 'a<b ... >' alone is not evidence of a tag.
+      final across = token[4];
+      if (preDepth == 0 &&
+          across != null &&
+          token[2] != '/' &&
+          _inBlockProse(text, token.start) &&
+          !_hasInlineAttribute(across) &&
+          !_followedByClose(text, token)) {
+        tokens = _blockToken.allMatches(text, token.start + 1).iterator;
+        continue;
+      }
+      final name = token[3]!.toLowerCase();
+      final closing = token[2] == '/';
+      final endPattern = _blockTextEnd[name];
+      if (name == 'pre') {
+        if (!closing) {
+          preDepth++;
+        } else if (preDepth > 0) {
+          preDepth--;
         }
-      } else if (open == '-->' ? tag == '-->' : m[2]?.toLowerCase() == open) {
-        open = null;
+      } else if (!closing && endPattern != null) {
+        final end = endPattern.allMatches(text, token.end).firstOrNull;
+        if (end == null) break;
+        tokens = _blockToken.allMatches(text, end.end).iterator;
       }
     }
-    if (open == null) {
-      // A raw block keeps its original blank lines. Slice it once at the end.
-      blocks.add(start == at ? part : text.substring(start, blank.start));
-      start = blank.end;
-    }
-    at = blank.end;
   }
   blocks.add(text.substring(start));
   return blocks;
@@ -223,6 +309,21 @@ List<TavernPart> tavernParts(String text, {bool islands = true}) {
   return parts;
 }
 
+final _inlineTag = RegExp(r'''<!--[\s\S]*?(?:-->|$)|</?[A-Za-z](?:[^<>"']|"[^"]*"|'[^']*')*(?:>|"[^"]*$|'[^']*$)''');
+
+/// Format the text between inline HTML tags, leaving attributes and comments as written.
+String tavernFormatInlineText(String text, String Function(String) format) {
+  if (!text.contains('<')) return format(text);
+  final out = StringBuffer();
+  var at = 0;
+  for (final tag in _inlineTag.allMatches(text)) {
+    out.write(format(text.substring(at, tag.start)));
+    out.write(tag[0]!);
+    at = tag.end;
+  }
+  return (out..write(format(text.substring(at)))).toString();
+}
+
 /// Text with HTML in it, as a page: HTML blocks as they are, code blocks as
 /// code, each other paragraph a <p> with its line breaks and *actions* in
 /// italics.
@@ -234,12 +335,12 @@ String _htmlOf(String segment) {
     final result = StringBuffer();
     var at = 0;
     for (final span in tavernCodeSpans(text)) {
-      result.write(words(text.substring(at, span.start)));
+      result.write(tavernFormatInlineText(text.substring(at, span.start), words));
       final code = tavernCodeText(text, span).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
       result.write('<code>$code</code>');
       at = span.end;
     }
-    return (result..write(words(text.substring(at)))).toString();
+    return (result..write(tavernFormatInlineText(text.substring(at), words))).toString();
   }
 
   void blocks(String text) {
