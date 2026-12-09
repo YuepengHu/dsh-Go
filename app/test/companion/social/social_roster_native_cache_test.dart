@@ -19,6 +19,7 @@ const _initial = <String, Object>{
   'flutter.companion_name': '阿蓝',
   'flutter.companion_persona_v1': '{"custom":"散步","callMe":"屋主"}',
   'flutter.companion_identity_v1:B': '{"name":"阿白","custom":"唱歌"}',
+  'flutter.companion_identity_v1:C': '{"name":"阿橙","custom":"画画"}',
 };
 
 enum _Failure { reject, throwAfterMemory }
@@ -176,4 +177,107 @@ void main() {
     await companionForgetIdentity(ref, 'A');
     expect(storage.committed[_owner], isNull);
   });
+
+  for (final target in ['A', 'C']) {
+    testWidgets('repair a failed owner before choosing $target instead of the failed arrival', (tester) async {
+      final storage = _NativePreferences();
+      final ref = await _open(tester, storage);
+      storage.failures['set $_owner'] = [_Failure.reject];
+      expect(await companionAdoptIdentity(ref, 'B'), isFalse);
+      await companionMarkSeen(_now);
+      expect(storage.committed[_owner], 'B');
+
+      expect(await companionAdoptIdentity(ref, target), isTrue);
+      expect(storage.committed[_owner], target);
+      expect(storage.committed[_marker], '[11,"$target"]');
+      expect(ref.read(companionNameProvider), target == 'A' ? '阿蓝' : '阿橙');
+      expect(ref.read(companionPersonaProvider).custom, target == 'A' ? '散步' : '画画');
+      expect(await currentSocialRosterOwner(), '[11,"$target"]');
+    });
+  }
+
+  testWidgets('a rejected archive removal stops forgetting before changing the active settings', (tester) async {
+    final storage = _NativePreferences({..._initial, 'flutter.companion_identity_v1:A': '{"name":"阿蓝","custom":"散步"}'});
+    final ref = await _open(tester, storage);
+    storage.failures['remove flutter.companion_identity_v1:A'] = [_Failure.reject];
+    await companionForgetIdentity(ref, 'A');
+    expect(storage.committed[_owner], 'A');
+    expect(storage.committed[_marker], '[9,"A"]');
+    expect(ref.read(companionNameProvider), '阿蓝');
+    expect(ref.read(companionPersonaProvider).custom, '散步');
+    await companionForgetIdentity(ref, 'A');
+    expect(storage.committed[_owner], isNull);
+    expect(storage.committed['flutter.companion_identity_v1:A'], isNull);
+  });
+
+  testWidgets('a throwing archive write is restored before the next owner read', (tester) async {
+    const archived = '{"name":"旧名","custom":"旧设定"}';
+    final storage = _NativePreferences({..._initial, 'flutter.companion_identity_v1:A': archived});
+    final ref = await _open(tester, storage);
+    storage.failures['set flutter.companion_identity_v1:A'] = [_Failure.throwAfterMemory];
+    expect(await companionAdoptIdentity(ref, 'B'), isFalse);
+    await companionMarkSeen(_now);
+    expect(storage.committed['flutter.companion_identity_v1:A'], isNot(archived));
+    expect(await currentSocialRosterOwner(), '[9,"A"]');
+    expect(storage.committed['flutter.companion_identity_v1:A'], archived);
+    expect(await companionAdoptIdentity(ref, 'B'), isTrue);
+    expect(await companionAdoptIdentity(ref, 'A'), isTrue);
+    expect(ref.read(companionNameProvider), '阿蓝');
+    expect(ref.read(companionPersonaProvider).custom, '散步');
+  });
+
+  testWidgets('rebuilding only the Dart singleton retains the native failure repair', (tester) async {
+    final storage = _NativePreferences();
+    var ref = await _open(tester, storage);
+    storage.failures['set $_owner'] = [_Failure.throwAfterMemory];
+    expect(await companionAdoptIdentity(ref, 'B'), isFalse);
+    expect(storage.committed[_owner], 'A');
+    expect((await storage.getAll())[_owner], 'B');
+
+    // Same native map, new SharedPreferences singleton and ProviderScope.
+    ref = await _open(tester, storage);
+    expect(await currentSocialRosterOwner(), isNull);
+    expect(storage.committed[_owner], 'A');
+    expect((await storage.getAll())[_owner], 'A');
+    expect(await companionAdoptIdentity(ref, 'B'), isTrue);
+    expect(storage.committed[_owner], 'B');
+  });
+
+  for (final flushed in [false, true]) {
+    testWidgets('a full native restart loads the file with failed marker flushed=$flushed', (tester) async {
+      var storage = _NativePreferences();
+      var ref = await _open(tester, storage);
+      storage.failures['set $_marker'] = [_Failure.reject];
+      expect(await companionAdoptIdentity(ref, 'B'), isFalse);
+      if (flushed) await companionMarkSeen(_now);
+
+      // A fresh native store models the process loading its committed file;
+      // the old instance's failed-write record must not become a new disk view.
+      storage = _NativePreferences(storage.committed);
+      ref = await _open(tester, storage);
+      expect(await currentSocialRosterOwner(), flushed ? isNull : '[9,"A"]');
+      expect(await companionAdoptIdentity(ref, 'B'), isTrue);
+      expect(storage.committed[_owner], 'B');
+      expect(ref.read(companionNameProvider), '阿白');
+      expect(ref.read(companionPersonaProvider).custom, '唱歌');
+      expect(await currentSocialRosterOwner(), isNotNull);
+    });
+  }
+
+  for (final marker in [null, 7]) {
+    testWidgets('repair preserves the old marker type or absence: $marker', (tester) async {
+      final values = Map<String, Object>.of(_initial)..remove(_marker);
+      if (marker != null) values[_marker] = marker;
+      final storage = _NativePreferences(values);
+      final ref = await _open(tester, storage);
+      storage.failures['set $_marker'] = [_Failure.reject];
+      expect(await companionAdoptIdentity(ref, 'B'), isFalse);
+      await companionMarkSeen(_now);
+      expect(await currentSocialRosterOwner(), marker == null ? '[0,"A"]' : isNull);
+      expect(storage.committed[_marker], marker);
+      if (marker == null) expect(storage.committed.containsKey(_marker), isFalse);
+      await companionAdoptIdentity(ref, 'A');
+      expect(await currentSocialRosterOwner(), isNotNull);
+    });
+  }
 }
