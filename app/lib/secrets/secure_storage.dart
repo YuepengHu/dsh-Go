@@ -3,15 +3,42 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
-/// True for the failures trying again can't fix: the saved credentials don't
-/// decrypt, the system key they need is gone, or no credentials are left and the
-/// key that remains doesn't work. Only the OH channel reports them. Everything
-/// else (`secrets_unavailable`, `secrets_io`) may pass.
-bool credentialsUnreadable(Object? error) =>
-    error is PlatformException &&
-    const {'secrets_unreadable', 'secrets_key_missing', 'secrets_key_unusable'}.contains(error.code);
+/// Saved credentials cannot be decrypted, or their system key is unusable.
+/// I/O and temporary authentication failures do not request a destructive reset.
+bool credentialsUnreadable(Object? error) {
+  if (error is! PlatformException) return false;
+  if (const {'secrets_unreadable', 'secrets_key_missing', 'secrets_key_unusable'}.contains(error.code)) return true;
+  // flutter_secure_storage 11.2.0 sends the Java stack trace in details.
+  if (error.code != 'Exception encountered' || error.details is! String) return false;
+  final trace = error.details as String;
+  if (trace.contains('android.security.keystore.UserNotAuthenticatedException') ||
+      trace.contains('android.security.keystore.KeyNotYetValidException'))
+    return false;
+  if (_androidCryptoFailure.hasMatch(trace)) return true;
+  const ciphers = 'com.it_nomads.fluttersecurestorage.ciphers.';
+  if (trace.contains('java.lang.IllegalArgumentException: bad base-64') &&
+      trace.contains('android.util.Base64.decode(') &&
+      (trace.contains('${ciphers}StorageCipherImplementationGCM.<init>(') ||
+          trace.contains('com.it_nomads.fluttersecurestorage.FlutterSecureStorage.decodeRawValue(')))
+    return true;
+  if (trace.contains('java.lang.ArrayIndexOutOfBoundsException:') &&
+      trace.contains('${ciphers}StorageCipherImplementationGCM.decrypt('))
+    return true;
+  return trace.contains('${ciphers}KeyCipherImplementationRSAOAEP.') && _androidMissingKey.hasMatch(trace);
+}
 
-/// Secret-storage operations and explicit OH credential recovery.
+final _androidCryptoFailure = RegExp(
+  r'^(?:Caused by: )?(?:javax\.crypto\.(?:AEADBadTag|BadPadding|IllegalBlockSize)Exception|'
+  r'java\.security\.(?:InvalidKey|UnrecoverableKey)Exception|'
+  r'android\.security\.keystore\.KeyPermanentlyInvalidatedException)(?::|$)',
+  multiLine: true,
+);
+final _androidMissingKey = RegExp(
+  r'^java\.lang\.Exception: (?:No (?:key|certificate) found under alias: |Not an instance of a PrivateKey)',
+  multiLine: true,
+);
+
+/// Secret-storage operations and explicit Android/OH credential recovery.
 ///
 /// OH uses the app's HUKS channel. Default Android calls disable automatic
 /// credential resets; on iOS an item stays on this device instead of following a
@@ -24,8 +51,10 @@ class AppSecureStorage {
   final FlutterSecureStorage? _injected;
   final String? _platform;
   static const _channel = MethodChannel('dsh/secrets');
+  static const _androidChannel = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
 
   bool get _ohos => _injected == null && (_platform ?? Platform.operatingSystem) == 'ohos';
+  bool get _android => _injected == null && (_platform ?? Platform.operatingSystem) == 'android';
   FlutterSecureStorage get _fallback =>
       _injected ??
       const FlutterSecureStorage(
@@ -54,9 +83,9 @@ class AppSecureStorage {
   /// Call only after the user confirms clearing all locally saved credentials.
   /// Native recovery keeps host configuration and shares the read/write queue.
   Future<void> recover({required bool confirmed}) async {
-    if (!_ohos) throw UnsupportedError('Credential recovery is only available on OHOS');
+    if (!_ohos && !_android) throw UnsupportedError('Credential recovery requires the default Android or OHOS store');
     if (!confirmed) throw ArgumentError.value(confirmed, 'confirmed', 'Explicit confirmation required');
-    await _channel.invokeMethod<void>('recover', {'confirmed': true});
+    await (_android ? _androidChannel : _channel).invokeMethod<void>('recover', {'confirmed': true});
   }
 
   Future<Map<String, String>> readAll() async {

@@ -1,7 +1,5 @@
-// 清除已保存的密钥, HarmonyOS only: the way out when the credential vault
-// can't be decrypted or its system key is gone (app/ohos/secrets.md). Every
-// save fails until then, and nothing clears it without the person asking
-// (ui/settings/credential_recovery_dialog.dart).
+// Explicit recovery for the default Android and HarmonyOS credential stores.
+// Reading never clears data; recovery is called only after user confirmation.
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -17,13 +15,18 @@ final credentialStorageProvider = Provider<AppSecureStorage>(
   (ref) => AppSecureStorage.forPlatform(ref.watch(operatingSystemProvider)),
 );
 
-/// Whether the saved credentials can't be read right now. Reading any key
-/// authenticates the whole vault, and this one holds nothing, so no secret comes
-/// over the channel. Never asks anything off HarmonyOS.
+/// OH authenticates its whole vault with a read of an unused key. Android must
+/// read all entries: a missing probe key does not attempt to decrypt saved data.
 final credentialsUnreadableProvider = FutureProvider.autoDispose<bool>((ref) async {
-  if (ref.watch(operatingSystemProvider) != 'ohos') return false;
+  final platform = ref.watch(operatingSystemProvider);
+  if (platform != 'ohos' && platform != 'android') return false;
   try {
-    await ref.watch(credentialStorageProvider).read(key: 'credential_recovery_probe');
+    final storage = ref.watch(credentialStorageProvider);
+    if (platform == 'android') {
+      await storage.readAll();
+    } else {
+      await storage.read(key: 'credential_recovery_probe');
+    }
     return false;
   } catch (e) {
     return credentialsUnreadable(e);

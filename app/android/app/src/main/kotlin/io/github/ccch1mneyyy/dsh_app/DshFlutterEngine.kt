@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app
 
 import android.content.Context
+import com.it_nomads.fluttersecurestorage.FlutterSecureStoragePlugin
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.engine.FlutterEngineCache
 import io.flutter.embedding.engine.dart.DartExecutor
@@ -11,6 +12,7 @@ import io.github.ccch1mneyyy.dsh_app.notify.NotifyPlugin
 import io.github.ccch1mneyyy.dsh_app.phone.PhonePlugin
 import io.github.ccch1mneyyy.dsh_app.remote.RemoteBackgroundService
 import io.github.ccch1mneyyy.dsh_app.runtime.RuntimePlugin
+import io.github.ccch1mneyyy.dsh_app.secrets.CredentialRecoveryPlugin
 import io.github.ccch1mneyyy.dsh_app.share.SharePlugin
 import io.github.ccch1mneyyy.dsh_app.shortcuts.ShortcutsPlugin
 import io.github.ccch1mneyyy.dsh_app.update.UpdatePlugin
@@ -26,6 +28,8 @@ object DshFlutterEngine {
         cache.get(ENGINE_ID)?.let { return it }
         val appContext = context.applicationContext
         return FlutterEngine(appContext).also { engine ->
+            engine.plugins.remove(FlutterSecureStoragePlugin::class.java)
+            engine.plugins.add(CredentialRecoveryPlugin())
             val runtime = RuntimePlugin()
             engine.plugins.add(runtime)
             engine.plugins.add(PhonePlugin())
