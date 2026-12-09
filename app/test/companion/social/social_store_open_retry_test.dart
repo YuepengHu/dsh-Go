@@ -7,21 +7,13 @@ import 'package:dsh_app/companion/social/social_identity.dart';
 import 'package:dsh_app/companion/social/social_models.dart';
 import 'package:dsh_app/companion/social/social_store.dart';
 import 'package:dsh_app/remote/secret_store.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
-import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqlite3/sqlite3.dart';
-
-class _Paths extends PathProviderPlatform {
-  _Paths(this.root);
-  final String root;
-
-  @override
-  Future<String?> getApplicationSupportPath() async => root;
-}
 
 final class _StoreFailure extends ProviderObserver {
   final reached = Completer<Object>();
@@ -38,10 +30,10 @@ final class _StoreFailure extends ProviderObserver {
 }
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  const paths = MethodChannel('plugins.flutter.io/path_provider');
   late Directory root;
   late Database writer;
-  late PathProviderPlatform previous;
 
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -50,13 +42,18 @@ void main() {
     SocialStore.open(dir.path).close();
     writer = sqlite3.open('${dir.path}/social.sqlite');
     writer.execute('BEGIN IMMEDIATE');
-    previous = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = _Paths(root.path);
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      paths,
+      (call) async => switch (call.method) {
+        'getApplicationSupportDirectory' => root.path,
+        _ => throw StateError('Unexpected path method ${call.method}'),
+      },
+    );
   });
   tearDown(() {
     if (!writer.autocommit) writer.execute('ROLLBACK');
     writer.close();
-    PathProviderPlatform.instance = previous;
+    binding.defaultBinaryMessenger.setMockMethodCallHandler(paths, null);
     root.deleteSync(recursive: true);
   });
 
