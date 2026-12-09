@@ -12,18 +12,21 @@ bool credentialsUnreadable(Object? error) {
   if (error.code != 'Exception encountered' || error.details is! String) return false;
   final trace = error.details as String;
   if (trace.contains('android.security.keystore.UserNotAuthenticatedException') ||
-      trace.contains('android.security.keystore.KeyNotYetValidException'))
+      trace.contains('android.security.keystore.KeyNotYetValidException')) {
     return false;
+  }
   if (_androidCryptoFailure.hasMatch(trace)) return true;
   const ciphers = 'com.it_nomads.fluttersecurestorage.ciphers.';
   if (trace.contains('java.lang.IllegalArgumentException: bad base-64') &&
       trace.contains('android.util.Base64.decode(') &&
       (trace.contains('${ciphers}StorageCipherImplementationGCM.<init>(') ||
-          trace.contains('com.it_nomads.fluttersecurestorage.FlutterSecureStorage.decodeRawValue(')))
+          trace.contains('com.it_nomads.fluttersecurestorage.FlutterSecureStorage.decodeRawValue('))) {
     return true;
+  }
   if (trace.contains('java.lang.ArrayIndexOutOfBoundsException:') &&
-      trace.contains('${ciphers}StorageCipherImplementationGCM.decrypt('))
+      trace.contains('${ciphers}StorageCipherImplementationGCM.decrypt(')) {
     return true;
+  }
   return trace.contains('${ciphers}KeyCipherImplementationRSAOAEP.') && _androidMissingKey.hasMatch(trace);
 }
 
