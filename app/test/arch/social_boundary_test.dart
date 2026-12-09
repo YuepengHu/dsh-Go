@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dsh_app/companion/social/diplomatic_runner.dart';
-import 'package:dsh_app/companion/social/social_models.dart';
+import 'package:dsh_app/companion/social/social_types.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../tool/import_graph.dart';
