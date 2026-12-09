@@ -143,10 +143,10 @@ const tavernCanvasFramesJs = r'''
     }
     return '<!doctype html>'+doc.documentElement.outerHTML;
   }
-  function mountFronts(m,root,scripts){
+  function mountFronts(m,root,scripts,include){
     var enabled=runScripts&&scripts!==false;
     (root||m).querySelectorAll('template[data-dsh-front]').forEach(function(source,i){
-      if(!root&&!source.isConnected)return;
+      if((!root&&!source.isConnected)||(include&&!include(source)))return;
       function create(){
         var frame=document.createElement('iframe');
         frame.dataset.dshMessage=String(i);
@@ -162,21 +162,80 @@ const tavernCanvasFramesJs = r'''
       if(sight.front&&(!root||m.contains(source)))sight.front(m,source,create);else source.after(create());
     });
   }
+  // Inspect the card markup only when a known sibling changed. The boot
+  // that the host adds for display hooks does not read the selected reply.
+  function hasFrontInitializer(source){
+    var text=source.content.textContent;
+    var active=false;
+    if(/<script\b|\son[a-z]+\s*=/i.test(text)){
+      var doc=new DOMParser().parseFromString(text,'text/html');
+      active=[].some.call(doc.querySelectorAll('script'),function(s){return !inert(s);})||
+        [].some.call(doc.querySelectorAll('*'),function(el){return [].some.call(el.attributes,function(a){
+          return /^on[a-z]+$/i.test(a.name)&&!!a.value.trim();
+        });});
+    }
+    return active;
+  }
+  var waitingForFrontSwipes=false;
+  function flushSwipeFronts(){
+    if(!waitingForFrontSwipes)return;
+    waitingForFrontSwipes=false;
+    for(var m=chat.firstElementChild;m;m=m.nextElementSibling){
+      if(m._dshSwipeFront===undefined)continue;
+      var live=[].some.call(m.querySelectorAll('template[data-dsh-front]'),function(source){
+        return source._dshWaitForSelection&&source.isConnected&&owner(source,m)===m;
+      });
+      if(!live){delete m._dshSwipeFront;continue;}
+      if(!loaded||!scriptSelected(m)){waitingForFrontSwipes=true;continue;}
+      var keep=m._dshSwipeFront&&nearBottom();delete m._dshSwipeFront;
+      mountFronts(m,null,true,function(source){
+        if(!source._dshWaitForSelection)return false;delete source._dshWaitForSelection;return true;
+      });if(keep)toBottom();
+    }
+  }
   function activateMessages(fresh,stay){
+    var checked;
+    function initializes(source){
+      if(!checked)checked=new Map();
+      if(!checked.has(source))checked.set(source,hasFrontInitializer(source));
+      return checked.get(source);
+    }
     var fronts=fresh.filter(function(m){return m.querySelector('template[data-dsh-front]');});
     function mount(){
-      var keep=stay&&nearBottom();
-      fronts.forEach(function(m){mountFronts(m);});
-      if(keep)toBottom();
+      var keep=stay&&nearBottom(),mounted=false;
+      fronts.forEach(function(m){
+        if(!m.isConnected)return;
+        if(runScripts&&!scriptSelected(m)&&m._dshSwipe){
+          mountFronts(m,null,true,function(source){
+            if(!initializes(source)){mounted=true;return true;}
+            source._dshWaitForSelection=true;m._dshSwipeFront=!!stay;waitingForFrontSwipes=true;return false;
+          });return;
+        }
+        mountFronts(m);mounted=true;
+      });
+      if(keep&&(mounted||!fronts.length))toBottom();
     }
     if(!runScripts){mount();return Promise.resolve();}
-    var scripted=fresh.filter(function(m){return m.querySelector('script');});
+    var scripted=fresh.filter(hasMessageScripts);
     if(!fronts.length&&!scripted.length)return Promise.resolve();
     if(scripted.length)scripted.forEach(mark);
-    if(loaded&&fronts.concat(scripted).some(function(m){return floorOf(m.dataset.node)<0;}))reload();
+    var missing=false,unknown=false;
+    var readFronts=fronts.filter(function(m){
+      return scriptSelected(m)||!m._dshSwipe||[].some.call(m.querySelectorAll('template[data-dsh-front]'),initializes);
+    });
+    readFronts.concat(scripted).forEach(function(m){
+      if(!scriptSelected(m)){missing=true;if(!m._dshSwipe)unknown=true;}
+    });
     function go(){
       mount();
       if(scripted.length)runIn(scripted);
+    }
+    if(loaded&&missing){
+      reload();
+      if(!unknown){
+        if(mvuWanted&&started)return started.then(go,go);
+        go();return Promise.resolve();
+      }
     }
     return messageReady().then(go,go);
   }

@@ -466,35 +466,98 @@ $preload
     for(var m=chat.firstElementChild;m;m=m.nextElementSibling)if(m._dshMark===id)return m;
     return null;
   }
+  function hasMessageScripts(m){
+    var first=m.querySelector('script');
+    return !!first&&(!inert(first)||[].some.call(m.querySelectorAll('script'),function(s){return !inert(s);}));
+  }
+  function inheritScriptTurn(old,fresh){
+    var turn=old&&old._dshScriptTurn;if(!turn||!turn.waitingSwipe)return;
+    old._dshScriptTurn=null;turn.row=fresh;turn.tags=[].slice.call(fresh.querySelectorAll('script'));
+    fresh._dshScriptTurn=turn;
+  }
   function runIn(els){
     els.forEach(function(m){
-      [].slice.call(m.querySelectorAll('script')).forEach(function(old){
-        running=running.then(function(){return new Promise(function(done){
-          // A refreshed message body can leave the script inside a detached wrapper.
-          if(!marks.has(m._dshMark)||!m.isConnected||!old.isConnected||!old.parentNode||inert(old)){done();return;}
-          // MagVarUpdate is built in (Mvu): not fetched.
-          if(isMvuSrc(old.getAttribute('src'))){old.remove();done();return;}
-          var s=document.createElement('script');
-          for(var a=0;a<old.attributes.length;a++){var at=old.attributes[a];if(at.name!=='nonce')s.setAttribute(at.name,at.value);}
-          // Once run, it leaves the message (a started script runs on): the
-          // message's text is its words, as in ST, not the code.
-          var gone=function(){s.remove();};
-          if(old.hasAttribute('src')){s.async=false;s.onload=s.onerror=function(){gone();done();};old.parentNode.replaceChild(s,old);}
-          else if((s.getAttribute('type')||'').trim().toLowerCase()==='module'){
-            s.text=withoutMvuImport(old.text)+'\\n//# sourceURL=dsh-mes-'+m._dshMark+'.js';s.async=false;
-            // Chromium fires load only for external scripts. A second ordered
-            // module releases the queue after this module (and its imports)
-            // has started evaluation or failed to load.
-            var end=document.createElement('script');end.type='module';end.async=false;
-            end.text="document.dispatchEvent(new Event('dsh-inline-module-end'))";
-            function finish(){document.removeEventListener('dsh-inline-module-end',finish);end.remove();gone();done();}
-            document.addEventListener('dsh-inline-module-end',finish);
-            end.onerror=finish;
-            old.parentNode.replaceChild(s,old);document.head.appendChild(end);
-          }
-          else{s.text=old.text+'\\n//# sourceURL=dsh-mes-'+m._dshMark+'.js';old.parentNode.replaceChild(s,old);gone();done();}
-        });});
+      if(!m.isConnected||m._dshScriptTurn)return;
+      var turn={row:m,tags:[].slice.call(m.querySelectorAll('script')),started:false,waitingSwipe:m._dshSwipe&&!scriptSelected(m)};
+      m._dshScriptTurn=turn;
+      running=running.then(function(){return runMessage(turn);});
+    });
+  }
+  function runMessage(turn){
+    var m=turn.row,next=Promise.resolve();
+    turn.tags.forEach(function(old){
+      next=next.then(function(){
+        if(!marks.has(m._dshMark)||turn.row!==m||!m.isConnected||!old.isConnected||inert(old))return;
+        var wait=swipeReady(m,old);
+        if(wait&&!turn.started)turn.waitingSwipe=true;
+        return wait?wait.then(append):append();
       });
+      function append(){return new Promise(function(done){
+        if(!marks.has(m._dshMark)||turn.row!==m||!m.isConnected||!old.isConnected||owner(old,m)!==m){done();return;}
+        // MagVarUpdate is built in (Mvu): not fetched.
+        if(isMvuSrc(old.getAttribute('src'))){old.remove();done();return;}
+        turn.started=true;turn.waitingSwipe=false;
+        var s=document.createElement('script');
+        for(var a=0;a<old.attributes.length;a++){var at=old.attributes[a];if(at.name!=='nonce')s.setAttribute(at.name,at.value);}
+        // Once run, it leaves the message (a started script runs on): the
+        // message's text is its words, as in ST, not the code.
+        var gone=function(){s.remove();};
+        if(old.hasAttribute('src')){s.async=false;s.onload=s.onerror=function(){gone();done();};old.parentNode.replaceChild(s,old);}
+        else if((s.getAttribute('type')||'').trim().toLowerCase()==='module'){
+          s.text=withoutMvuImport(old.text)+'\\n//# sourceURL=dsh-mes-'+m._dshMark+'.js';s.async=false;
+          // Chromium fires load only for external scripts. A second ordered
+          // module releases the queue after this module (and its imports)
+          // has started evaluation or failed to load.
+          var end=document.createElement('script');end.type='module';end.async=false;
+          end.text="document.dispatchEvent(new Event('dsh-inline-module-end'))";
+          function finish(){document.removeEventListener('dsh-inline-module-end',finish);end.remove();gone();done();}
+          document.addEventListener('dsh-inline-module-end',finish);
+          end.onerror=finish;
+          old.parentNode.replaceChild(s,old);document.head.appendChild(end);
+        }
+        else{s.text=old.text+'\\n//# sourceURL=dsh-mes-'+m._dshMark+'.js';old.parentNode.replaceChild(s,old);gone();done();}
+      });}
+    });
+    return next.then(function(){
+      // A redraw of the same physical message inherits this place in the queue.
+      if(turn.row!==m)return runMessage(turn);
+      m._dshScriptTurn=null;
+    });
+  }
+  var waitingForSwipe=null,cacheDuringRead=false;
+  function hasSwipeWaiters(){
+    if(waitingForSwipe)waitingForSwipe();
+    flushSwipeFronts();
+    return !!(waitingForSwipe||waitingForFrontSwipes);
+  }
+  function scriptSelected(m){
+    var node=m.dataset.node,x=msgs[Number(m.getAttribute('mesid'))];
+    if(x&&x.ref&&x.ref.nodeId===node)return true;
+    // A known alternative has a floor even while the selected data is its sibling's.
+    var floor=floorOf(node);
+    if(floor>=0){
+      if(msgs[floor]&&msgs[floor].ref&&msgs[floor].ref.nodeId===node)return true;
+      m._dshSwipe=true;
+    }
+    return false;
+  }
+  // Only the first unresolved tag can be waiting: the script queue is serial.
+  function swipeReady(m,old){
+    if(!m.isConnected||!old.isConnected||inert(old)||scriptSelected(m)||!m._dshSwipe||owner(old,m)!==m)return null;
+    return new Promise(function(resolve){
+      var observer;
+      function retired(){return !m.isConnected||!old.isConnected||owner(old,m)!==m;}
+      function check(){
+        if(waitingForSwipe!==check||(!retired()&&(!loaded||!scriptSelected(m))))return;
+        waitingForSwipe=null;if(observer)observer.disconnect();resolve();
+      }
+      waitingForSwipe=check;
+      // Cards can remove a pending tag or row themselves, between renders.
+      if(typeof MutationObserver==='function'){
+        observer=new MutationObserver(function(){if(retired())check();});
+        observer.observe(chat,{childList:true,subtree:true});
+      }
+      if(!loading&&held.length)reload();
     });
   }
 $tavernOffscreenJs
@@ -740,7 +803,7 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
       var replied=writing;writing=false;
       // A message drawn as it was is kept, not drawn again: its HTML (and
       // anything a card put in it) stays as it is.
-      var kept=Object.create(null),fresh=[],wanted=new Map(),keptMarks=new Map(),resumeRow=null;
+      var kept=Object.create(null),fresh=[],wanted=new Map(),keptMarks=new Map(),resumeRow=null,replacedTurns=null;
       list.forEach(function(e){wanted.set(e.node,e);});
       // Removing obsolete rows first leaves the surviving iframes connected.
       for(var c=chat.firstElementChild,next;c;c=next){
@@ -752,6 +815,9 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
             if(e&&!resume)resume={node:e.node,top:readingTop};
             stopReadingWait();
           }
+          if(e&&c._dshScriptTurn&&c._dshScriptTurn.waitingSwipe){
+            if(!replacedTurns)replacedTurns=new Map();replacedTurns.set(e.node,c);
+          }
           sight.unwatch(c);releaseFronts(c);c.remove();
         }
       }
@@ -761,7 +827,7 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
           delete kept[e.node];number(m,e.mesid);
           if(m._dshMark)keptMarks.set(m._dshMark,marks.get(m._dshMark));
         }
-        else{m=mes(e);fresh.push(m);}
+        else{m=mes(e);if(replacedTurns)inheritScriptTurn(replacedTurns.get(e.node),m);fresh.push(m);}
         m._dsh=e;
         if(resume&&resume.node===e.node)resumeRow=m;
         // Only the latest are always drawn; the rest while in sight.
@@ -777,6 +843,7 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
       fresh.forEach(dshScope);
       lastList=list;
       if(loaded)renumber();
+      if(waitingForSwipe)waitingForSwipe();flushSwipeFronts();
       // A reply that was being written is in: said once, by who (a screen
       // reader goes to it from there), not read out as it was written.
       var last=chat.lastElementChild;
@@ -952,7 +1019,9 @@ $tavernPrepareFontStylesJs
   }
   dsh.scripts={
     ready:function(){
-      if(!loading)loading=call('snapshot').then(function(s){
+      if(loading)return loading;
+      cacheDuringRead=false;
+      loading=call('snapshot').then(function(s){
         var previous=msgs;msgs=s.messages||[];
         for(var k in vars){
           var latest=k==='message';
@@ -972,13 +1041,20 @@ $tavernPrepareFontStylesJs
         lastSeq=s.lastSeq||0;pathRev=s.pathRevision||null;loaded=true;
         renumber();
         var waiting=held;held=[];waiting.forEach(dsh.scripts.deliver);
+        if(waitingForSwipe)waitingForSwipe();flushSwipeFronts();
         if(loaded)notifyDisplayedMvu(null);
         // The library's presets, for getPreset by name, on the way.
         preloadPresets();
         // A held delivery that moved the path read the snapshot again: wait
         // for that one, or a message just written runs before its floor is in.
         return loaded?true:loading;
-      },function(x){loading=null;throw x;});
+      },function(x){
+        loading=null;
+        // A delivery during the failed read can make a selected swipe ready.
+        // Without another arrival a second failure must not poll.
+        if(cacheDuringRead&&hasSwipeWaiters())reload();
+        throw x;
+      });
       return loading;
     },
     deliver:function(d){
@@ -996,7 +1072,12 @@ $tavernPrepareFontStylesJs
       if(d.kind==='press'){press(d.id);return;}
       if(d.kind!=='cache')return;
       // Not asked for yet: a snapshot taken later covers what was dropped.
-      if(!loaded){if(!loading&&held.length>=200)held=[];held.push(d);return;}
+      if(!loaded){
+        if(!loading&&held.length>=200)held=[];
+        held.push(d);cacheDuringRead=true;
+        if(!loading&&hasSwipeWaiters())reload();
+        return;
+      }
       apply(d);
     },
     getVariables:getVariables,
@@ -1169,7 +1250,8 @@ $tavernPrepareFontStylesJs
         return Promise.resolve();
       }
       releaseFronts(m);
-      m.parentNode.replaceChild(fresh,m);marks.delete(m._dshMark);
+      inheritScriptTurn(m,fresh);m.parentNode.replaceChild(fresh,m);marks.delete(m._dshMark);
+      if(waitingForSwipe)waitingForSwipe();flushSwipeFronts();
       sight.unwatch(m);fresh._dshIn=m._dshIn;sight.watch(fresh,m._dshTail);
       dshScope(fresh);
       if(waitingForHeight&&waitingForHeight.row===m)recoverReading(fresh,readingTop);
@@ -1932,7 +2014,16 @@ $tavernPrepareFontStylesJs
   if(!window.injectPrompts)window.injectPrompts=injectPrompts;
   if(!window.uninjectPrompts)window.uninjectPrompts=uninjectPrompts;
   function post(o){if(window.DshTavern){o.page=$page;DshTavern.postMessage(JSON.stringify(o));}}
-  function owner(t){while(t&&t!==chat){if(t.classList&&t.classList.contains('mes'))return t;t=t.parentNode;}return null;}
+  function owner(t,expected){
+    // The renderer owns direct chat rows. A card can have decorative .mes
+    // elements, or park a still-connected old row in another container.
+    if(expected&&expected.parentNode!==chat)return null;
+    while(t&&t!==chat){
+      if(expected?t===expected:t.classList&&t.classList.contains('mes'))return t;
+      t=t.parentNode;
+    }
+    return null;
+  }
   function listenMenu(target,view,floor){
     var hold=null,from=null;
     target.addEventListener('touchstart',function(ev){
