@@ -9,6 +9,8 @@
 import 'dart:convert';
 import 'dart:ui' show Color;
 
+import 'package:html/parser.dart' show parse;
+
 import 'tavern_code_spans.dart';
 import 'tavern_components.dart';
 import 'tavern_display_format.dart';
@@ -272,9 +274,17 @@ final _readsStory = RegExp(
 );
 
 /// Dynamic namespace or imported scripts can call the synchronous formatter.
-bool tavernIslandFormatsMessages(String html) => _formatsMessages.hasMatch(_scriptsOf(html)) || _externalScript.hasMatch(html);
+bool tavernIslandFormatsMessages(String html) => _formatsMessages.hasMatch(_scriptsOf(html)) || _hasExternalScript(html);
 final _formatsMessages = RegExp(r'\b(?:formatAsDisplayedMessage|import)\b|\bTavernHelper\b(?!\s*(?:\.|\?\.)\s*[a-zA-Z_$])');
 final _externalScript = RegExp(r'<script\b[^>]*\ssrc\s*=', caseSensitive: false);
+// A slash or a closing quote can precede an attribute without whitespace.
+final _externalScriptHint = RegExp(r'''[/"']src\s*=''', caseSensitive: false);
+
+bool _hasExternalScript(String html) {
+  if (_externalScript.hasMatch(html)) return true;
+  if (!_externalScriptHint.hasMatch(html)) return false;
+  return parse(html).querySelectorAll('script').any((script) => script.attributes.containsKey('src'));
+}
 
 /// Whether [html] carries a script of its own, or an inline handler.
 bool tavernIslandHasScript(String html) => _script.hasMatch(html) && !_onlyJsonData.hasMatch(html);
