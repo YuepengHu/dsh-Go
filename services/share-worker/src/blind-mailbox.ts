@@ -149,6 +149,8 @@ export class BlindMailbox {
   }
 
   private expire(now: number): void {
+    // A known future minimum leaves no expired rows in either table.
+    if (this.scheduledAlarm !== undefined && this.scheduledAlarm > now) return;
     const sql = this.state.storage.sql;
     this.removeFrames('at <= ?', now - WEEK);
     sql.exec('DELETE FROM seen WHERE until <= ?', now);
