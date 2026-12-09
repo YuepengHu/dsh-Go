@@ -9,6 +9,8 @@
 import 'dart:convert';
 import 'dart:ui' show Color;
 
+import 'package:html/parser.dart' show parse;
+
 import 'tavern_code_spans.dart';
 import 'tavern_components.dart';
 import 'tavern_display_format.dart';
@@ -263,7 +265,35 @@ String _htmlOf(String segment) {
 /// Whether [html]'s scripts read the story or use 酒馆助手's interfaces (a
 /// status bar drawing its floor's variables, a notice by toastr): then its
 /// island is told the story and given them (tavern_island_story.dart).
-bool tavernIslandReadsStory(String html) => _readsStory.hasMatch(html) || tavernIslandFormatsMessages(html);
+bool tavernIslandReadsStory(String html) =>
+    _readsStory.hasMatch(html) || tavernIslandFormatsMessages(html) || _usesEventHelpers(html);
+
+// These names also occur in ordinary card text. Only code needs the story.
+final _eventHelper = RegExp(r'\bevent(?:MakeFirst|MakeLast|RemoveListener|Emit(?:AndWait)?|Clear(?:Event|Listener|All))\b');
+// Numeric character references can spell a helper name inside a handler.
+final _encodedHandler = RegExp(
+  r'''\son[a-z]+\s*=\s*(?:"[^"]*&#|'[^']*&#|(?!["'])[^\t\n\f\r >]*&#)''',
+  caseSensitive: false,
+);
+final _jsType = RegExp(
+  r'^(?:module|(?:text|application)/(?:x-)?(?:java|ecma)script|text/(?:javascript1\.[0-5]|jscript|livescript))$',
+  caseSensitive: false,
+);
+
+bool _usesEventHelpers(String html) {
+  if (!_eventHelper.hasMatch(html) && !(html.contains('&#') && _encodedHandler.hasMatch(html))) return false;
+  for (final el in parse(html).querySelectorAll('*')) {
+    if (el.localName == 'script' && !el.attributes.containsKey('src') && _eventHelper.hasMatch(el.text)) {
+      final language = el.attributes['language'] ?? '';
+      final type = (el.attributes['type'] ?? (language.isEmpty ? '' : 'text/$language')).trim();
+      if (type.isEmpty || _jsType.hasMatch(type)) return true;
+    }
+    if (el.attributes.entries.any((a) => a.key.toString().startsWith('on') && _eventHelper.hasMatch(a.value))) {
+      return true;
+    }
+  }
+  return false;
+}
 
 final _readsStory = RegExp(
   r'(<script\b|\son[a-z]+\s*=)[\s\S]*\b(getVariables|getAllVariables|Mvu|getChatMessages|getCurrentMessageId|'
@@ -529,6 +559,15 @@ const _storyJs = r'''
     var at=list?list.findIndex(function(item){return item.fn===fn;}):-1;
     if(at>=0)list.splice(at,1);
   }
+  function eventClearEvent(name){delete listeners[name];}
+  function eventClearListener(fn){
+    Object.keys(listeners).forEach(function(name){
+      var list=listeners[name];
+      for(var i=list.length-1;i>=0;i--)if(list[i].fn===fn)list.splice(i,1);
+      if(!list.length)delete listeners[name];
+    });
+  }
+  function eventClearAll(){Object.keys(listeners).forEach(eventClearEvent);}
   function eventEmit(name){
     var args=[].slice.call(arguments,1),list=listeners[name]||[];
     return list.slice().reduce(function(p,entry){
@@ -541,6 +580,19 @@ const _storyJs = r'''
         return entry.fn.apply(null,args);
       });
     },Promise.resolve()).then(function(){});
+  }
+  // Like the canvas, this void API starts every local listener immediately.
+  // It shares the existing entry's once state with the waiting dispatcher.
+  function eventEmitAndWait(name){
+    var args=[].slice.call(arguments,1),list=listeners[name]||[];
+    list.slice().forEach(function(entry){
+      if(entry.once){
+        if(entry.called)return;
+        entry.called=true;
+        removeEntry(list,entry);
+      }
+      new Promise(function(ok){ok(entry.fn.apply(null,args));}).catch(function(){});
+    });
   }
   // Getters see the new snapshot immediately. Each notification carries the
   // values of its own update, even when another snapshot arrives mid-handler.
@@ -613,7 +665,8 @@ const _storyJs = r'''
     getChatMessages:getChatMessages,getContext:context.getContext,SillyTavern:context,toastr:toastr,
     waitGlobalInitialized:waitGlobalInitialized,initializeGlobal:initializeGlobal,
     eventOn:eventOn,eventOnce:eventOnce,eventMakeFirst:eventMakeFirst,eventMakeLast:eventMakeLast,
-    eventRemoveListener:eventRemoveListener,eventEmit:eventEmit,
+    eventRemoveListener:eventRemoveListener,eventEmit:eventEmit,eventEmitAndWait:eventEmitAndWait,
+    eventClearEvent:eventClearEvent,eventClearListener:eventClearListener,eventClearAll:eventClearAll,
     tavern_events:{},replaceVariables:readOnly,insertOrAssignVariables:readOnly,insertVariables:readOnly,
     updateVariablesWith:readOnly,deleteVariable:readOnly};
   window.TavernHelper=api;
