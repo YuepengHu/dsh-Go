@@ -290,6 +290,69 @@ void main() {
     expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
   });
 
+  test('islands request story events used by scripts and inline handlers', () {
+    for (final name in ['eventMakeFirst', 'eventMakeLast', 'eventEmit', 'eventRemoveListener']) {
+      expect(tavernIslandReadsStory("<script>$name('paint', draw);</script>"), isTrue, reason: name);
+    }
+    expect(tavernIslandReadsStory('<button onclick="eventEmit(1)">Paint</button>'), isTrue);
+    expect(tavernIslandReadsStory('<button onclick=eventEmit(1)>Paint</button>'), isTrue);
+    expect(tavernIslandReadsStory('<script>draw();</script><p>eventEmit</p>'), isFalse);
+    expect(tavernIslandReadsStory('<button title="eventEmit(1)" onclick="draw()">Paint</button>'), isFalse);
+    expect(tavernIslandReadsStory('<!doctype html><body onload="eventEmit(1)">Ready</body>'), isTrue);
+    expect(tavernIslandReadsStory('<script type="module">eventEmit(1)</script>'), isTrue);
+    expect(tavernIslandReadsStory('<script>draw()</script><!-- <script>eventEmit(1)</script> -->'), isFalse);
+    expect(tavernIslandReadsStory('<script type="application/json">{"name":"eventEmit"}</script><p>Card</p>'), isFalse);
+    expect(tavernIslandReadsStory('<textarea>&lt;button onclick="eventEmit(1)"&gt;</textarea>'), isFalse);
+  });
+
+  test('island event helpers are detected in decoded handler attributes', () {
+    expect(tavernIslandReadsStory('<button onclick="event&#69;mit(1)">Paint</button>'), isTrue);
+    expect(tavernIslandReadsStory("<body ONLOAD='&#101;ventMakeFirst(1, paint)'>"), isTrue);
+    expect(tavernIslandReadsStory('<button onclick=eventRemoveList&#x65;ner(1,paint)>Paint</button>'), isTrue);
+    expect(tavernIslandReadsStory('<button onclick=this.dataset.a=1,event&#69;mit(1)>Paint</button>'), isTrue);
+    expect(tavernIslandReadsStory('<button onclick=&#101;ventEmit(1)>Paint</button>'), isTrue);
+    expect(tavernIslandReadsStory('<script>draw()</script><p>event&#69;mit</p>'), isFalse);
+    expect(tavernIslandReadsStory('<button title="event&#69;mit" onclick="draw()">Paint</button>'), isFalse);
+  });
+
+  test('the local void event helper selects only executable island code', () {
+    for (final html in [
+      "<script>eventEmitAndWait('paint');</script>",
+      "<script type='module'>eventEmitAndWait('paint');</script>",
+      "<script language='JavaScript'>eventEmitAndWait('paint');</script>",
+      "<script type='text/javascript'>eventEmitAndWait('paint');</script>",
+      '<button onclick="eventEmitAndWait(\'paint\')">画</button>',
+      '<button onclick="eventEmitAndW&#97;it(\'paint\')">画</button>',
+      '<button onclick=eventEmitAndW&#97;it()>画</button>',
+    ]) {
+      expect(tavernIslandReadsStory(html), isTrue, reason: html);
+    }
+    for (final html in [
+      '<p>eventEmitAndWait</p>',
+      '<script>window.ready=true;</script><p>eventEmitAndWait</p>',
+      '<script type="application/json">{"helper":"eventEmitAndWait"}</script>',
+      '<script type="text/plain">eventEmitAndWait()</script>',
+      '<!-- <script>eventEmitAndWait()</script> -->',
+      '<button title="eventEmitAndWait">画</button>',
+      '<button title="onclick=eventEmitAndWait()">画</button>',
+      '<button onclick="paint()" title="eventEmitAndWait">画</button>',
+      '<button onclick="eventEmitAndWaitLater()">画</button>',
+    ]) {
+      expect(tavernIslandReadsStory(html), isFalse, reason: html);
+    }
+  });
+
+  test('local event cleanup helpers select code without selecting prose or JSON', () {
+    for (final helper in ['eventClearEvent', 'eventClearListener', 'eventClearAll']) {
+      expect(tavernIslandReadsStory('<script>$helper()</script>'), isTrue);
+      expect(tavernIslandReadsStory('<button onclick="$helper()">清理</button>'), isTrue);
+      expect(tavernIslandReadsStory('<p>$helper</p>'), isFalse);
+      expect(tavernIslandReadsStory('<script type="application/json">"$helper"</script>'), isFalse);
+    }
+    expect(tavernIslandReadsStory('<button onclick="eventClear&#65;ll()">清理</button>'), isTrue);
+    expect(tavernIslandReadsStory('<script>window.ready=true;</script><p>eventClearAll</p>'), isFalse);
+  });
+
   test("a status bar's island reads its floor (read only), with jQuery and lodash first", () {
     expect(tavernIslandReadsStory("<script>await waitGlobalInitialized('Mvu');</script>"), isTrue);
     expect(tavernIslandReadsStory("<script>getVariables({type:'message'})</script>"), isTrue);

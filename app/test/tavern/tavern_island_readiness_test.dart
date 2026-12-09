@@ -40,6 +40,7 @@ Future<void> _mount(
   WidgetTester tester,
   Stream<TavernIslandStory> Function() stories, {
   String html = _html,
+  Widget? child,
   bool noScripts = false,
   _Settings? settings,
   ValueNotifier<TavernMessage>? physical,
@@ -64,7 +65,7 @@ Future<void> _mount(
           body: ValueListenableBuilder<TavernMessage>(
             valueListenable: physical ?? AlwaysStoppedAnimation(_physical()),
             builder: (context, message, child) => TavernIslandMessage(chatId: 'chat', message: message, child: child!),
-            child: TavernHtmlIsland(html: html),
+            child: child ?? TavernHtmlIsland(html: html),
           ),
         ),
       ),
@@ -506,6 +507,48 @@ void main() {
     } finally {
       await _unmount(tester, []);
       scroll.dispose();
+    }
+  });
+
+  testWidgets('changing the HTML on a live island updates its story subscription', (tester) async {
+    const plain = '<script>document.title = "ready";</script><p>eventEmit</p>';
+    final html = ValueNotifier(plain);
+    Future<void> show(String value) async {
+      html.value = value;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.pumpAndSettle();
+    }
+
+    try {
+      var reads = 0;
+      await _mount(
+        tester,
+        () {
+          reads++;
+          return Stream.value(_story(current: true));
+        },
+        child: ValueListenableBuilder<String>(
+          valueListenable: html,
+          builder: (_, value, _) => TavernHtmlIsland(html: value),
+        ),
+      );
+      final documents = platform.controllers.single.documents;
+      expect(reads, 0);
+      expect(documents.last, contains(plain));
+      expect(documents.last, isNot(contains('var dshStory=')));
+      const events = '<script>eventMakeFirst("paint", () => {});</script>';
+      await show(events);
+      expect(reads, 1);
+      expect(documents.last, contains(events));
+      expect(_loadedStory(documents.last)['messageId'], 2);
+      await show(plain);
+      expect(documents.last, contains(plain));
+      expect(documents.last, isNot(contains('var dshStory=')));
+      expect(reads, 1);
+    } finally {
+      await _unmount(tester, []);
+      html.dispose();
     }
   });
 
