@@ -112,10 +112,7 @@ void main() {
     expect(() => visitText('API_KEY=sk-••• tail', 12), _privateText);
     final inputs = <String>[];
     final budgets = <int>[];
-    final runner = DiplomaticRunner(
-      _replies('${'\u200b' * 28}API_KEY=sk-••• tail', inputs, budgets),
-      () => 'en',
-    );
+    final runner = DiplomaticRunner(_replies('${'\u200b' * 28}API_KEY=sk-••• tail', inputs, budgets), () => 'en');
     await expectLater(runner.run(guest: _guest, host: _host, gift: VisitGift.tea), _privateText);
     expect(budgets, [1800]);
   });
