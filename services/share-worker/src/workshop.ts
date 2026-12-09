@@ -405,8 +405,8 @@ async function adminRoute(request: Request, env: Env, ctx: Ctx, url: URL): Promi
       need(typeof body.preview === 'string' && body.preview.length > 0 && body.preview.length <= 2_800_000, 'bad_preview');
       try { uploaded = Uint8Array.from(atob(body.preview), value => value.charCodeAt(0)); } catch { throw new WorkshopError('bad_preview'); }
     }
-    // The archive binds its own work id; a row cannot be moved to another id
-    // without repacking the author's bytes. Only the version can be replaced.
+    // Rework preserves the original work id for every package kind.
+    // A different id must go through a new author submission.
     need(body.id === undefined || body.id === source.metadata.id, 'bad_request');
     const sourceName = source.metadata.kind === 'pet' ? 'pet-idle' : source.metadata.kind === 'theme' ? 'theme-preview' : 'companion-preview';
     const meta = metadata({ ...source.metadata,
