@@ -235,6 +235,7 @@ class _Phone {
   final runner = _Runner();
   final account = MemorySecretStore();
   DateTime Function()? currentTime;
+  void Function()? beforeRunnerBuild;
   SocialCardCodec codec = const SocialCardCodec();
   late ProviderContainer container;
   Completer<Duration> waitStarted = Completer();
@@ -273,7 +274,10 @@ class _Phone {
           waitStarted.complete(duration);
           return finishWait.future;
         }),
-        visitRunnerProvider.overrideWithValue(runner),
+        visitRunnerProvider.overrideWith((_) {
+          beforeRunnerBuild?.call();
+          return runner;
+        }),
         socialCardDrafterProvider.overrideWithValue(drafter),
       ],
     );
@@ -385,6 +389,48 @@ void main() {
       expect(guest.state.pace.pace, VisitPace.manual);
     } finally {
       db.close();
+    }
+  });
+
+  test('a failed departure write can retry on the same controller', () async {
+    final watching = guest.container.listen(companionSocialProvider, (_, _) {});
+    try {
+      await pair();
+      final actions = guest.actions;
+      expect(guest.state.pace.pace, VisitPace.manual);
+      final writer = sqlite3.open('${guest.directory.path}/social.sqlite');
+      var runnerBuilds = 0;
+      guest.beforeRunnerBuild = () {
+        guest.beforeRunnerBuild = null;
+        runnerBuilds++;
+        // The runner is first read after the earlier departure renders. Block
+        // only the final render, after outing is set but before run can start.
+        writer.execute('BEGIN IMMEDIATE');
+      };
+      try {
+        await expectLater(
+          actions.sendVisit(host.id, gift: VisitGift.tea),
+          throwsA(isA<SqliteException>().having((e) => e.resultCode, 'SQLITE_BUSY', 5)),
+        );
+        expect(runnerBuilds, 1);
+        expect(writer.autocommit, isFalse);
+        expect(guest.runner.calls, isEmpty);
+      } finally {
+        guest.beforeRunnerBuild = null;
+        if (!writer.autocommit) writer.execute('ROLLBACK');
+        writer.close();
+      }
+
+      await actions.sync();
+      expect(guest.actions, same(actions));
+      expect(guest.state.outing, isNull);
+      expect(guest.runner.calls, isEmpty);
+      await actions.sendVisit(host.id, gift: VisitGift.tea);
+      expect(runnerBuilds, 1);
+      expect(guest.runner.calls, hasLength(1));
+      expect(guest.state.outing?.neighbor.card.fishId, host.id);
+    } finally {
+      watching.close();
     }
   });
 
