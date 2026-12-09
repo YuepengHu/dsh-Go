@@ -99,7 +99,7 @@ String socialInput(String text) {
 
 String socialOutput(String text) {
   final value = socialInput(text);
-  if ((value == redactionMark && _residual.hasMatch(text)) || (value != text && socialInput(value) != value)) {
+  if (value == redactionMark ? _residual.hasMatch(text) : value != text && socialInput(value) != value) {
     throw const SocialException(SocialFailure.privateText);
   }
   return value;
