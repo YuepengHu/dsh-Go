@@ -673,6 +673,7 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
   function followReply(){if(stream){streamScrolled();if(followStream)toBottom();}}
   function clearStream(){
     if(!stream)return;
+    releaseStreamEvents();
     if(streamSize)streamSize.disconnect();
     window.removeEventListener('scroll',streamScrolled);
     stream.remove();stream=null;
@@ -740,7 +741,7 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
       var replied=writing;writing=false;
       // A message drawn as it was is kept, not drawn again: its HTML (and
       // anything a card put in it) stays as it is.
-      var kept=Object.create(null),fresh=[],wanted=new Map(),keptMarks=new Map(),resumeRow=null;
+      var kept=Object.create(null),fresh=[],wanted=new Map(),keptMarks=new Map(),resumeRow=null,keptOwners=0;
       list.forEach(function(e){wanted.set(e.node,e);});
       // Removing obsolete rows first leaves the surviving iframes connected.
       for(var c=chat.firstElementChild,next;c;c=next){
@@ -752,13 +753,14 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
             if(e&&!resume)resume={node:e.node,top:readingTop};
             stopReadingWait();
           }
-          sight.unwatch(c);releaseFronts(c);c.remove();
+          releaseMessageEvents(c);sight.unwatch(c);releaseFronts(c);c.remove();
         }
       }
       for(var i=0;i<list.length;i++){
         var e=list[i],m=kept[e.node||''];
         if(m){
           delete kept[e.node];number(m,e.mesid);
+          if(m._dshEventOwner&&m._dshEventOwner.events.size)keptOwners++;
           if(m._dshMark)keptMarks.set(m._dshMark,marks.get(m._dshMark));
         }
         else{m=mes(e);fresh.push(m);}
@@ -774,6 +776,7 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
       }
       // This also retires rows a card removed before reconciliation.
       marks=keptMarks;
+      reconcileMessageEvents(keptOwners);
       fresh.forEach(dshScope);
       lastList=list;
       if(loaded)renumber();
@@ -802,6 +805,7 @@ ${lowPower ? '$tavernCalmJs  dshCalm();' : ''}
       }
       else if(stream.getAttribute('ch_name')!==(name||'')){stream.setAttribute('ch_name',name||'');stream.setAttribute('aria-label',name||'');stream.querySelector('.name_text').textContent=name||'';}
       if(stream._preview!==html){
+        releaseStreamEvents(true);
         stream._preview=html;
         stream.querySelector('.mes_text').innerHTML=html;
       }
@@ -1159,7 +1163,10 @@ $tavernPrepareFontStylesJs
         var t=target.classList&&target.classList.contains('mes_text')?target:target.querySelector&&target.querySelector('.mes_text');
         if(t){
           var shown=chat.contains(t)?owner(t):null;
-          if(shown){sight.unwatch(shown);releaseFronts(shown);}
+          if(shown){
+            if(shown.parentNode===chat&&shown.querySelector('.mes_text')===t){releaseMessageEvents(shown,true);pruneMessageEvents();}
+            sight.unwatch(shown);releaseFronts(shown);
+          }
           t.innerHTML=fresh.querySelector('.mes_text').innerHTML;
           [].forEach.call(t.querySelectorAll('script'),function(x){if(!inert(x))x.remove();});
           dshScope(t);
@@ -1168,7 +1175,7 @@ $tavernPrepareFontStylesJs
         }
         return Promise.resolve();
       }
-      releaseFronts(m);
+      releaseMessageEvents(m);pruneMessageEvents();releaseFronts(m);
       m.parentNode.replaceChild(fresh,m);marks.delete(m._dshMark);
       sight.unwatch(m);fresh._dshIn=m._dshIn;sight.watch(fresh,m._dshTail);
       dshScope(fresh);
@@ -1510,14 +1517,16 @@ $tavernPrepareFontStylesJs
   if(!window.SillyTavern)window.SillyTavern=SillyTavern;
   // The message the caller is in: the nearest named script on the stack;
   // else a src script while it first runs; else an inline handler's event.
-  function callerMessage(){
+  function messageStack(){
     var limit=Error.stackTraceLimit;Error.stackTraceLimit=200;
-    var stack=String(new Error().stack||'');Error.stackTraceLimit=limit;
+    var stack=String(new Error().stack||'');Error.stackTraceLimit=limit;return stack;
+  }
+  function callerMessage(named,stack){
+    if(stack===undefined)stack=messageStack();
     var k=/dsh-mes-(\\d+)\\.js/.exec(stack),m=k?marked(+k[1]):null;
-    // A named script from a retired row is different from a page caller.
-    if(k)return m&&m.isConnected&&m.dataset.node?m:null;
-    if(document.currentScript)m=owner(document.currentScript);
-    if(!m&&window.event&&window.event.target)m=owner(window.event.target);
+    if(k)return m&&m.isConnected&&m.dataset.node&&(!named||!m._dshReplacedBody)?m:null;
+    if(!m&&document.currentScript)m=owner(document.currentScript);
+    if(!named&&!m&&window.event&&window.event.target)m=owner(window.event.target);
     return m&&m.isConnected&&m.dataset.node?m:undefined;
   }
   // Outside a message it throws, as the public page says.
@@ -1610,19 +1619,77 @@ $tavernPrepareFontStylesJs
   // lower case is the same event (ST writes chat_id_changed for
   // CHAT_CHANGED). An event from the engine is answered once its handlers
   // are done and every engine call made meanwhile has come back.
-  var on={},inflight=[],runningListener=null;
+  var on={},inflight=[],runningListener=null,listenerEvent=null;
+  // The body copy in a displayed row has its own subscriptions. Replacing
+  // its text can retire it while the surrounding row remains connected.
+  function MessageEventOwner(row){this.row=row;this.events=new Set();}
+  var messageEventOwners=new Set(),retiredEventNames=new Set(),messageRowObserver=null;
+  function watchMessageOwner(scope,k){
+    if(!messageEventOwners.size&&typeof MutationObserver==='function'){
+      if(!messageRowObserver)messageRowObserver=new MutationObserver(function(records){
+        records.forEach(function(change){
+          change.removedNodes.forEach(function(row){
+            if(row.parentNode!==chat&&row._dshEventOwner)releaseMessageEvents(row);
+          });
+        });
+        if(retiredEventNames.size)pruneMessageEvents();
+      });
+      messageRowObserver.observe(chat,{childList:true});
+    }
+    messageEventOwners.add(scope);scope.events.add(k);
+  }
+  function releaseMessageEvents(row,keepRow){
+    var scope=row._dshEventOwner;row._dshEventOwner=keepRow?undefined:null;
+    // The replacement strips executable script tags. Only the old body had
+    // named sources on this row; its new inline buttons can subscribe anew.
+    if(keepRow&&row.dataset.node)row._dshReplacedBody=true;
+    if(!scope)return;
+    if(messageEventOwners.delete(scope)&&!messageEventOwners.size&&messageRowObserver)messageRowObserver.disconnect();
+    scope.row=null;
+    scope.events.forEach(function(k){retiredEventNames.add(k);});
+    scope.events.clear();
+  }
+  function pruneMessageEvents(){
+    retiredEventNames.forEach(function(k){
+      var list=on[k];if(!list)return;
+      var kept=list.filter(function(h){return !(h.owner instanceof MessageEventOwner)||h.owner.row;});
+      if(kept.length)on[k]=kept;else delete on[k];
+    });
+    retiredEventNames.clear();
+  }
+  function liveMessageListener(scope){
+    if(!(scope instanceof MessageEventOwner))return true;
+    var row=scope.row;
+    if(row&&row.parentNode===chat&&row.isConnected)return true;
+    if(row)releaseMessageEvents(row);
+    return false;
+  }
+  function releaseStreamEvents(keepRow){
+    if(stream._dshEventOwner){releaseMessageEvents(stream,keepRow);pruneMessageEvents();}
+  }
+  function reconcileMessageEvents(keptOwners){
+    // A card may already have detached the old row before this render.
+    if(keptOwners!==messageEventOwners.size){
+      messageEventOwners.forEach(function(scope){
+        if(scope.row.parentNode!==chat)releaseMessageEvents(scope.row);
+      });
+    }
+    pruneMessageEvents();
+  }
   function evName(n){var u=String(n).toUpperCase();return u==='CHAT_ID_CHANGED'?'CHAT_CHANGED':u;}
   // A listener already there for the event is not added again (酒馆助手's
   // 监听和发送事件 page); first and last move it to that end.
-  function listen(n,fn,once,where){
+  function listen(n,fn,once,where,receiver){
     if(typeof fn!=='function')throw new TypeError('a listener is a function');
-    if(callerMessage()===null)return {stop:function(){}};
+    var scope=listenerOwner(receiver);
+    if(!scope||(scope instanceof MessageEventOwner&&!scope.row))return {stop:function(){}};
+    if(scope instanceof MessageEventOwner)bindInlineEvents(window.event,scope);
     var k=evName(n),list=on[k]||(on[k]=[]);
-    var scope=listenerOwner();
+    if(scope instanceof MessageEventOwner)watchMessageOwner(scope,k);
     var at=list.findIndex(function(h){return h.owner===scope&&h.fn===fn;});
     var h=at>=0?list[at]:{fn:fn,once:once,owner:scope};
     if(at<0&&k===endedMvu){
-      var row=h.owner==='page'?callerMessage():(typeof h.owner==='object'?owner(h.owner):null);
+      var row=scope instanceof MessageEventOwner?scope.row:(scope==='page'?callerMessage():(typeof scope==='object'?owner(scope):null));
       if(row){h.row=weakRow(row);h.data=displayedData(row);}
     }
     if(at<0||where){
@@ -1633,21 +1700,139 @@ $tavernPrepareFontStylesJs
   }
   // Whose a listener is: a card script's (each its own frame there), or this
   // page's; clearing reaches only the caller's own, as one frame's would.
-  function listenerOwner(){
-    if(activeFront)return activeFront;
-    if(runningListener)return runningListener.owner;
-    var s=callerScript();return s?'script:'+s.key:'page';
+  // A named row's callback may click a button that calls back into the
+  // same named row. Keep the sender's source frames at capture, before
+  // that button or its named helpers have entered the new click.
+  var clickSources=new WeakMap();
+  function messageSources(stack){return stack.match(/dsh-mes-\\d+\\.js/g)||[];}
+  chat.addEventListener('click',function(e){
+    if(runScripts)prepareInlineClick(e.target);
+    if(runningListener&&runningListener.owner instanceof MessageEventOwner)
+      clickSources.set(e,messageSources(messageStack()));
+  },true);
+  function enteredMessage(stack,before){
+    var now=messageSources(stack),extra=now.length-before.length;
+    return extra>0&&before.every(function(source,i){return source===now[extra+i];});
   }
-  function others(h){return h.owner!==listenerOwner();}
-  function eventOn(n,fn){return listen(n,fn,false);}
-  function eventOnce(n,fn){return listen(n,fn,true);}
-  function eventMakeFirst(n,fn){return listen(n,fn,false,'first');}
-  function eventMakeLast(n,fn){return listen(n,fn,false,'last');}
+  // A native event attribute closes over its element. Keep a body binding
+  // there for work resumed with no current event. The same button can move
+  // to another row; its next direct click uses the new physical row.
+  var inlineBindings=new WeakMap();
+  function InlineBinding(element,scope){this.element=element;this.only=scope;}
+  function ListenerBinding(scope,number){this.scope=scope;this.number=number;}
+  var pageMethods=new ListenerBinding('page'),expiredMethods=new ListenerBinding(null);
+  function methodReceiver(scope){
+    if(scope instanceof MessageEventOwner)return scope;
+    if(scope==='page')return pageMethods;
+    if(typeof scope==='string'){
+      var frame=frames[scope.slice(7)];
+      if(!frame)return expiredMethods;
+      // A restarted hidden script can have the same key and a new frame.
+      return frame.inlineMethods||(frame.inlineMethods=new ListenerBinding(scope,frame.n));
+    }
+    // A front's document owns its saved methods until pagehide or reload.
+    var lifetime=scope._dshGlobalScope;
+    if(!lifetime||lifetime.closed)return expiredMethods;
+    if(!lifetime.inlineMethods){
+      var binding=lifetime.inlineMethods=new ListenerBinding(scope);
+      (lifetime.stops||(lifetime.stops=new Set())).add(function(){binding.scope=null;});
+    }
+    return lifetime.inlineMethods;
+  }
+  function inlineEventUse(body){
+    if(!body)return false;
+    // A handler assigning an API name keeps the browser's normal binding.
+    var names=/\\bevent(?:On|Once|MakeFirst|MakeLast|RemoveListener|ClearEvent|ClearListener|ClearAll)\\b\\s*(=(?!=|>))?/g,used=false,match;
+    while((match=names.exec(body))){if(match[1])return false;used=true;}
+    return used;
+  }
+  function bindInlineEvents(e,scope){
+    var el=e&&e.currentTarget;
+    if(el&&el.getAttribute&&owner(el)===scope.row&&inlineEventUse(el.getAttribute('on'+e.type)))bindElementEvents(el,scope);
+  }
+  function prepareInlineClick(target){
+    var row=owner(target);
+    if(!row||row.parentNode!==chat||row._dshEventOwner===null)return;
+    for(var el=target;el&&el!==chat;el=el.parentNode){
+      if(el.getAttribute&&inlineEventUse(el.getAttribute('onclick'))){
+        bindElementEvents(el,row._dshEventOwner||(row._dshEventOwner=new MessageEventOwner(row)));
+      }
+      if(el===row)break;
+    }
+  }
+  function bindElementEvents(el,scope){
+    var binding=inlineBindings.get(el);
+    if(binding){
+      if(binding.only!==scope)binding.only=null;
+      return;
+    }
+    if(!Object.isExtensible(el))return;
+    binding=new InlineBinding(el,scope);inlineBindings.set(el,binding);
+    [eventOn,eventOnce,eventMakeFirst,eventMakeLast,eventRemoveListener,eventClearEvent,eventClearListener,eventClearAll].forEach(function(fn){
+      var name=fn.name;
+      if(name in el||(el.form&&name in el.form)||name in document||window[name]!==fn)return;
+      var later=fn.bind(binding);
+      Object.defineProperty(el,name,{configurable:true,get:function(){
+        if(window[name]!==fn)return window[name];
+        // Saving a method during this click preserves that exact body even
+        // if the same button and another suspended callback later move.
+        var e=window.event,row=e&&e.currentTarget===el&&owner(el);
+        var active=row&&row.parentNode===chat&&row._dshEventOwner;
+        // Emitting synchronously keeps the sender's DOM event current. A
+        // listener using a live helper owns the method it reads unless it
+        // enters a different DOM event (for example, by clicking a button).
+        if(runningListener&&e===listenerEvent){
+          active=binding.only&&!liveMessageListener(binding.only)?binding.only:methodReceiver(runningListener.owner);
+        }
+        if(!active)return later;
+        var methods=active.methods||(active.methods=new Map());
+        if(!methods.has(fn))methods.set(fn,fn.bind(active));
+        return methods.get(fn);
+      },set:function(value){
+        Object.defineProperty(this,name,{value:value,writable:true,configurable:true,enumerable:true});
+      }});
+    });
+  }
+  function listenerOwner(receiver){
+    var e=window.event,fresh=runningListener&&e&&e!==listenerEvent,before=fresh&&clickSources.get(e);
+    var stack=before?messageStack():undefined,row=callerMessage(true,stack);
+    if(row===null||(row&&row._dshEventOwner===null))return null;
+    if(receiver instanceof MessageEventOwner)return liveMessageListener(receiver)?receiver:null;
+    if(receiver instanceof ListenerBinding){
+      var scope=receiver.scope;
+      if(!scope||scope==='page')return scope;
+      if(typeof scope==='object')return scope.isConnected?scope:null;
+      var frame=frames[scope.slice(7)];
+      return frame&&frame.n===receiver.number?scope:null;
+    }
+    var binding=receiver instanceof InlineBinding?receiver:null;
+    var direct=binding&&e&&e.currentTarget===binding.element;
+    if(binding&&!direct&&binding.only&&!liveMessageListener(binding.only))return null;
+    if(activeFront)return activeFront;
+    if(runningListener&&!fresh)return runningListener.owner;
+    var s=callerScript();
+    if(s&&(!fresh||runningListener.owner!=='script:'+s.key))return 'script:'+s.key;
+    // The sender's frame is still on the stack when it clicks another row.
+    if(fresh&&row&&row._dshEventOwner===runningListener.owner&&!(before&&enteredMessage(stack,before)))row=null;
+    // Once the same element has served two bodies, its lexical environment
+    // alone cannot identify an unqualified late read. Do not lend it a row.
+    if(!row&&binding&&!direct)return binding.only;
+    if(!row&&e){
+      row=owner(e.currentTarget);
+      if(row&&(row.parentNode!==chat||row._dshEventOwner===null))return null;
+    }
+    if(!row)return 'page';
+    return row._dshEventOwner||(row._dshEventOwner=new MessageEventOwner(row));
+  }
+  function eventOn(n,fn){return listen(n,fn,false,null,this);}
+  function eventOnce(n,fn){return listen(n,fn,true,null,this);}
+  function eventMakeFirst(n,fn){return listen(n,fn,false,'first',this);}
+  function eventMakeLast(n,fn){return listen(n,fn,false,'last',this);}
   function removeListener(k,fn,scope){on[k]=(on[k]||[]).filter(function(h){return h.fn!==fn||h.owner!==scope;});}
-  function eventRemoveListener(n,fn){removeListener(evName(n),fn,listenerOwner());}
-  function eventClearEvent(n){var k=evName(n);on[k]=(on[k]||[]).filter(others);}
-  function eventClearListener(fn){var scope=listenerOwner();for(var k in on)removeListener(k,fn,scope);}
-  function eventClearAll(){for(var k in on)on[k]=on[k].filter(others);}
+  function eventRemoveListener(n,fn){removeListener(evName(n),fn,listenerOwner(this));}
+  function eventClearEvent(n){var k=evName(n),scope=listenerOwner(this);on[k]=(on[k]||[]).filter(function(h){return h.owner!==scope;});}
+  function eventClearListener(fn){var scope=listenerOwner(this);for(var k in on)removeListener(k,fn,scope);}
+  function eventClearAll(){var scope=listenerOwner(this);for(var k in on)on[k]=on[k].filter(function(h){return h.owner!==scope;});}
   var endedMvu='MAG_VARIABLE_UPDATE_ENDED',phaseView=null;
   function displayedData(row){
     var m=msgs[Number(row.getAttribute('mesid'))],node=row.dataset.node;
@@ -1664,13 +1849,14 @@ $tavernPrepareFontStylesJs
   }
   function invokeListener(h,args,view){
     return new Promise(function(ok){
+      if(!liveMessageListener(h.owner)){if(retiredEventNames.size)pruneMessageEvents();ok();return;}
       // A frame can emit synchronously into a different frame or the page.
-      var outer=phaseView,emitter=activeFront,previous=runningListener;
-      phaseView=view||null;runningListener=h;
-      activeFront=typeof h.owner==='object'?h.owner:null;
+      var outer=phaseView,emitter=activeFront,previous=runningListener,previousEvent=listenerEvent;
+      phaseView=view||null;runningListener=h;listenerEvent=window.event;
+      activeFront=typeof h.owner==='object'&&!(h.owner instanceof MessageEventOwner)?h.owner:null;
       var input=view&&clone(view.data),result;
       try{result=h.fn.apply(null,args);ok(result);}finally{
-        phaseView=outer;activeFront=emitter;runningListener=previous;
+        phaseView=outer;activeFront=emitter;runningListener=previous;listenerEvent=previousEvent;
         if(view){
           var wrote=!sameData(input,view.data);
           var async=result&&typeof result.then==='function';
