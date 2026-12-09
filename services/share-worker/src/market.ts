@@ -71,7 +71,7 @@ export function validateCatalog(index: unknown, sidecar: unknown): sidecar is Si
       typeof p.version !== 'string' ||
       !VERSION.test(p.version) ||
       version.version !== p.version ||
-      !['official', 'community'].includes(String(p.tier)) ||
+      (p.tier !== 'official' && p.tier !== 'community') ||
       !localized(p.title) ||
       !localized(p.summary) ||
       !record(p.dshGo) ||
