@@ -398,7 +398,7 @@ class RealCompanionSocialController extends CompanionSocialController {
     if (code.fishId == _self.fishId) throw const SocialException(SocialFailure.ownInvite);
     if (_db.scannedInviteUsed(code.fishId, code.token)) throw const SocialException(SocialFailure.inviteUsed);
     if (_db.isBlocked(code.fishId)) throw const SocialException(SocialFailure.neighborGone);
-    if (_db.neighborWire(code.fishId) != null) throw const SocialException(SocialFailure.alreadyNeighbors);
+    if (_db.hasNeighbor(code.fishId)) throw const SocialException(SocialFailure.alreadyNeighbors);
     final to = await _client.getCard(code.fishId);
     _checkLive(epoch);
     if (to == null) throw const SocialException(SocialFailure.neighborGone);
@@ -580,7 +580,7 @@ class RealCompanionSocialController extends CompanionSocialController {
       );
       return true;
     }
-    if (_db.neighborWire(id) == null) return true;
+    if (!_db.hasNeighbor(id)) return true;
     _db.updateNeighbor(from.card, from.json);
     if (mail.kind != 'postcard') return true;
     // The relay does not carry a host-card version. While a fresh outfit is
