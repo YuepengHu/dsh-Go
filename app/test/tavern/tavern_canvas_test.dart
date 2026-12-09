@@ -441,6 +441,7 @@ void main() {
     expect(open, contains("m.className='mes'"));
     expect(open, contains("m.setAttribute('mesid'"));
     expect(open, contains('DshTavern.postMessage'));
+    expect(open, contains("call('snapshot',{canvasMessages:true})"));
     expect(open, contains('var userLabel="你"'));
     expect(open, isNot(contains('Content-Security-Policy')));
     // Component tags are Web Components there, in the reader's words.
