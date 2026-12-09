@@ -555,6 +555,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     // is drawn from the stream, so the rest staying as they were is nothing
     // to draw again.
     if (_running && _sameBesides(_messages, messages, _streamNode) && hasOlder == _hasOlder) return;
+    ref.read(_displayRolesProvider(widget.chatId).notifier).update(messages);
     ref.read(tavernDisplayDepthsProvider(widget.chatId).notifier).update(messages);
     if (!_canvasOn) _pruneCanvasHtml();
     setState(() {
@@ -569,10 +570,9 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
     if (old == null || old.length != next.length) return false;
     for (var i = 0; i < old.length; i++) {
       final (a, b) = (old[i], next[i]);
-      if (a.nodeId != b.nodeId) return false;
+      if (a.nodeId != b.nodeId || a.role != b.role) return false;
       if (a.nodeId == streaming) continue;
       if (a.speaker != b.speaker ||
-          a.role != b.role ||
           a.text != b.text ||
           a.reasoning != b.reasoning ||
           a.hidden != b.hidden ||
@@ -714,8 +714,10 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
       }
       final extra = earlier.length > _page;
       final page = extra ? earlier.sublist(earlier.length - _page) : earlier;
+      final messages = [...page, ...shown];
+      ref.read(_displayRolesProvider(widget.chatId).notifier).update(messages);
       setState(() {
-        _messages = [...page, ...shown];
+        _messages = messages;
         _hasOlder = extra;
       });
     } catch (_) {
@@ -1801,6 +1803,7 @@ class _TavernChatPageState extends ConsumerState<TavernChatPage> {
         characterId != null &&
         ref.watch(tavernSettingsProvider.select((s) => s.cardTheme)) &&
         !ref.watch(tavernCharacterDetailProvider(characterId).select((d) => d.hasValue || d.hasError));
+    ref.watch(_displayRolesProvider(widget.chatId).notifier);
     ref.watch(tavernDisplayDepthsProvider(widget.chatId).notifier);
     final messages = themePending ? null : _messages;
     final (String status, StatusTone tone) = switch (()) {
@@ -2979,6 +2982,22 @@ Widget _beside(Widget? stage, Widget story) => stage == null
         ],
       );
 
+/// Role is a display input even when the node, text and depth are unchanged.
+final _displayRolesProvider = NotifierProvider.autoDispose.family<_DisplayRoles, Map<String, TavernRole>, String>(
+  (chatId) => _DisplayRoles(),
+);
+
+class _DisplayRoles extends Notifier<Map<String, TavernRole>> {
+  @override
+  Map<String, TavernRole> build() => const {};
+
+  void update(List<TavernMessage> rows) {
+    final roles = state;
+    if (roles.length == rows.length && rows.every((row) => roles[row.nodeId] == row.role)) return;
+    state = {for (final row in rows) row.nodeId: row.role};
+  }
+}
+
 /// Depth is relative to the newest visible non-system floor; older pages
 /// prepended above the window do not shift any floor already shown.
 final tavernDisplayDepthsProvider = NotifierProvider.autoDispose.family<TavernDisplayDepths, Map<String, int?>, String>(
@@ -3020,6 +3039,11 @@ final _displayPresetProvider = FutureProvider.autoDispose.family<String?, String
 /// never stored. The text as written until that comes, or if it cannot.
 final tavernShownTextProvider = FutureProvider.autoDispose.family<String, (String, String, String)>((ref, key) async {
   final (chatId, nodeId, text) = key;
+  final roles = _displayRolesProvider(chatId);
+  final previous = ref.read(roles)[nodeId];
+  // Keep an absent floor's pass while it leaves the view. Re-selecting that
+  // physical node with a different role must also refresh a still-live key.
+  final role = ref.watch(roles.select((path) => path[nodeId] ?? previous));
   ref.watch(tavernDisplayRulesProvider);
   final tavern = ref.watch(tavernProvider);
   final queue = ref.watch(_displayQueueProvider);
@@ -3037,7 +3061,7 @@ final tavernShownTextProvider = FutureProvider.autoDispose.family<String, (Strin
       final initial = ref.read(positions);
       final known = initial.containsKey(nodeId);
       final depth = initial[nodeId];
-      final shown = await tavern.displayText(chatId, nodeId: nodeId, text: text, depth: depth);
+      final shown = await tavern.displayText(chatId, nodeId: nodeId, text: text, role: role, depth: depth);
       if (!ref.mounted || shown.superseded) return text;
       if (shown.depthLimits.isEmpty) return shown.text;
       // The path can move while the worker is formatting this floor. Publish
