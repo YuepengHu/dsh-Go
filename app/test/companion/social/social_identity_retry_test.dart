@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:dsh_app/companion/social/companion_social_controller.dart';
 import 'package:dsh_app/companion/social/social_client.dart';
 import 'package:dsh_app/companion/social/social_identity.dart';
 import 'package:dsh_app/companion/social/social_models.dart';
