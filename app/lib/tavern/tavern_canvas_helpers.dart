@@ -58,7 +58,7 @@ const _js = r'''
   // them as MVU's own does. A card's import of MagVarUpdate is this.
   var MVU_EVENTS={VARIABLE_INITIALIZED:'mag_variable_initialized',VARIABLE_UPDATE_STARTED:'mag_variable_update_started',
     COMMAND_PARSED:'mag_command_parsed',VARIABLE_UPDATE_ENDED:'mag_variable_update_ended'};
-  var mvuImport=/import\s*(?:[\w*{}\s,]+from\s*)?(['"])[^'"\n]*MagVarUpdate[^'"\n]*\1\s*;?/g;
+  var mvuImport=/import\s*(?:[\w*{}\s,]+from\s*)?(['"])[^'"\n]*MagVarUpdate[^'"\n]*\1/g;
   function withoutMvuImport(code){return mvuWanted?String(code).replace(mvuImport,'/* MagVarUpdate: built in */'):code;}
   function isMvuSrc(src){return mvuWanted&&/MagVarUpdate/i.test(String(src||''));}
   function reportIssues(list){if(list&&list.length)post({type:'issues',issues:list});}
