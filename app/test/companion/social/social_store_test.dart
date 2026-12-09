@@ -488,7 +488,7 @@ void main() {
 
   test('automatic scheduling reads a settled clock without taking a write lock', () {
     final writer = sqlite3.open('${root.path}/social.sqlite');
-    addTearDown(writer.dispose);
+    addTearDown(writer.close);
     void read(DateTime? expected) {
       writer.execute('BEGIN IMMEDIATE');
       try {
