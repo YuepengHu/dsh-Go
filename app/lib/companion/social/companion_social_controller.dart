@@ -420,11 +420,9 @@ class RealCompanionSocialController extends CompanionSocialController {
   );
 
   @override
-  Future<void> sync() async {
-    final poll = _syncing ??= _ordered(_poll).whenComplete(() => _syncing = null);
-    await poll;
+  Future<void> sync() => _syncing ??= _ordered(_poll).whenComplete(() => _syncing = null).then((_) async {
     if (ref.mounted) await _local(_draftRosterIfNeeded);
-  }
+  });
 
   Future<void> _poll() async {
     _render();
