@@ -9,6 +9,8 @@
 import 'dart:convert';
 import 'dart:ui' show Color;
 
+import 'package:html/parser.dart' show parse;
+
 import 'tavern_code_spans.dart';
 import 'tavern_components.dart';
 import 'tavern_display_format.dart';
@@ -71,7 +73,23 @@ String _scriptsOf(String html) => [
       if (tag[1] != null)
         for (final m in _handler.allMatches(tag[0]!))
           if (m[1] != null) m[2] ?? m[3] ?? m[4]!,
+  ..._adjacentHandlersOf(html),
 ].join('\n');
+
+// A slash or a quoted attribute can be followed by another attribute without a
+// space. Parse only this hint, and keep the old conservative code extraction.
+Iterable<String> _adjacentHandlersOf(String html) sync* {
+  if (!_adjacentHandler.hasMatch(html)) return;
+  for (final element in parse(html).querySelectorAll('*')) {
+    for (final attr in element.attributes.entries) {
+      final name = attr.key;
+      if (name is String && _eventAttribute.hasMatch(name)) yield attr.value;
+    }
+  }
+}
+final _adjacentHandler = RegExp(r'''[/'"]on[a-z]+\s*=''', caseSensitive: false);
+final _eventAttribute = RegExp(r'^on[a-z]+$');
+
 final _scriptBody = RegExp(r'<script\b[^>]*>([\s\S]*?)</script\s*>', caseSensitive: false);
 // Skip comments and quoted values on other attributes when collecting handlers.
 final _hasHandler = RegExp(r'\son[a-z]+\s*=', caseSensitive: false);
@@ -263,13 +281,16 @@ String _htmlOf(String segment) {
 /// Whether [html]'s scripts read the story or use 酒馆助手's interfaces (a
 /// status bar drawing its floor's variables, a notice by toastr): then its
 /// island is told the story and given them (tavern_island_story.dart).
-bool tavernIslandReadsStory(String html) => _readsStory.hasMatch(html) || tavernIslandFormatsMessages(html);
+bool tavernIslandReadsStory(String html) =>
+    _readsStory.hasMatch(html) ||
+    _adjacentHandlersOf(html).any(_handlerReadsStory.hasMatch) ||
+    tavernIslandFormatsMessages(html);
 
-final _readsStory = RegExp(
-  r'(<script\b|\son[a-z]+\s*=)[\s\S]*\b(getVariables|getAllVariables|Mvu|getChatMessages|getCurrentMessageId|'
-  r'TavernHelper|formatAsDisplayedMessage|refreshOneMessage|eventOnButton|getButtonEvent|getLastMessageId|waitGlobalInitialized|initializeGlobal|SillyTavern|getContext|toastr|eventOn|eventOnce)\b',
-  caseSensitive: false,
-);
+const _storyApi = r'\b(getVariables|getAllVariables|Mvu|getChatMessages|getCurrentMessageId|'
+    r'TavernHelper|formatAsDisplayedMessage|refreshOneMessage|eventOnButton|getButtonEvent|getLastMessageId|'
+    r'waitGlobalInitialized|initializeGlobal|SillyTavern|getContext|toastr|eventOn|eventOnce)\b';
+final _readsStory = RegExp(r'(<script\b|\son[a-z]+\s*=)[\s\S]*' + _storyApi, caseSensitive: false);
+final _handlerReadsStory = RegExp(_storyApi, caseSensitive: false);
 
 /// Dynamic namespace or imported scripts can call the synchronous formatter.
 bool tavernIslandFormatsMessages(String html) => _formatsMessages.hasMatch(_scriptsOf(html)) || _externalScript.hasMatch(html);
@@ -277,7 +298,8 @@ final _formatsMessages = RegExp(r'\b(?:formatAsDisplayedMessage|import)\b|\bTave
 final _externalScript = RegExp(r'<script\b[^>]*\ssrc\s*=', caseSensitive: false);
 
 /// Whether [html] carries a script of its own, or an inline handler.
-bool tavernIslandHasScript(String html) => _script.hasMatch(html) && !_onlyJsonData.hasMatch(html);
+bool tavernIslandHasScript(String html) =>
+    (_script.hasMatch(html) || _adjacentHandlersOf(html).isNotEmpty) && !_onlyJsonData.hasMatch(html);
 
 // A stand-alone JSON data block has no card code to observe globals. Accept only
 // this entire element: extra attributes, siblings or markup in its raw text
