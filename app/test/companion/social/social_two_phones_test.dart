@@ -554,7 +554,7 @@ void main() {
     final recipient = await SocialIdentity.load(guest.identity);
     final delivered = [
       for (final frame in worker.mail[guestId]!)
-        await openSocialMail(recipient, base64Url.decode(frame['body']! as String)),
+        await openSocialMail(recipient, base64Url.decode(base64Url.normalize(frame['body']! as String))),
     ];
     final confirmations = delivered.where((mail) => mail.kind == 'pair_ok').toList();
     expect(confirmations, hasLength(1));
