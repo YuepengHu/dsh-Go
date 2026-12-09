@@ -261,6 +261,25 @@ String tavernStoryHtml(String text, {bool streaming = false}) {
     }
     at = f.end;
   }
+  // Keep complete fences first. Only a remaining ordinary code tail can
+  // end at EOF; any earlier markup keeps the existing HTML/prose route.
+  if (!streaming &&
+      at < source.length &&
+      (source.indexOf('```', at) >= 0 || source.indexOf('~~~', at) >= 0)) {
+    final tail = tavernStreamFence.allMatches(source, at).firstOrNull;
+    if (tail != null && tail.end == source.length) {
+      final markup = source.indexOf('<');
+      if (markup < 0 || markup >= tail.start) {
+        final body = tail[3]!;
+        if (!tavernFenceIsHtml(tail[2]!, body)) {
+          prose(at, tail.start);
+          final lang = _lang.stringMatch(tail[2]!.trim())!.toLowerCase();
+          out.add('<pre><code${lang.isEmpty ? '' : ' class="language-$lang"'}>${_escape(body)}</code></pre>');
+          at = tail.end;
+        }
+      }
+    }
+  }
   prose(at, source.length);
   return out.join('\n');
 }
