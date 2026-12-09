@@ -111,6 +111,10 @@ class RealCompanionSocialController extends CompanionSocialController {
   });
 
   Future<void> _open() async {
+    final identityState = ref.read(socialIdentityProvider);
+    if (identityState.hasError && !identityState.isLoading) {
+      ref.invalidate(socialIdentityProvider);
+    }
     _self = await ref.read(socialIdentityProvider.future);
     _checkLive();
     final store = ref.read(socialStoreProvider);
