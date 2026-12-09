@@ -113,11 +113,11 @@ String socialVisibleField(String text, [int? limit]) {
     // Preserve offsets so only the surviving prefix can count as visible writing.
     var end = shown.length;
     final words = text.replaceAllMapped(_credentialMarks, (m) {
-      if (m.end - redactionMark.length < end &&
-          end < m.end &&
-          redactDiagnostics(shown, truncateLongLines: false) != shown) {
+      final valueStart = m.start + (m[1]?.length ?? 0);
+      final start = m[1] == null ? m.end - redactionMark.length : valueStart;
+      if (start < end && end < m.end && redactDiagnostics(shown, truncateLongLines: false) != shown) {
         // Keep the assignment head, but drop the partial value that the guard would rewrite.
-        end = m.start + (m[1]?.length ?? 0);
+        end = valueStart;
       }
       return ' ' * (m.end - m.start);
     });
