@@ -1249,6 +1249,10 @@ $tavernPrepareFontStylesJs
   var card=$cardJson,cardId=$cardIdJson;
   function isCurrent(n){return !!card&&(n==null||n==='current'||n===card.name||n===cardId);}
   function getCurrentCharacterName(){return card?card.name||null:null;}
+  function displayCharacterName(){
+    var nickname=card&&card.nickname;
+    return typeof nickname==='string'&&nickname!==''?nickname:getCurrentCharacterName();
+  }
   function getCurrentCharacterId(){return card?cardId:null;}
   function getCharacter(n){
     return attempt(function(){

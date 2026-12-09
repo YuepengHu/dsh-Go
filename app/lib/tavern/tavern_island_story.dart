@@ -34,6 +34,7 @@ final class TavernIslandStory {
     this.characterName = '',
     this.characterId,
     this.displayRules,
+    this.legacyRegexMacros,
   });
 
   final Map<String, TavernIslandFloor> floors;
@@ -52,6 +53,7 @@ final class TavernIslandStory {
   final String characterName;
   final String? characterId;
   final List<Object?> Function()? displayRules;
+  final bool? legacyRegexMacros;
 
 
   factory TavernIslandStory.of(TavernScriptSnapshot s) {
@@ -78,6 +80,7 @@ final class TavernIslandStory {
     late final rules = _displayRules(readRegex());
     return TavernIslandStory(
       displayRules: () => rules,
+      legacyRegexMacros: s.resourceReader('legacyRegexMacros')() as bool?,
       floors: floors,
       last: last,
       words: words,
@@ -147,6 +150,7 @@ final class TavernIslandStory {
       if (format)
         'display': {
           'rules': displayRules?.call() ?? const [],
+          if (legacyRegexMacros != null) 'legacyRegexMacros': legacyRegexMacros,
           for (final role in ['assistant', 'user'])
             role: words.entries.where((e) => !e.value.hidden && e.value.role == role).lastOrNull?.key ?? -1,
         },

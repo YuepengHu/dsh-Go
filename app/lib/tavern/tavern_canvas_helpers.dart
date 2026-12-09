@@ -141,6 +141,7 @@ const _js = r'''
   // page's copy. {{get_message_variable::path}} and
   // {{format_message_variable::path}} read the message the caller is in (or
   // the latest); a path that is not there leaves the macro as written.
+  function displayLegacyRegexMacros(){return res.legacyRegexMacros;}
   function displayRules(){return (res.regex||{}).rules||[];}
   function displayMessage(id){return msgs[id];}
   function lastDisplayRole(role){

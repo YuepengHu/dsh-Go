@@ -50,27 +50,47 @@ const tavernDisplayFormatJs = r'''
     return lines;
   }
   function toYaml(v){var flat=yamlValue(v);return (flat!==null?flat:yamlLines(v,'').join('\n')).replace(/\s+$/,'');}
-  function substitudeMacros(text){
+  var macroControls={'\n':'\\n','\r':'\\r','\t':'\\t','\v':'\\v','\f':'\\f','\0':'\\0'};
+  function macroText(value,escaped){
+    if(!escaped||typeof value!=='string')return value;
+    return value.replace(/[\\.^$*+?{}[\]\/|()\n\r\t\v\f\0]/g,function(c){return macroControls[c]||'\\'+c;});
+  }
+  function variableMacro(value,escaped,legacy){
+    if(value===undefined)return '';
+    if(!escaped||legacy===undefined){
+      return typeof value==='object'?JSON.stringify(value):String(macroText(value,escaped));
+    }
+    // getvar reads numeric values (including numeric strings) before either engine's expansion hook.
+    if((value===null||typeof value!=='object'||Array.isArray(value))&&
+        !(typeof value==='string'&&value.trim()==='')){
+      var n=Number(value);if(!Number.isNaN(n))value=n;
+    }
+    if(legacy)return String(macroText(value,true));
+    return macroText(typeof value==='object'?JSON.stringify(value):String(value),true);
+  }
+  function substitudeMacros(text){return expandMacros(text,false,displayCharacterName());}
+  function expandMacros(text,escaped,characterName){
+    var legacy=escaped?displayLegacyRegexMacros():undefined;
     var chat=null,global=null;
     return String(text).replace(/\{\{([^{}]*)\}\}/g,function(all,inner){
       var at=inner.indexOf('::'),name=(at<0?inner:inner.slice(0,at)).trim().toLowerCase(),arg=at<0?'':inner.slice(at+2);
-      if(name==='user')return getCurrentPersonaName()||'';
-      if(name==='char')return getCurrentCharacterName()||'';
+      if(name==='user')return macroText(getCurrentPersonaName()||'',escaped);
+      if(name==='char')return macroText(characterName||'',escaped);
       if(name==='lastmessageid')return String(getLastMessageId());
       if(name==='getvar'){
         if(!chat)chat=getVariables({type:'chat'});
-        var c=chat[arg.trim()];return c===undefined?'':typeof c==='object'?JSON.stringify(c):String(c);
+        var c=chat[arg.trim()];return variableMacro(c,escaped,legacy);
       }
       if(name==='getglobalvar'){
         if(!global)global=getVariables({type:'global'});
-        var g=global[arg.trim()];return g===undefined?'':typeof g==='object'?JSON.stringify(g):String(g);
+        var g=global[arg.trim()];return variableMacro(g,escaped,legacy);
       }
       if(name==='get_message_variable'||name==='format_message_variable'){
         var v=dig(displayFloor===null?messageVariables():getVariables({type:'message',message_id:displayFloor}),macroPath(arg));
         if(v===undefined)return all;
-        if(name==='format_message_variable')return toYaml(noDollar(v));
-        if(typeof v==='string')return v;
-        return v===null?'null':JSON.stringify(v);
+        if(name==='format_message_variable')return macroText(toYaml(noDollar(v)),escaped);
+        var text=typeof v==='string'?v:JSON.stringify(v);
+        return macroText(text,escaped&&(legacy!==undefined||typeof v==='string'));
       }
       return all;
     });
@@ -86,12 +106,13 @@ const tavernDisplayFormatJs = r'''
     var m=/^\/([\s\S]+)\/([dgimsuvy]*)$/.exec(String(s));
     try{return m?new RegExp(m[1],m[2]):new RegExp(String(s));}catch(e){return null;}
   }
-  function trimmed(s,trims){
-    [].concat(trims||[]).forEach(function(t){if(t)s=s.split(substitudeMacros(t)).join('');});
+  function trimmed(s,trims,characterName){
+    [].concat(trims||[]).forEach(function(t){if(t)s=s.split(expandMacros(t,false,characterName)).join('');});
     return s;
   }
   function formatAsTavernRegexedString(text,source,destination,o){
     var place=placements[source],depth=o&&typeof o.depth==='number'?o.depth:null,out=String(text);
+    var trimName=o&&typeof o.character_name==='string'?o.character_name:getCurrentCharacterName();
     if(!place)throw new TypeError('source is one of '+Object.keys(placements).join(', '));
     if(destination!=='display'&&destination!=='prompt')throw new TypeError('destination is display or prompt');
     displayRules().forEach(function(rule){
@@ -100,7 +121,9 @@ const tavernDisplayFormatJs = r'''
       if(!legacy&&(destination==='display'?!x.markdownOnly:!x.promptOnly))return;
       if(depth!==null&&((typeof x.minDepth==='number'&&x.minDepth>=-1&&depth<x.minDepth)||
         (typeof x.maxDepth==='number'&&x.maxDepth>=0&&depth>x.maxDepth)))return;
-      var pattern=x.substituteRegex?substitudeMacros(x.findRegex||''):x.findRegex||'';
+      var mode=x.substituteRegex,pattern=x.findRegex||'';
+      if(typeof mode==='string')mode=Number(mode);
+      if(mode===true||mode===1||mode===2)pattern=expandMacros(pattern,mode===2,displayCharacterName());
       var plan=regexPlans.get(rule);
       if(!plan){plan={};regexPlans.set(rule,plan);}
       if(plan.pattern!==pattern){plan.pattern=pattern;plan.find=regexFrom(pattern);}
@@ -118,7 +141,7 @@ const tavernDisplayFormatJs = r'''
         var args=[].slice.call(arguments),groups=typeof args[args.length-1]==='object'?args[args.length-1]:{};
         return substitudeMacros(plan.template.replace(/\$(\d+)|\$<([^>]+)>/g,function(all,n,name){
           var m=n!==undefined?args[+n]:(groups||{})[name];
-          return m?trimmed(String(m),x.trimStrings):'';
+          return m?trimmed(String(m),x.trimStrings,trimName):'';
         }));
       });
     });
@@ -238,7 +261,7 @@ const tavernDisplayFormatJs = r'''
     var previous=displayFloor;displayFloor=id;
     try{
       var expanded=substitudeMacros(text);
-      var filtered=formatAsTavernRegexedString(expanded,m.role==='user'?'user_input':'ai_output','display',{depth:last-id});
+      var filtered=formatAsTavernRegexedString(expanded,m.role==='user'?'user_input':'ai_output','display',{depth:last-id,character_name:m.name});
       return displayedHtml(filtered);
     }finally{displayFloor=previous;}
   }

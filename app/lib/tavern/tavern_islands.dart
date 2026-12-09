@@ -599,7 +599,9 @@ const _storyJs = r'''
   function getLastMessageId(){return d.last;}
   function getCurrentPersonaName(){return d.name1;}
   function getCurrentCharacterName(){return d.name2;}
+  function displayCharacterName(){return d.name2;}
   function messageVariables(){return d.data||{};}
+  function displayLegacyRegexMacros(){return d.display&&d.display.legacyRegexMacros;}
   function displayRules(){
     if(!d.display)throw displayError('Display regexes were not requested by this island.');
     return d.display.rules;
