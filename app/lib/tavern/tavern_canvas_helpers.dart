@@ -38,7 +38,7 @@ const _js = r'''
 
   // initializeGlobal / waitGlobalInitialized: what one script shares with
   // the others (MVU shares Mvu so), on this page and in every script's frame.
-  var globals={},globalWaiters=new Map();
+  var globals=Object.create(null),globalWaiters=new Map();
   function initializeGlobal(name,value){
     name=String(name);globals[name]=value;window[name]=value;
     if(shared.indexOf(name)<0)shared.push(name);
