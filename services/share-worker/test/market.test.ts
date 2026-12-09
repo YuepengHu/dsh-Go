@@ -168,6 +168,30 @@ describe('market routes', () => {
     expect(f).not.toHaveBeenCalled();
     expect((await worker.fetch(request('/p/absent'), c.env, c.ctx)).status).toBe(404);
   });
+  it.each(['GET', 'HEAD'])('returns 404 for an unlisted constructor package on %s', async (method) => {
+    const c = setup();
+    upstream();
+    const r = await worker.fetch(request('/p/constructor', method), c.env, c.ctx);
+    expect(r.status).toBe(404);
+    expect(r.headers.get('cache-control')).toBe('no-store');
+    const body = await r.text();
+    if (method === 'HEAD') expect(body).toBe('');
+    else expect(body).toContain('Plugin not listed');
+  });
+  it.each(['GET', 'HEAD'])('serves an explicitly listed constructor package on %s', async (method) => {
+    const c = setup(), d = docs();
+    d.index.plugins[0]!.name = 'constructor';
+    Object.assign(d.sidecar, { plugins: { constructor: structuredClone(entry) } });
+    upstream(d);
+    const r = await worker.fetch(request('/p/constructor', method, { 'Accept-Language': 'en' }), c.env, c.ctx);
+    expect(r.status).toBe(200);
+    const body = await r.text();
+    if (method === 'HEAD') expect(body).toBe('');
+    else {
+      expect(body).toContain('Search the web');
+      expect(body).toContain('dshgo://go.dshtui.com/p/constructor');
+    }
+  });
   it('validates package identity, audit shape and paired pinned versions', () => {
     expect(packageFromPath('/p/%40scope%2Fplugin')).toBe('@scope/plugin');
     expect(packageFromPath('/p/plain-plugin')).toBe('plain-plugin');
