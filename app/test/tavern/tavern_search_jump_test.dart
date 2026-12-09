@@ -96,7 +96,26 @@ void main() {
         // One adjacent viewport beyond this target is ample room to materialise it.
         expect(laidOut.where((index) => index >= target + 10), isEmpty);
       }
+      // The search locates a built row, including the viewport cache. The
+      // production caller then reveals its GlobalKey with these same options.
+      final materialized = find.byKey(ValueKey(target), skipOffstage: false);
+      expect(materialized, findsOneWidget);
+      final beforeReveal = controller.offset;
+      final reveal = Scrollable.ensureVisible(
+        tester.element(materialized),
+        alignment: 0.5,
+        duration: const Duration(milliseconds: 280),
+      );
+      await tester.pumpAndSettle();
+      await reveal;
       expect(find.byKey(ValueKey(target)), findsOneWidget);
+      final targetStart = tallCount * tallHeight + (target - tallCount) * shortHeight;
+      final centeredOffset = targetStart - (640 - shortHeight) / 2;
+      expect(controller.offset, greaterThan(beforeReveal));
+      expect(controller.offset, closeTo(centeredOffset, 0.1));
+      final rect = tester.getRect(materialized);
+      expect(rect.top, closeTo((640 - shortHeight) / 2, 0.1));
+      expect(rect.bottom, closeTo((640 + shortHeight) / 2, 0.1));
     });
   }
 
