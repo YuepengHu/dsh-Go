@@ -1032,6 +1032,48 @@ void main() {
     expect(guest.state.pendingPairs, isEmpty);
   });
 
+  test('withdrawing a waiting request during inbox fetch ignores a later confirmation locally', () async {
+    final invite = (await host.actions.createInvite())!;
+    await guest.actions.acceptInvite(invite.link.toString());
+    final guestInbox = '/api/fish/v1/${guest.id}/mail';
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    worker.beforeRequest = (request) async {
+      if (request.method == 'GET' && request.url.path == guestInbox && !entered.isCompleted) {
+        entered.complete();
+        await release.future;
+      }
+    };
+    final errors = <Object>[];
+    final operations = <Future<void>>[];
+    try {
+      operations.add(guest.actions.sync().catchError(errors.add));
+      await entered.future.timeout(const Duration(seconds: 5));
+      expect(guest.state.pendingPairs.single.card.fishId, host.id);
+      expect(guest.state.pendingPairs.single.refused, isNull);
+      expect(guest.state.neighbors, isEmpty);
+      expect(worker.mail[guest.id], isEmpty);
+      operations.add(guest.actions.dismissPendingPair(host.id).catchError(errors.add));
+      // The issuer only processes the original request after its sender clicks Withdraw.
+      await host.actions.sync();
+      expect(host.state.neighbors.single.card.fishId, guest.id);
+      expect(worker.mail[guest.id], hasLength(1));
+    } finally {
+      worker.beforeRequest = null;
+      release.complete();
+      await Future.wait(operations);
+    }
+    expect(errors, isEmpty);
+    expect(worker.mail[guest.id], isEmpty);
+    expect(guest.state.pendingPairs, isEmpty);
+    expect(guest.state.neighbors, isEmpty);
+
+    guest.restart();
+    await guest.actions.sync();
+    expect(guest.state.pendingPairs, isEmpty);
+    expect(guest.state.neighbors, isEmpty);
+  });
+
   test('a withdrawn issuer keeps the request until an approved card can carry its refusal', () async {
     final invite = (await host.actions.createInvite())!;
     final issuerId = host.id;
