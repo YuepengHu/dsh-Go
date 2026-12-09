@@ -417,19 +417,24 @@ async function adminRoute(request: Request, env: Env, ctx: Ctx, url: URL): Promi
     need(!holder || sameOwner(holder, source.owner), 'owner_conflict', 409);
     need(!previous.state.withdrawn.some(withdrawal => releaseId(withdrawal) === target), 'version_withdrawn', 409);
     need(!existing || existing.sha256 === meta.sha256 && existing.size === meta.size, 'version_rewritten', 409);
-    const bytes = await blobBytes(env, source.metadata), validation = validatePack(bytes, meta, MAX_MOC_VERSION);
-    // An explicit PNG replaces derivation; otherwise a declared preview source
-    // is derived from the archive exactly as a normal submission would be.
-    let preview: PublicPreview | undefined, image: Uint8Array | undefined;
-    if (uploaded !== undefined) {
-      const info = validatePublicPng(uploaded), digest = await sha256(uploaded);
-      preview = { path: previewUrl(meta, digest), sha256: digest, size: uploaded.length, width: info.width, height: info.height };
-      image = uploaded;
-    } else if (meta.previewSource !== undefined) {
-      const derived = await derivePreview(bytes, meta);
-      if (derived) { preview = derived.descriptor; image = derived.bytes; }
-    }
-    if (preview && image) await putPreview(env, preview, image);
+    const release = largeArchiveLease(source.metadata.size);
+    let validation: ReturnType<typeof validatePack>, preview: PublicPreview | undefined;
+    try {
+      const bytes = await blobBytes(env, source.metadata);
+      validation = validatePack(bytes, meta, MAX_MOC_VERSION);
+      // An explicit PNG replaces derivation; otherwise a declared preview source
+      // is derived from the archive exactly as a normal submission would be.
+      let image: Uint8Array | undefined;
+      if (uploaded !== undefined) {
+        const info = validatePublicPng(uploaded), digest = await sha256(uploaded);
+        preview = { path: previewUrl(meta, digest), sha256: digest, size: uploaded.length, width: info.width, height: info.height };
+        image = uploaded;
+      } else if (meta.previewSource !== undefined) {
+        const derived = await derivePreview(bytes, meta);
+        if (derived) { preview = derived.descriptor; image = derived.bytes; }
+      }
+      if (preview && image) await putPreview(env, preview, image);
+    } finally { release(); }
     const now = new Date().toISOString(), state = editState(previous), fresh = await newSubmissionId(state, source.owner);
     const submission: Submission = { submissionId: fresh, owner: source.owner, metadata: meta, status: 'pending',
       createdAt: now, updatedAt: now, submittedAt: now, validation, ...(preview ? { preview } : {}) };
