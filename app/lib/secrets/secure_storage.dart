@@ -34,7 +34,7 @@ final _androidCryptoFailure = RegExp(
   multiLine: true,
 );
 final _androidMissingKey = RegExp(
-  r'^java\.lang\.Exception: (?:No (?:key|certificate) found under alias: |Not an instance of a PrivateKey)',
+  r'^(?:Caused by: )?java\.lang\.Exception: (?:No (?:key|certificate) found under alias: |Not an instance of a PrivateKey)',
   multiLine: true,
 );
 
