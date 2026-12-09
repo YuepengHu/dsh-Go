@@ -565,6 +565,7 @@ void main() {
     final previousHook = worker.beforeRequest;
     var returnReads = 0;
     try {
+      expect(guest.state.hidden, isTrue);
       expect(worker.cards.containsKey(guest.id), isFalse);
       expect(db.select('SELECT COUNT(*) AS n FROM receipts').single['n'], 1);
       expect(db.select('SELECT COUNT(*) AS n FROM outbox').single['n'], 0);
