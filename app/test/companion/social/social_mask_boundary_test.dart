@@ -112,6 +112,7 @@ void main() {
     expect(() => visitText('API_KEY=••• tail', 9), _privateText);
     expect(() => visitText('API_KEY=sk-••• tail', 12), _privateText);
     expect(() => visitText('password=••• tail', 10), _privateText);
+    expect(() => visitText('password =••• tail', 11), _privateText);
     for (final gift in ['${'​' * 28}API_KEY=sk-••• tail', '${'​' * 30}password=••• tail']) {
       final budgets = <int>[];
       final runner = DiplomaticRunner(_replies(gift, [], budgets), () => 'en');
