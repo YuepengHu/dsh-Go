@@ -13,10 +13,9 @@ bool credentialsUnreadable(Object? error) =>
 
 /// Secret-storage operations and explicit OH credential recovery.
 ///
-/// OH uses the app's HUKS channel. Other platforms and explicit test injections
-/// keep the original flutter_secure_storage implementation and options, except
-/// that on iOS an item stays on this device instead of following a backup to the
-/// next one.
+/// OH uses the app's HUKS channel. Default Android calls disable automatic
+/// credential resets; on iOS an item stays on this device instead of following a
+/// backup to the next one. Explicit injections keep their own platform options.
 class AppSecureStorage {
   const AppSecureStorage([this._injected]) : _platform = null;
 
@@ -29,7 +28,10 @@ class AppSecureStorage {
   bool get _ohos => _injected == null && (_platform ?? Platform.operatingSystem) == 'ohos';
   FlutterSecureStorage get _fallback =>
       _injected ??
-      const FlutterSecureStorage(iOptions: IOSOptions(accessibility: KeychainAccessibility.unlocked_this_device));
+      const FlutterSecureStorage(
+        aOptions: AndroidOptions(resetOnError: false),
+        iOptions: IOSOptions(accessibility: KeychainAccessibility.unlocked_this_device),
+      );
 
   Future<String?> read({required String key}) async {
     if (!_ohos) return _fallback.read(key: key);
