@@ -77,13 +77,30 @@ class VisitDaysController extends Notifier<VisitDays> {
 
   int get today => dayKey(ref.read(visitClockProvider)());
 
+  /// Next midnight, while the app is in front.
+  Timer? _midnight;
+
   @override
   VisitDays build() {
     ref.listen(appForegroundProvider, (_, front) {
       if (front) unawaited(mark());
+      _watchMidnight(front);
     });
+    ref.onDispose(() => _midnight?.cancel());
     unawaited(_load());
     return const VisitDays();
+  }
+
+  /// In front across midnight: the new day counts as it comes.
+  void _watchMidnight(bool front) {
+    _midnight?.cancel();
+    if (!front || !state.loaded) return;
+    final now = ref.read(visitClockProvider)();
+    final next = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(next.difference(now) + const Duration(seconds: 1), () {
+      unawaited(mark());
+      _watchMidnight(true);
+    });
   }
 
   Future<void> _load() async {
@@ -96,6 +113,7 @@ class VisitDaysController extends Notifier<VisitDays> {
     final days = {...?prefs.getStringList(_daysKey)?.map(int.tryParse).nonNulls};
     if (!ref.mounted) return;
     state = VisitDays(days: days, lit: prefs.getInt(_litKey), loaded: true);
+    _watchMidnight(ref.read(appForegroundProvider));
     await mark();
   }
 

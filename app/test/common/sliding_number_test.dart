@@ -83,7 +83,7 @@ void main() {
       expect(find.text('DSH'), findsNothing);
       expect(find.byType(BrandMark), findsOneWidget);
       expect(find.text('人在线'), findsOneWidget);
-      expect(find.bySemanticsLabel('此刻 128 人在线，今天 902 人来过'), findsOneWidget);
+      expect(find.bySemanticsLabel('此刻 128 人在线，今天 902 人来过\n来过的日子'), findsOneWidget);
       semantics.dispose();
     });
   });

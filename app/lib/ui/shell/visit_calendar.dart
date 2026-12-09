@@ -19,6 +19,7 @@ import '../../state/visit_days_state.dart';
 import '../common/app_sheet.dart';
 import '../common/sheet_title_bar.dart';
 import '../common/sliding_number.dart';
+import '../common/smooth_size.dart';
 import '../common/status_dot.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
@@ -55,7 +56,10 @@ class _VisitCalendarState extends ConsumerState<VisitCalendar> with SingleTicker
   late final _light = AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
   late DateTime _month;
   Timer? _wait;
-  var _begun = false;
+
+  /// The day the sheet has shown (lit, or is lighting): open across midnight,
+  /// the new day lights up too.
+  int? _day;
 
   @override
   void initState() {
@@ -71,12 +75,15 @@ class _VisitCalendarState extends ConsumerState<VisitCalendar> with SingleTicker
   }
 
   void _begin(VisitDays visits) {
-    if (_begun || !visits.loaded) return;
-    _begun = true;
-    if (visits.lit == ref.read(visitDaysProvider.notifier).today) {
+    final today = ref.read(visitDaysProvider.notifier).today;
+    if (!visits.loaded || _day == today) return;
+    _day = today;
+    _wait?.cancel();
+    if (visits.lit == today) {
       _light.value = 1;
       return;
     }
+    _light.value = 0;
     // Once the sheet has risen.
     _wait = Timer(AppMotion.of(context, AppMotion.sheetIn), _lightUp);
   }
@@ -169,7 +176,7 @@ class _VisitCalendarState extends ConsumerState<VisitCalendar> with SingleTicker
                       if (v > 300 && back) go(-1);
                       if (v < -300 && on) go(1);
                     },
-                    child: AnimatedSize(
+                    child: SmoothSize(
                       duration: AppMotion.of(context, AppMotion.standard),
                       curve: Curves.easeOutCubic,
                       alignment: Alignment.topCenter,
@@ -230,7 +237,10 @@ class _Counts extends StatelessWidget {
       children: [
         SlidingNumber(value, style: style),
         SizedBox(width: unit * 0.3),
-        Text(l10n.visitDaysUnit(value), style: TextStyle(fontSize: unit, color: scheme.onSurfaceVariant)),
+        Text(
+          l10n.visitDaysUnit(value),
+          style: TextStyle(fontSize: unit, color: scheme.onSurfaceVariant),
+        ),
       ],
     );
     Widget small(String title, int value) => Column(
@@ -275,7 +285,7 @@ class _Milestone extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = this.text;
-    return AnimatedSize(
+    return SmoothSize(
       duration: AppMotion.of(context, AppMotion.emphasized),
       curve: Curves.easeOutCubic,
       alignment: Alignment.topLeft,
@@ -289,8 +299,7 @@ class _Milestone extends StatelessWidget {
             child: child,
           ),
         ),
-        layoutBuilder: (current, previous) =>
-            Stack(alignment: Alignment.topLeft, children: [...previous, ?current]),
+        layoutBuilder: (current, previous) => Stack(alignment: Alignment.topLeft, children: [...previous, ?current]),
         child: text == null
             ? const SizedBox(width: double.infinity)
             : Padding(
@@ -512,6 +521,7 @@ class _BubbleState extends State<_Bubble> with SingleTickerProviderStateMixin {
       container: true,
       label: widget.label,
       excludeSemantics: true,
+      onTap: lit ? _tap : null,
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: lit ? _tap : null,
@@ -563,7 +573,10 @@ class _BubblePainter extends CustomPainter {
         Paint()
           ..shader = RadialGradient(
             center: const Alignment(-0.35, -0.45),
-            colors: [light.withValues(alpha: fill), body.withValues(alpha: fill)],
+            colors: [
+              light.withValues(alpha: fill),
+              body.withValues(alpha: fill),
+            ],
           ).createShader(Rect.fromCircle(center: c, radius: r)),
       );
       canvas

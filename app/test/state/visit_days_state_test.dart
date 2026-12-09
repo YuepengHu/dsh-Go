@@ -46,4 +46,18 @@ void main() {
     expect(visits.days, contains(20261210));
     expect(prefs.getStringList('visits.days'), containsAll(['20261209', '20261210']));
   });
+
+  testWidgets('left in front across midnight, the new day counts as it comes', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    var now = DateTime(2026, 12, 9, 23, 59);
+    final container = ProviderContainer(overrides: [visitClockProvider.overrideWithValue(() => now)]);
+    container.listen(visitDaysProvider, (_, _) {});
+    await tester.pump();
+    expect(container.read(visitDaysProvider).days, {20261209});
+
+    now = DateTime(2026, 12, 10, 0, 0, 2);
+    await tester.pump(const Duration(seconds: 62));
+    expect(container.read(visitDaysProvider).days, {20261209, 20261210});
+    container.dispose(); // Its next midnight goes with it.
+  });
 }

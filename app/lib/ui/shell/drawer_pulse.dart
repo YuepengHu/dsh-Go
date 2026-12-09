@@ -32,10 +32,8 @@ class DrawerPulse extends ConsumerWidget {
     final size = height * 0.95;
     final line = AnimatedSwitcher(
       duration: AppMotion.of(context, AppMotion.quick),
-      layoutBuilder: (current, previous) => Stack(
-        alignment: AlignmentDirectional.centerStart,
-        children: [...previous, ?current],
-      ),
+      layoutBuilder: (current, previous) =>
+          Stack(alignment: AlignmentDirectional.centerStart, children: [...previous, ?current]),
       child: pulse == null
           ? BrandLockup(key: const ValueKey('brand'), height: height)
           : BrandLockup(
@@ -48,7 +46,10 @@ class DrawerPulse extends ConsumerWidget {
                 crossAxisAlignment: CrossAxisAlignment.baseline,
                 textBaseline: TextBaseline.alphabetic,
                 children: [
-                  SlidingNumber(pulse.online, style: AppType.wordmark(size: size, color: scheme.onSurface)),
+                  SlidingNumber(
+                    pulse.online,
+                    style: AppType.wordmark(size: size, color: scheme.onSurface),
+                  ),
                   SizedBox(width: size * 0.3),
                   Text(
                     l10n.pulseOnline,
@@ -60,7 +61,9 @@ class DrawerPulse extends ConsumerWidget {
     );
     return Pressable(
       onTap: () => showVisitCalendar(context),
-      semanticLabel: pulse == null ? l10n.visitCalendarTitle : l10n.pulseOnlineLine(pulse.online, pulse.today),
+      semanticLabel: pulse == null
+          ? l10n.visitCalendarTitle
+          : '${l10n.pulseOnlineLine(pulse.online, pulse.today)}\n${l10n.visitCalendarTitle}',
       child: Stack(
         clipBehavior: Clip.none,
         children: [

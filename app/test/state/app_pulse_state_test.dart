@@ -4,6 +4,7 @@ import 'package:dsh_app/companion/social/companion_social_controller.dart';
 import 'package:dsh_app/companion/social/social_client.dart';
 import 'package:dsh_app/companion/social/social_models.dart';
 import 'package:dsh_app/companion/social/social_store.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/app_pulse_state.dart';
 import 'package:dsh_app/usage/usage_stats.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleState;
@@ -27,7 +28,7 @@ void main() {
   final binding = TestWidgetsFlutterBinding.ensureInitialized();
 
   /// The first request the app's pulse makes: POST when it counts this phone.
-  Future<String> firstRequest({required bool statistics, CompanionSocialState? porch}) async {
+  Future<String> firstRequest({required bool statistics, CompanionSocialState? porch, String os = 'android'}) async {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     final root = Directory.systemTemp.createTempSync('app-pulse-');
     addTearDown(() => root.deleteSync(recursive: true));
@@ -35,6 +36,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         usageStatsProvider.overrideWith(() => _Usage(statistics)),
+        operatingSystemProvider.overrideWithValue(os),
         if (porch != null) companionSocialProvider.overrideWith(() => FakeSocialController(porch)),
         socialStoreProvider.overrideWith((ref) async {
           final store = SocialStore.open(root.path);
@@ -66,6 +68,10 @@ void main() {
 
   test('with usage statistics off it only reads the count', () async {
     expect(await firstRequest(statistics: false), 'GET');
+  });
+
+  test('HarmonyOS sends no usage statistics, so no heartbeat either', () async {
+    expect(await firstRequest(statistics: true, os: 'ohos'), 'GET');
   });
 
   test('the porch keeps its own say: no heartbeat when its count is off or she is diving', () async {
