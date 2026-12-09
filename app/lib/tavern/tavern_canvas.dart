@@ -948,7 +948,7 @@ ${lowPower ? tavernCalmJs : ''}
       var now={};
       ['bgm','ambient'].forEach(function(t){
         var c=channel(t),n=getCurrentAudio(t);
-        now[t]={title:n.title,playing:n.playing,tracks:c.list.length,settings:clone(c.settings)};
+        now[t]={title:n.title,playing:n.playing,hasCurrent:!!n.src,tracks:c.list.length,settings:clone(c.settings)};
       });
       post({type:'audioNow',now:now});
     },0);
