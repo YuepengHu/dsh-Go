@@ -606,10 +606,19 @@ class RealCompanionSocialController extends CompanionSocialController {
     _render();
     final visitor = _model(runner);
     final trip = SocialOuting(neighbor: _neighbor(fishId), gift: gift, startedAt: _now);
+    final previousHomecoming = _homecoming;
+    final previousFailure = _visitFailure;
     _outing = trip;
     _homecoming = null;
     _visitFailure = null;
-    _render();
+    try {
+      _render();
+    } catch (_) {
+      _outing = null;
+      _homecoming = previousHomecoming;
+      _visitFailure = previousFailure;
+      rethrow;
+    }
     unawaited(_travel(trip, visitor, from, cached, note));
   }
 
