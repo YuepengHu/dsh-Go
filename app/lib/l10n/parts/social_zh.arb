@@ -9,14 +9,8 @@
     }
   },
   "pulseOnline": "人在线",
-  "pulseOnlineToday": "今天 {today} 人来过",
-  "@pulseOnlineToday": {
-    "placeholders": {
-      "today": {"type": "int", "format": "decimalPattern"}
-    }
-  },
-  "pulseOnlineSemantics": "此刻 {online} 人在线，今天 {today} 人来过",
-  "@pulseOnlineSemantics": {
+  "pulseOnlineLine": "此刻 {online} 人在线，今天 {today} 人来过",
+  "@pulseOnlineLine": {
     "placeholders": {
       "online": {"type": "int", "format": "decimalPattern"},
       "today": {"type": "int", "format": "decimalPattern"}

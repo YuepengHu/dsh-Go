@@ -21931,15 +21931,7 @@ class L10nZh extends L10n {
   String get pulseOnline => '人在线';
 
   @override
-  String pulseOnlineToday(int today) {
-    final intl.NumberFormat todayNumberFormat = intl.NumberFormat.decimalPattern(localeName);
-    final String todayString = todayNumberFormat.format(today);
-
-    return '今天 $todayString 人来过';
-  }
-
-  @override
-  String pulseOnlineSemantics(int online, int today) {
+  String pulseOnlineLine(int online, int today) {
     final intl.NumberFormat onlineNumberFormat = intl.NumberFormat.decimalPattern(localeName);
     final String onlineString = onlineNumberFormat.format(online);
     final intl.NumberFormat todayNumberFormat = intl.NumberFormat.decimalPattern(localeName);
@@ -29839,6 +29831,56 @@ class L10nZh extends L10n {
 
   @override
   String get viewPlaybackSpeed => '播放速度';
+
+  @override
+  String get visitCalendarTitle => '来过的日子';
+
+  @override
+  String get visitStreakLabel => '连续来了';
+
+  @override
+  String visitDaysUnit(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '天');
+    return '$_temp0';
+  }
+
+  @override
+  String get visitThisMonth => '本月';
+
+  @override
+  String get visitInAll => '一共';
+
+  @override
+  String get visitMonthPrevious => '上个月';
+
+  @override
+  String get visitMonthNext => '下个月';
+
+  @override
+  String visitDayCame(String date) {
+    return '$date，来过';
+  }
+
+  @override
+  String get visitMilestoneFirst => '第一个泡泡，欢迎来海边';
+
+  @override
+  String get visitMilestone3 => '连续 3 天，鲸鱼记住你了';
+
+  @override
+  String get visitMilestone7 => '整整一周，海边多了张熟面孔';
+
+  @override
+  String get visitMilestone14 => '两周没断，浪都认得你了';
+
+  @override
+  String get visitMilestone30 => '连续 30 天，攒满一个月的泡泡';
+
+  @override
+  String get visitMilestone100 => '100 天了，这片海有你一份';
+
+  @override
+  String get visitMilestone365 => '一整年，谢谢你每天都来';
 
   @override
   String get voiceSettingsTitle => '语音';

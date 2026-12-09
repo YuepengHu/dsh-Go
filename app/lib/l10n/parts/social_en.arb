@@ -9,14 +9,8 @@
     }
   },
   "pulseOnline": "online",
-  "pulseOnlineToday": "{today} came by today",
-  "@pulseOnlineToday": {
-    "placeholders": {
-      "today": {"type": "int", "format": "decimalPattern"}
-    }
-  },
-  "pulseOnlineSemantics": "{online} online now, {today} came by today",
-  "@pulseOnlineSemantics": {
+  "pulseOnlineLine": "{online} online now, {today} came by today",
+  "@pulseOnlineLine": {
     "placeholders": {
       "online": {"type": "int", "format": "decimalPattern"},
       "today": {"type": "int", "format": "decimalPattern"}

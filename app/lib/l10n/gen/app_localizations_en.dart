@@ -23129,15 +23129,7 @@ class L10nEn extends L10n {
   String get pulseOnline => 'online';
 
   @override
-  String pulseOnlineToday(int today) {
-    final intl.NumberFormat todayNumberFormat = intl.NumberFormat.decimalPattern(localeName);
-    final String todayString = todayNumberFormat.format(today);
-
-    return '$todayString came by today';
-  }
-
-  @override
-  String pulseOnlineSemantics(int online, int today) {
+  String pulseOnlineLine(int online, int today) {
     final intl.NumberFormat onlineNumberFormat = intl.NumberFormat.decimalPattern(localeName);
     final String onlineString = onlineNumberFormat.format(online);
     final intl.NumberFormat todayNumberFormat = intl.NumberFormat.decimalPattern(localeName);
@@ -31398,6 +31390,56 @@ class L10nEn extends L10n {
 
   @override
   String get viewPlaybackSpeed => 'Playback speed';
+
+  @override
+  String get visitCalendarTitle => 'Days you came by';
+
+  @override
+  String get visitStreakLabel => 'In a row';
+
+  @override
+  String visitDaysUnit(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: 'days', one: 'day');
+    return '$_temp0';
+  }
+
+  @override
+  String get visitThisMonth => 'This month';
+
+  @override
+  String get visitInAll => 'In all';
+
+  @override
+  String get visitMonthPrevious => 'Previous month';
+
+  @override
+  String get visitMonthNext => 'Next month';
+
+  @override
+  String visitDayCame(String date) {
+    return '$date, came by';
+  }
+
+  @override
+  String get visitMilestoneFirst => 'Your first bubble — welcome to the sea';
+
+  @override
+  String get visitMilestone3 => 'Three days in a row — the whale remembers you';
+
+  @override
+  String get visitMilestone7 => 'A whole week — a familiar face by the sea';
+
+  @override
+  String get visitMilestone14 => 'Two weeks straight — even the waves know you';
+
+  @override
+  String get visitMilestone30 => 'Thirty days — a month of bubbles';
+
+  @override
+  String get visitMilestone100 => 'A hundred days — part of this sea is yours';
+
+  @override
+  String get visitMilestone365 => 'A whole year — thank you for every day';
 
   @override
   String get voiceSettingsTitle => 'Voice';
