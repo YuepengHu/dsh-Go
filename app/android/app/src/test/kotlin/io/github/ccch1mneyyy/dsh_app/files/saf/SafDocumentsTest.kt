@@ -352,18 +352,90 @@ class SafDocumentsTest {
         assertEquals("tawcroot:link:7", posix.readlink(name))
     }
 
+    @Test fun aPoolHeaderCapabilityFailureClosesBeforePublishingTheGuestFile() {
+        val stored = File(root.parentFile, "tawcroot/link/7").apply { parentFile.mkdirs(); writeText("shared header") }
+        val name = link("usr/bin/tool", "tawcroot:link:7")
+        val other = link("usr/bin/other", "tawcroot:link:7")
+        val original = posix.lstat(name)!!
+        val otherOriginal = posix.lstat(other)!!
+        val poolOriginal = posix.lstat(stored)!!
+        val entries = posix.list(name.parentFile).toSet()
+        maintenance(true)
+        lateinit var opened: Handle
+
+        assertThrows(FileNotFoundException::class.java) {
+            documents.open("rootfs:/usr/bin/tool", "w", all) { target, _, expected ->
+                handle(target, expected, canReadPrefix = false).also { opened = it }
+            }
+        }
+
+        assertEquals(0, opened.truncations)
+        assertEquals(1, opened.closed)
+        assertTrue(poolOriginal.sameNode(posix.lstat(stored)!!))
+        assertEquals("shared header", stored.readText())
+        assertTrue(otherOriginal.sameNode(posix.lstat(other)!!))
+        assertEquals("tawcroot:link:7", posix.readlink(other))
+        assertEquals(entries, posix.list(name.parentFile).toSet())
+        assertEquals(SafNodeKind.SYMLINK, posix.lstat(name)!!.kind)
+        assertTrue(original.sameNode(posix.lstat(name)!!))
+        assertEquals("tawcroot:link:7", posix.readlink(name))
+    }
+
+    @Test fun aPoolTruncateFailureClosesBeforePublishingTheGuestFile() {
+        val stored = File(root.parentFile, "tawcroot/link/7").apply { parentFile.mkdirs(); writeText("shared") }
+        val name = link("root/workspace/item", "tawcroot:link:7")
+        val other = link("root/workspace/other", "tawcroot:link:7")
+        val original = posix.lstat(name)!!
+        val otherOriginal = posix.lstat(other)!!
+        val poolOriginal = posix.lstat(stored)!!
+        val entries = posix.list(name.parentFile).toSet()
+        lateinit var opened: Handle
+        var truncations = 0
+
+        assertThrows(IOException::class.java) {
+            documents.open(id("item"), "w", all) { target, _, expected ->
+                opened = handle(target, expected)
+                object : SafFileHandle by opened {
+                    override fun truncate(size: Long) {
+                        assertEquals(0L, size)
+                        truncations++
+                        throw IOException("truncate failed")
+                    }
+                }
+            }
+        }
+
+        assertEquals(1, truncations)
+        assertEquals(1, opened.closed)
+        assertTrue(poolOriginal.sameNode(posix.lstat(stored)!!))
+        assertEquals("shared", stored.readText())
+        assertTrue(otherOriginal.sameNode(posix.lstat(other)!!))
+        assertEquals("tawcroot:link:7", posix.readlink(other))
+        assertEquals(entries, posix.list(name.parentFile).toSet())
+        assertEquals(SafNodeKind.SYMLINK, posix.lstat(name)!!.kind)
+        assertTrue(original.sameNode(posix.lstat(name)!!))
+        assertEquals("tawcroot:link:7", posix.readlink(name))
+    }
+
     @Test fun pooledWriteReturnsOnlyAnIndependentGuestFileHandle() {
         val stored = File(root.parentFile, "tawcroot/link/7").apply { parentFile.mkdirs(); writeText("shared") }
         val name = link("root/workspace/item", "tawcroot:link:7")
+        val poolIdentity = posix.lstat(stored)!!
         lateinit var opened: Handle
         val stream = documents.open(id("item"), "rw", all) { target, _, expected ->
-            assertEquals(name, target)
             assertEquals(SafNodeKind.REGULAR, expected.kind)
+            assertFalse(poolIdentity.sameNode(expected))
             handle(target, expected).also { opened = it }
         }
+        val published = posix.lstat(name)!!
+        assertEquals(SafNodeKind.REGULAR, published.kind)
+        assertTrue(opened.stat().sameNode(published))
         assertEquals("shared", String(opened.bytes))
         stream.write(0, 7, "changed".toByteArray())
         stream.close()
+        assertEquals("changed", String(opened.bytes))
+        assertEquals(1, opened.closed)
+        assertTrue(poolIdentity.sameNode(posix.lstat(stored)!!))
         assertEquals("shared", stored.readText())
         assertEquals(SafNodeKind.REGULAR, posix.lstat(name)!!.kind)
     }
