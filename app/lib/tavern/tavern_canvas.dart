@@ -853,14 +853,16 @@ $tavernPrepareFontStylesJs
     var m=s.key==='message'?msgs[msgs.length-1]:msgs[s.id];
     return vars[s.key]={target:s.target||{scope:'message'},version:null,value:m&&m.data?m.data:{},seq:0};
   }
-  function getVariables(o){
-    var s=slot(o);
+  function getVariables(o){return readVariables(o);}
+  function readVariables(o,read){
+    var s=slot(o);if(read)read.slot=s;
     if(phaseView&&(s.id===phaseView.id||(s.key==='message'&&phaseView.id===msgs.length-1)))return clone(phaseView.data);
     var e=kept(s);return clone(e.pending!==undefined?e.pending:e.value);
   }
   var localVariableValues=new WeakSet();
-  function replaceVariables(variables,o){
-    var e=kept(slot(o)),mine=++e.seq,base=e.value;
+  function replaceVariables(variables,o){return replaceVariableSlot(variables,slot(o));}
+  function replaceVariableSlot(variables,s){
+    var e=kept(s),mine=++e.seq,base=e.value;
     e.pending=clone(variables)||{};
     return call('replaceVariables',{target:e.target,value:variables}).then(function(r){
       // Each promise answers its own write. An older success may establish
@@ -1024,9 +1026,15 @@ $tavernPrepareFontStylesJs
   }
   function updateVariablesWith(updater,o){
     return attempt(function(){
-      var v=getVariables(o),r=updater(v);
+      var read={},v=readVariables(o,read),r=updater(v);
       var keep=function(n){return replaceVariables(n===undefined?v:n,o);};
-      return r&&typeof r.then==='function'?r.then(keep):keep(r);
+      if(r&&typeof r.then==='function'){
+        var s=read.slot;
+        // An asynchronous script update keeps the whole owner it read.
+        if(s.target&&s.target.scope==='script')return r.then(function(n){return replaceVariableSlot(n===undefined?v:n,s);});
+        return r.then(keep);
+      }
+      return keep(r);
     });
   }
   function insertOrAssignVariables(vars,o){return attempt(function(){return replaceVariables(assignDeep(getVariables(o),vars||{}),o);});}
