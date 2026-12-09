@@ -3,18 +3,24 @@
 // runs the first card script.
 const tavernCanvasFramesJs = r'''
   var activeFront=null;
-  function inFront(frame,fn){
+  function inFront(frame,fn,scope){
+    var registers=fn===eventOn||fn===eventOnce||fn===eventMakeFirst||fn===eventMakeLast;
+    if(!registers&&fn!==eventRemoveListener&&fn!==eventClearEvent&&fn!==eventClearListener&&fn!==eventClearAll&&fn!==eventOnButton)scope=null;
     return function(){
+      // Saved event methods belong to the document that received them.
+      if(scope&&scope.closed)return registers?{stop:function(){}}:undefined;
       var previous=activeFront;activeFront=frame;
       try{return fn.apply(this,arguments);}finally{activeFront=previous;}
     };
   }
   function frontApi(w,frame){
+    closeGlobalWaits(frame._dshGlobalScope);
+    var scope=frame._dshGlobalScope=globalWaitScope();
     var api=w.TavernHelper={tavern_events:window.tavern_events};
     shared.forEach(function(k){
       var value=window[k];
       if(value===undefined||k==='$'||k==='jQuery')return;
-      if(typeof value==='function'&&dsh.scripts[k]===value)value=inFront(frame,value);
+      if(typeof value==='function'&&dsh.scripts[k]===value)value=inFront(frame,value,scope);
       if(k==='Mvu'){
         value=Object.create(value);
         value.getCurrentMvuData=inFront(frame,value.getCurrentMvuData);
@@ -24,14 +30,12 @@ const tavernCanvasFramesJs = r'''
       if(Object.prototype.hasOwnProperty.call(dsh.scripts,k))api[k]=value;
     });
     var context=Object.create(SillyTavern),events=context.eventSource={};
-    Object.keys(SillyTavern.eventSource).forEach(function(k){events[k]=inFront(frame,SillyTavern.eventSource[k]);});
+    Object.keys(SillyTavern.eventSource).forEach(function(k){events[k]=inFront(frame,SillyTavern.eventSource[k],scope);});
     context.getContext=w.getContext=api.getContext=function(){return context;};
     w.SillyTavern=api.SillyTavern=context;
     w.dsh=Object.create(dsh);w.dsh.scripts=Object.assign(Object.create(dsh.scripts),api);
     shareNames(w);
     if(window.dshJQueryFor)window.dshJQueryFor(w);
-    closeGlobalWaits(frame._dshGlobalScope);
-    var scope=frame._dshGlobalScope=globalWaitScope();
     w.waitGlobalInitialized=api.waitGlobalInitialized=w.dsh.scripts.waitGlobalInitialized=function(name){
       return waitForGlobal(name,scope).then(function(value){return name==='Mvu'&&w.Mvu?w.Mvu:value;});
     };
