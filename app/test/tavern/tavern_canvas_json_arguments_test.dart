@@ -8,6 +8,15 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   test('native JSON arguments retain fields in the complete canvas (under Node)', () async {
     final values = jsonDecode(_values) as Map<String, dynamic>;
+    final arguments = {
+      for (final entry in values.entries) entry.key: tavernCanvasScriptValue(entry.value),
+    };
+    for (final entry in values.entries) {
+      final json = jsonEncode(entry.value);
+      if (!json.contains('"__proto__":')) {
+        expect(arguments[entry.key], json, reason: entry.key);
+      }
+    }
     final dir = Directory.systemTemp.createTempSync('dsh-canvas-json-arguments-');
     addTearDown(() => dir.deleteSync(recursive: true));
     final file = File('${dir.path}/input.json')
@@ -25,9 +34,7 @@ void main() {
             nonce: 'n0nce',
           ),
           'values': values,
-          'arguments': {
-            for (final entry in values.entries) entry.key: tavernCanvasScriptValue(entry.value),
-          },
+          'arguments': arguments,
         }),
       );
     final result = await Process.run(

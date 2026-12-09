@@ -69,6 +69,15 @@ test('cache delivery preserves the JSON fields without requesting another snapsh
 });
 
 test('ordinary strings arrays and error replies retain their values', async () => {
+  for (const name of ['emptySnapshot', 'control', 'error']) {
+    let parses = 0;
+    const json = { parse(text) { parses++; return JSON.parse(text); } };
+    // Count only evaluation of the native argument expression, not any
+    // JSON copies performed inside the page's consumers or this test.
+    const value = vm.runInNewContext('(' + input.arguments[name] + ')', { JSON: json });
+    assert.deepEqual(copy(value), values[name]);
+    assert.equal(parses, 0, name + ' retains its ordinary JSON expression');
+  }
   const page = await canvas('emptySnapshot', 'error');
   assert.deepEqual(copy(vm.runInContext(input.arguments.control, page.w)), values.control);
   const rejected = page.w.dsh.call('replaceVariables', {
