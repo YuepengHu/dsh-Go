@@ -179,6 +179,51 @@ describe('market routes', () => {
     e.sidecar.plugins['@scope/plugin'].integrity = 'tampered';
     expect(validateCatalog(e.index, e.sidecar)).toBe(false);
   });
+  it.each(['official', 'community'])('serves the string %s tier', async (tier) => {
+    const c = setup(), d = docs();
+    d.sidecar.plugins['@scope/plugin'].tier = tier;
+    upstream(d);
+    const r = await worker.fetch(request('/market/dsh-go.json'), c.env, c.ctx);
+    expect(r.status).toBe(200);
+    expect((await r.json()).plugins['@scope/plugin'].tier).toBe(tier);
+  });
+  it.each(['official', 'community'])('rejects an array containing the %s tier', async (tier) => {
+    const c = setup(), d = docs();
+    Object.assign(d.sidecar.plugins['@scope/plugin'], { tier: [tier] });
+    upstream(d);
+    const r = await worker.fetch(request('/market/dsh-go.json'), c.env, c.ctx);
+    expect(r.status).toBe(503);
+    expect(r.headers.get('cache-control')).toBe('no-store');
+    expect(c.kv.values.size).toBe(0);
+  });
+  it('keeps the last valid snapshot when a refresh contains an array tier', async () => {
+    const now = Date.now(), clock = vi.spyOn(Date, 'now');
+    const c = setup(), d = docs();
+    d.sidecar.plugins['@scope/plugin'].tier = 'official';
+    const f = upstream(d);
+    expect((await worker.fetch(request('/market/dsh-go.json'), c.env, c.ctx)).status).toBe(200);
+    const saved = [...c.kv.values], bad = structuredClone(d);
+    Object.assign(bad.sidecar.plugins['@scope/plugin'], { tier: ['official'] });
+    f.mockImplementation(async (input) => Response.json(String(input).endsWith('index.json') ? bad.index : bad.sidecar));
+    clock.mockReturnValue(now + 601000);
+    const r = await worker.fetch(request('/market/dsh-go.json'), c.env, c.ctx);
+    expect(r.status).toBe(200);
+    expect(r.headers.get('x-market-stale')).toBe('true');
+    expect(await r.json()).toEqual(d.sidecar);
+    expect([...c.kv.values]).toEqual(saved);
+  });
+  it('does not restore a durable array tier snapshot during an outage', async () => {
+    const c = setup(), d = docs();
+    Object.assign(d.sidecar.plugins['@scope/plugin'], { tier: ['official'] });
+    await c.kv.put('market:v1:' + c.env.MARKET_SOURCE_URL,
+      JSON.stringify({ at: Date.now(), index: JSON.stringify(d.index), sidecar: JSON.stringify(d.sidecar) }));
+    const saved = [...c.kv.values];
+    vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'));
+    const r = await worker.fetch(request('/market/dsh-go.json'), c.env, c.ctx);
+    expect(r.status).toBe(503);
+    expect(r.headers.get('cache-control')).toBe('no-store');
+    expect([...c.kv.values]).toEqual(saved);
+  });
   it.each([
     { label: 'install scripts', flags: ['install-scripts'], level: 'high' },
     { label: 'native code', flags: ['native-code'], level: 'high' },
@@ -286,6 +331,18 @@ describe('market cron', () => {
     const before = structuredClone([...c.dl.objects]), saved = [...c.kv.values];
     const d = docs();
     Object.assign(d.sidecar.plugins['@scope/plugin'].risk, { level: 'low', flags: [['install-scripts']] });
+    f.mockImplementation(async (input) => Response.json(String(input).endsWith('index.json') ? d.index : d.sidecar));
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await scheduled(c);
+    expect([...c.dl.objects]).toEqual(before);
+    expect([...c.kv.values]).toEqual(saved);
+    expect(log).toHaveBeenLastCalledWith('market publish failed', 'invalid-catalog', null);
+  });
+  it('does not publish an array tier over the valid pair', async () => {
+    const c = setup(), f = upstream();
+    await scheduled(c);
+    const before = structuredClone([...c.dl.objects]), saved = [...c.kv.values], d = docs();
+    Object.assign(d.sidecar.plugins['@scope/plugin'], { tier: ['official'] });
     f.mockImplementation(async (input) => Response.json(String(input).endsWith('index.json') ? d.index : d.sidecar));
     const log = vi.spyOn(console, 'error').mockImplementation(() => {});
     await scheduled(c);
