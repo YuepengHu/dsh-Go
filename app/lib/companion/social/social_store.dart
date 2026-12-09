@@ -532,7 +532,12 @@ class SocialStore {
     _db.execute('DELETE FROM outbox WHERE fish=? AND pair_card IS NOT NULL', [fishId]);
   }
 
-  void expirePendingPairs(DateTime now) => _transaction(() => _expirePendingPairs(now));
+  void expirePendingPairs(DateTime now) {
+    final due = _db.select('SELECT 1 FROM pending_pairs WHERE refused IS NULL AND sent_at<=? LIMIT 1', [
+      now.subtract(pendingPairLifetime).millisecondsSinceEpoch,
+    ]);
+    if (due.isNotEmpty) _transaction(() => _expirePendingPairs(now));
+  }
 
   void _expirePendingPairs(DateTime now) {
     final cutoff = now.subtract(pendingPairLifetime).millisecondsSinceEpoch;
