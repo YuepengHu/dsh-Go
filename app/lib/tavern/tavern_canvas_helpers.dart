@@ -201,6 +201,13 @@ const _js = r'''
   var placements={user_input:1,ai_output:2,slash_command:3,world_info:5,reasoning:6};
   function regexFrom(s){
     var m=/^\/([\s\S]+)\/([dgimsuvy]*)$/.exec(String(s));
+    if(!m&&/[\r\n\u2028\u2029]/.test(s)){
+      var literal=/(\/?)(.+)\1([a-z]*)/i.exec(String(s));
+      if(literal&&literal[1]==='/'&&(!literal[3]||/^(?!.*?(.).*?\1)[gmixXsuUAJ]+$/.test(literal[3]))){
+        if(/[xXUAJ]/.test(literal[3]))return null;
+        m=[null,literal[2],literal[3]];
+      }
+    }
     try{return m?new RegExp(m[1],m[2]):new RegExp(String(s));}catch(e){return null;}
   }
   function trimmed(s,trims){
